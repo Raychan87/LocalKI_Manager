@@ -73,7 +73,6 @@ header { display: flex; align-items: center; gap: 16px; padding: 8px 18px; borde
 .nachricht.ki .loeschKnopf { margin-top: 0; }
 .loeschKnopf:hover { color: var(--rot); }
 .loeschKnopf.sicher { color: var(--rot); font-weight: 600; }
-.nachricht .loeschKnopf { visibility: hidden; } .nachricht:hover .loeschKnopf, .loeschKnopf.sicher { visibility: visible; }
 body.laeuft .loeschKnopf { display: none; }
 .bearbeitenKnopf { margin-top: 4px; background: none; border: 0; color: var(--gedimmt); cursor: pointer; font-size: 12px; padding: 0 2px; }
 .bearbeitenKnopf:hover { color: var(--text); }
