@@ -82,6 +82,7 @@ Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroff
 - **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer; oben, welches Modell gerade geladen ist.
 - **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {bilder: true}` in `config.yaml`).
 - **Reiter „Bilder“:** Bild-Werkzeuge direkt, ohne Sprachmodell – Rezept, Prompt, Format, Figur, Stil, Eingabebild; Galerie der Ergebnisse.
+- **Bearbeiten:** „✎ Bearbeiten“ an der letzten eigenen Nachricht (z. B. nach Stopp) – Text ändern, „Neu senden“; alles danach wird ersetzt. „↻ Neu generieren“ fragt dieselbe Nachricht noch einmal.
 - **Verlauf:** Seitenleiste mit allen Unterhaltungen (umbenennen, löschen). Gespeichert auf dem Rechner, auf dem der Chat läuft: `%APPDATA%\Local_KI_Chat` (der API-Key dort nur verschlüsselt; ohne Eintrag gilt `LLAMA_SWAP_KEY`).
 - Braucht die Microsoft Edge WebView2-Laufzeit (bei Windows 10/11 normalerweise vorhanden). Bauen: `Chat\Bauen.bat`.
 

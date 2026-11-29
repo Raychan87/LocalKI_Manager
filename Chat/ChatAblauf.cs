@@ -64,12 +64,15 @@ internal sealed class ChatAblauf
             n.Anhaenge.Add(anhang);
         }
         chat.Nachrichten.Add(n);
-        if (chat.Titel == "Neuer Chat")
-        {
-            string t = (text.Length > 0 ? text : n.Anhaenge.FirstOrDefault()?.Name ?? "Chat").ReplaceLineEndings(" ").Trim();
-            chat.Titel = t.Length > 48 ? t[..48].TrimEnd() + " …" : t;
-        }
+        if (chat.Titel == "Neuer Chat") chat.Titel = TitelAus(n);
         return n;
+    }
+
+    /// <summary>Chat-Titel aus einer Nachricht (Text, sonst Name des ersten Anhangs).</summary>
+    public static string TitelAus(Nachricht n)
+    {
+        string t = (n.Text.Length > 0 ? n.Text : n.Anhaenge.FirstOrDefault()?.Name ?? "Chat").ReplaceLineEndings(" ").Trim();
+        return t.Length > 48 ? t[..48].TrimEnd() + " …" : t;
     }
 
     private static bool IstText(byte[] d)

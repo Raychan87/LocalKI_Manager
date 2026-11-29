@@ -229,8 +229,9 @@ internal sealed class HauptFenster : Form
                     ChatsSenden();
                     break;
                 }
-                case "senden": await SendenAsync(m!, neu: false); break;
-                case "neuGenerieren": await SendenAsync(m!, neu: true); break;
+                case "senden": await SendenAsync(m!, Modus.Senden); break;
+                case "neuGenerieren": await SendenAsync(m!, Modus.NeuGenerieren); break;
+                case "bearbeiten": await SendenAsync(m!, Modus.Bearbeiten); break;
                 case "stopp": laeuft?.Cancel(); break;
                 case "bildSpeichern": await BildSpeichernAsync(m!["url"]!.GetValue<string>(), m["original"]?.GetValue<string>()); break;
                 case "bildKopieren": BildKopieren(m!["url"]!.GetValue<string>()); break;
@@ -276,7 +277,13 @@ internal sealed class HauptFenster : Form
         }).ToArray()),
     });
 
-    private async Task SendenAsync(JsonNode m, bool neu)
+    private enum Modus { Senden, NeuGenerieren, Bearbeiten }
+
+    /// <summary>
+    /// Senden: neue Nachricht. NeuGenerieren: letzte Antwort verwerfen, gleiche Nachricht erneut.
+    /// Bearbeiten: Text der letzten eigenen Nachricht ersetzen (Anhänge bleiben), alles danach verwerfen, erneut senden.
+    /// </summary>
+    private async Task SendenAsync(JsonNode m, Modus modus)
     {
         if (laeuft != null || chat == null) return;
         string modellId = m["modell"]?.GetValue<string>() ?? "";
@@ -290,13 +297,21 @@ internal sealed class HauptFenster : Form
         var ablauf = new ChatAblauf(llm, mcp, einst, Senden);
         try
         {
-            if (neu)
+            if (modus != Modus.Senden)
             {
-                // letzte Antwort (samt Werkzeug-Runden) verwerfen, bis zur letzten Nachricht des Nutzers
+                // letzte Antwort (samt Werkzeug-Runden und Bildern) verwerfen, bis zur letzten Nachricht des Nutzers
                 int letzte = chat.Nachrichten.FindLastIndex(n => n.Rolle == "user");
                 if (letzte < 0) return;
                 chat.Nachrichten.RemoveRange(letzte + 1, chat.Nachrichten.Count - letzte - 1);
+                if (modus == Modus.Bearbeiten)
+                {
+                    Nachricht n = chat.Nachrichten[letzte];
+                    n.Text = m["text"]?.GetValue<string>() ?? "";
+                    if (chat.Nachrichten.Count(x => x.Rolle == "user") == 1) chat.Titel = ChatAblauf.TitelAus(n);
+                }
+                Verlauf.Speichern(chat);
                 ChatSenden();
+                ChatsSenden();
             }
             else
             {

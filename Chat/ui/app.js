@@ -81,9 +81,56 @@ function nutzerAnzeigen(n) {
     for (const a of dateien) l.append(el("span", "dateiChip", "📄 " + a.name));
     w.append(l);
   }
+  w.dataset.text = n.text || "";
+  w.dataset.anhaenge = String((n.anhaenge || []).length);
   if (n.text) w.append(el("div", "blase", n.text));
   $("#verlauf").append(w);
   return w;
+}
+
+/** "✎ Bearbeiten" an der letzten eigenen Nachricht (nur wenn gerade nichts läuft). */
+function bearbeitenKnopf() {
+  document.querySelectorAll(".bearbeitenKnopf").forEach((b) => b.remove());
+  if (zustand.laeuft) return;
+  const alle = document.querySelectorAll(".nachricht.nutzer");
+  const letzte = alle[alle.length - 1];
+  if (!letzte || letzte.querySelector(".bearbeiten")) return;
+  const b = el("button", "bearbeitenKnopf", "✎ Bearbeiten");
+  b.title = "Nachricht ändern und neu senden – alles danach wird ersetzt";
+  b.onclick = () => bearbeitenStarten(letzte);
+  letzte.append(b);
+}
+
+function bearbeitenStarten(w) {
+  if (zustand.laeuft) return;
+  const blase = w.querySelector(".blase");
+  const box = el("div", "bearbeiten");
+  const ta = el("textarea"); ta.value = w.dataset.text || ""; ta.rows = 2;
+  const hoehe = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 320) + "px"; };
+  const knoepfe = el("div", "leiste");
+  const ab = el("button", "knopf flach", "Abbrechen"), los = el("button", "knopf akzent", "Neu senden");
+  knoepfe.append(el("span", "platz"), ab, los);
+  box.append(ta, el("div", "gedimmt klein", "Antworten nach dieser Nachricht werden ersetzt. Enter = senden, Umschalt+Enter = neue Zeile, Esc = abbrechen."), knoepfe);
+  if (blase) blase.hidden = true;
+  w.querySelector(".bearbeitenKnopf")?.remove();
+  w.append(box);
+  const schliessen = () => { box.remove(); if (blase) blase.hidden = false; bearbeitenKnopf(); };
+  const absenden = () => {
+    const t = ta.value.trim();
+    if (!t && w.dataset.anhaenge === "0") { toast("Die Nachricht ist leer."); return; }
+    if (!zustand.modelle.some((m) => m.id === $("#modell").value)) { toast("Kein Modell verfügbar – Verbindung prüfen."); return; }
+    laufendSetzen(true);
+    senden({ typ: "bearbeiten", text: t, ...optionen() });   // C# zeigt den Chat danach neu an
+  };
+  ab.onclick = schliessen;
+  los.onclick = absenden;
+  ta.addEventListener("input", hoehe);
+  ta.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); absenden(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); schliessen(); }
+  });
+  hoehe(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  w.scrollIntoView({ block: "nearest" });
 }
 
 function kiWurzel() {
@@ -168,6 +215,7 @@ function chatAnzeigen(c) {
 }
 
 function neuGenerierenKnopf() {
+  bearbeitenKnopf();
   document.querySelectorAll(".neuKnopf").forEach((b) => b.remove());
   const alle = document.querySelectorAll(".nachricht.ki");
   const letzte = alle[alle.length - 1];
@@ -277,7 +325,7 @@ function laufendSetzen(an) {
   const b = $("#senden");
   b.textContent = an ? "■ Stopp" : "Senden";
   b.classList.toggle("akzent", !an);
-  if (!an) neuGenerierenKnopf(); else document.querySelectorAll(".neuKnopf").forEach((x) => x.remove());
+  if (!an) neuGenerierenKnopf(); else document.querySelectorAll(".neuKnopf, .bearbeitenKnopf").forEach((x) => x.remove());
 }
 $("#senden").onclick = () => zustand.laeuft ? senden({ typ: "stopp" }) : absenden();
 for (const s of ["#schalterWeb", "#schalterBilder"])

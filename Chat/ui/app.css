@@ -60,6 +60,10 @@ header { display: flex; align-items: center; gap: 16px; padding: 8px 18px; borde
 .nachricht { margin-bottom: 20px; }
 .nachricht.nutzer { display: flex; flex-direction: column; align-items: flex-end; }
 .nachricht.nutzer .blase { background: var(--flaeche2); border-radius: 16px 16px 4px 16px; padding: 9px 14px; max-width: 80%; white-space: pre-wrap; word-wrap: break-word; }
+.bearbeitenKnopf { margin-top: 4px; background: none; border: 0; color: var(--gedimmt); cursor: pointer; font-size: 12px; padding: 0 2px; }
+.bearbeitenKnopf:hover { color: var(--text); }
+.bearbeiten { width: min(100%, 680px); background: var(--flaeche); border: 1px solid var(--akzent); border-radius: 14px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.bearbeiten textarea { width: 100%; resize: none; border: 0; outline: 0; background: transparent; padding: 4px; max-height: 320px; }
 .anhangListe { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; justify-content: flex-end; }
 .anhangListe img { max-height: 140px; max-width: 220px; border-radius: 8px; cursor: zoom-in; border: 1px solid var(--linie); }
 .dateiChip { background: var(--flaeche); border: 1px solid var(--linie); border-radius: 8px; padding: 4px 10px; font-size: 13px; }
