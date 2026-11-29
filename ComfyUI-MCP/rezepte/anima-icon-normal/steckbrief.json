@@ -13,5 +13,5 @@
   ],
   "titel": "Programm-Icon mit Anime-Maskottchen",
   "wofuer": "Icon mit Anime-Figur/Maskottchen, freigestellt, als ICO (16-256 px) + PNG",
-  "prompt_hinweis": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, waving, thumbs up), KEIN Hintergrund beschreiben."
+  "prompt_hinweis": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, waving, thumbs up), KEIN Hintergrund beschreiben. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben."
 }

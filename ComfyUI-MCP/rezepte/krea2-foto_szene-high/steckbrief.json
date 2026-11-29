@@ -9,7 +9,7 @@
   "familie": "krea2",
   "titel": "Foto-Szene mit mehreren Personen in 2K-8K",
   "wofuer": "realistische Szenen mit mehreren erfundenen Personen; 2K-8K (zielgroesse).",
-  "prompt_hinweis": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben.",
+  "prompt_hinweis": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben.",
   "aliase": [
     "krea",
     "krea2"

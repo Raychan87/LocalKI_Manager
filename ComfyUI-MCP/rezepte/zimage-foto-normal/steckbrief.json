@@ -15,5 +15,5 @@
   ],
   "titel": "Foto mit Z-Image Turbo",
   "wofuer": "realistische Fotos von erfundenen Menschen, Orten, Dingen; schnell.",
-  "prompt_hinweis": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen."
+  "prompt_hinweis": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben."
 }

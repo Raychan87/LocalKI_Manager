@@ -9,7 +9,7 @@
   "familie": "krea2",
   "titel": "Anime-Szene mit mehreren Figuren in 2K-8K",
   "wofuer": "mehrere Anime-Figuren mit raeumlicher Logik und Handlung; 2K-8K (zielgroesse).",
-  "prompt_hinweis": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben.",
+  "prompt_hinweis": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben.",
   "standard": false,
   "aliase": [
     "krea",

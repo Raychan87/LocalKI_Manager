@@ -9,7 +9,7 @@
   "familie": "krea2",
   "titel": "Foto mit Krea 2 in 2K-8K",
   "wofuer": "anspruchsvolle realistische Fotos (Licht, Details), liefert direkt ca. 2 MP; 2K-8K (zielgroesse).",
-  "prompt_hinweis": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen.",
+  "prompt_hinweis": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben.",
   "aliase": [
     "krea",
     "krea2"

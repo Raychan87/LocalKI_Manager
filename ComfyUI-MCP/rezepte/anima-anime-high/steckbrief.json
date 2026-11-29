@@ -10,7 +10,7 @@
   ],
   "titel": "Anime-Bild mit Anima in 2K-8K",
   "wofuer": "wie anima-anime-normal, aber 2K bis 8K (zielgroesse, Standard 4096).",
-  "prompt_hinweis": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder.",
+  "prompt_hinweis": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
   "stile": {
     "modern": {
       "tags": "anime coloring, clean lineart, cel shading, vibrant colors"

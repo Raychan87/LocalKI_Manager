@@ -286,6 +286,47 @@ def lora_vorhanden(datei):
     return os.path.isfile(p) or not os.path.isdir(os.path.join(COMFY_DIR, "models"))
 
 
+MEHRERE_NEGATIV = "multiple girls, multiple boys, 2girls, 2boys, multiple views, reference sheet, split screen, clone"
+TAG_FAMILIEN = ("illustrious", "pony", "anima")   # Danbooru-Tags mit Personenzahl (1girl, 2girls, solo …)
+
+
+def _personenzahl(r, wf, prompt, negative, args):
+    """Danbooru-Modelle (Anima, Illustrious/NoobAI/WAI, Pony) brauchen die Personenzahl als Tag, sonst malen sie
+    gern mehrere Figuren nebeneinander bzw. verschmelzen mehrere zu einer.
+      keine Angabe oder genau eine Person -> 'solo' ergaenzen, mehrere Figuren im Negativ ausschliessen
+      mehrere (2girls, 1girl+1boy, group …) -> 'multiple girls/boys' ergaenzen, 'solo' im Negativ ausschliessen
+    Nicht bei Rezepten ohne Personen (ihr Negativ-Prompt schliesst Menschen aus) und bei 'no humans'.
+    Gibt (prompt, negative, hinweis|None) zurueck."""
+    if familie(r) not in TAG_FAMILIEN or r.get("prompt_art") == "text":
+        return prompt, negative, None
+    p = prompt.lower()
+    neg_vorlage = " ".join(n.get("inputs", {}).get("text", "") for n in wf.values()
+                           if isinstance(n.get("inputs", {}).get("text"), str) and "%NEGATIVE%" in n["inputs"]["text"])
+    if re.search(r"\b(1girl|1boy|people|humans?)\b", neg_vorlage, re.I) or re.search(r"\bno[ _]humans\b", p):
+        return prompt, negative, None
+
+    def anzahl(wort):
+        return sum(int(z) for z in re.findall(rf"\b(\d+)\+?{wort}s?\b", p))
+    maedchen, jungen, andere = anzahl("girl"), anzahl("boy"), anzahl("other")
+    gruppe = re.search(r"\b(multiple[ _](?:girls|boys|people)|group|couple|crowd|duo|trio|everyone)\b", p)
+    if gruppe or maedchen + jungen + andere >= 2:
+        zusatz = [t for t, bed in (("multiple girls", maedchen >= 2), ("multiple boys", jungen >= 2)) if bed and t not in p]
+        if zusatz:
+            prompt = prompt + ", " + ", ".join(zusatz)
+        negative = ", ".join(x for x in (negative, "solo") if x)
+        return prompt, negative, "mehrere Personen: " + (", ".join(zusatz) + " ergaenzt, " if zusatz else "") + "'solo' ausgeschlossen"
+    if re.search(r"\bsolo\b", p):
+        return prompt, ", ".join(x for x in (negative, MEHRERE_NEGATIV) if x), None
+    # ohne Personenzahl nur eingreifen, wenn ueberhaupt eine Person vorkommt (sonst kaeme bei Landschaft/Tier eine dazu)
+    person = re.search(r"\b(girls?|boys?|wom[ae]n|m[ae]n|persons?|lady|ladies|guys?|female|male|character|maid|knight|"
+                       r"witch|princess|prince|warrior|idol|teen|adult|mature)\b", p)
+    if maedchen + jungen + andere == 0 and not person and not args.get("figur"):
+        return prompt, negative, None
+    hinweis = ("eine Person: 'solo' ergaenzt" if maedchen + jungen + andere == 1
+               else "keine Personenzahl angegeben: 'solo' ergaenzt (fuer mehrere Personen z. B. 2girls angeben)")
+    return ("solo, " + prompt if prompt else "solo"), ", ".join(x for x in (negative, MEHRERE_NEGATIV) if x), hinweis
+
+
 def figur_namen(wert):
     """'figur_a' oder mehrere: 'figur_a, figur_b' / 'figur_a + figur_b' / 'figur_a und figur_b'."""
     teile = wert if isinstance(wert, list) else re.split(r"\s*(?:,|\+|&|\bund\b|\band\b)\s*", str(wert))
@@ -1008,6 +1049,9 @@ def run_recipe(bereich, args):
     negative = ", ".join(x for x in (args.get("negative") or "", sneg) if x)
     if ausschnitt and ausschnitt != "ganzkoerper" and r.get("prompt_art") != "text":
         negative = ", ".join(x for x in (negative, "full body, chibi inset, reference sheet") if x)
+    full_prompt, negative, zahl_hinweis = _personenzahl(r, wf, full_prompt, negative, args)
+    if zahl_hinweis:
+        args["_hinweise"] = args.get("_hinweise", []) + ["Personenzahl – " + zahl_hinweis]
     if r.get("freistellen") == "chroma":   # Hintergrundfarbe, die in der Figur nicht vorkommt
         farbe = "blau" if re.search(r"\bgreen\b|gruen|grün", full_prompt, re.I) else "gruen"
         args["_hintergrund_wert"] = HINTERGRUENDE[farbe][1 if r.get("prompt_art") == "text" else 0]
@@ -1103,6 +1147,8 @@ def _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora
         lines.append("Malen nach Zahlen: " + " | ".join(infos))
     if args.get("_animation_hinweise"):
         lines.append("Animation: " + " | ".join(args["_animation_hinweise"]))
+    if args.get("_hinweise"):
+        lines.append("Hinweis: " + " | ".join(args["_hinweise"]))
     lines.append("Gespeichert:\n" + "\n".join(saved))
     lines.append("Bitte dem Nutzer Rezept, Modell, LoRAs, Figur, Stil, Groesse und Seed nennen.")
     return [{"type": "text", "text": "\n".join(lines)}] + content
@@ -1294,6 +1340,9 @@ def build_tools():
             props.pop("stil", None)
         lines.append(b.get("auswahl", "Nennt der Nutzer ein Modell, einen Zweck oder ein Rezept, genau das nehmen. "
                                        "Sonst selbst das passendste Rezept waehlen."))
+        lines.append("Personenzahl: Bittet der Nutzer um EINE Person/Figur, genau eine erzeugen (Tags: 1girl bzw. 1boy + solo; "
+                     "Saetze: 'a single woman, alone'). Nennt er mehrere oder zaehlt Personen auf, die Zahl angeben "
+                     "(2girls / 1girl, 1boy / 3girls bzw. 'two women', 'three friends') und jede Person einzeln beschreiben.")
         lines.append("Nach dem Bild dem Nutzer Rezept, Modell, LoRAs, Stil, Groesse und Seed nennen. "
                      "Dauert inkl. Laden 1-5 Minuten (high laenger). Waehrend der Erzeugung keine weiteren Anfragen.")
         required = ["prompt"] if all(r.get("prompt_pflicht", True) for r in bereit) else []

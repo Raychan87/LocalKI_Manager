@@ -13,7 +13,7 @@
   ],
   "titel": "Sticker zum Drucken",
   "wofuer": "Druck-Aufkleber: Groesse per cm (300 dpi), freigestellt",
-  "prompt_hinweis": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, waving, thumbs up). KEINEN Hintergrund und KEINEN Bildausschnitt in den Prompt schreiben: Ausschnitt ueber den Parameter ausschnitt. Druck-Aufkleber behalten den weissen Rand.",
+  "prompt_hinweis": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, waving, thumbs up). KEINEN Hintergrund und KEINEN Bildausschnitt in den Prompt schreiben: Ausschnitt ueber den Parameter ausschnitt. Druck-Aufkleber behalten den weissen Rand. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
   "stile": {
     "modern": {
       "tags": "anime coloring, clean lineart, cel shading, vibrant colors"

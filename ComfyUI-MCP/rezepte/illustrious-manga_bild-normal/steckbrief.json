@@ -12,7 +12,7 @@
   ],
   "titel": "Manga-Bild S/W",
   "wofuer": "fertige Manga-Illustration schwarz-weiss (Stile graustufen, raster, nur_linien).",
-  "prompt_hinweis": "Danbooru-Tags kommagetrennt (1girl, solo, long hair, blue eyes, school uniform, outdoors ...). Bekannte Charaktere als Danbooru-Tag, z. B. 'hatsune miku' oder 'character name (series)', dazu die Serie. Qualitaets-Tags NICHT selbst schreiben.",
+  "prompt_hinweis": "Danbooru-Tags kommagetrennt (1girl, solo, long hair, blue eyes, school uniform, outdoors ...). Bekannte Charaktere als Danbooru-Tag, z. B. 'hatsune miku' oder 'character name (series)', dazu die Serie. Qualitaets-Tags NICHT selbst schreiben. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
   "stile": {
     "graustufen": {
       "tags": "greyscale, shading"
