@@ -426,6 +426,7 @@ internal sealed class TrayApp : ApplicationContext
         {
             fenster = new StatusFenster(menue, basis);
             fenster.LadenGeklickt += id => _ = ModellLadenAsync(id);
+            fenster.ChatGeklickt += ChatOeffnen;
             fenster.EntladenGeklickt += id => _ = ModellEntladenAsync(id);
             fenster.UpdateGeklickt += w => _ = UpdateAsync(w);
             naechsteModellliste = DateTime.MinValue;

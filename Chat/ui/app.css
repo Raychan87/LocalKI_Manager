@@ -4,7 +4,7 @@
   --radius: 10px;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--hg); color: var(--text); font: 14.5px/1.55 "Segoe UI", system-ui, sans-serif; }
+html, body { margin: 0; height: 100%; background: var(--hg); color: var(--text); font: 14.5px/1.55 "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", system-ui, sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 .gedimmt { color: var(--gedimmt); }

@@ -11,7 +11,11 @@ namespace LokalKI.Chat;
 /// </summary>
 internal sealed class Einstellungen
 {
-    public static string Ordner { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Local_KI_Chat");
+    /// <summary>Datenordner (Einstellungen, Verläufe, Bilder); mit --daten &lt;Ordner&gt; abweichend (z. B. Demo/Test).</summary>
+    public static string Ordner { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Local_KI_Chat");
+
+    /// <summary>Ordner für Oberfläche und WebView2-Cache; bei --daten darin, sonst %LOCALAPPDATA%\Local_KI_Chat.</summary>
+    public static string LokalOrdner { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Local_KI_Chat");
     private static string Datei => Path.Combine(Ordner, "einstellungen.json");
 
     public const string StandardSystemprompt =

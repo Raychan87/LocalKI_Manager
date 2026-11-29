@@ -15,6 +15,30 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
         auf der GPU läuft immer nur eins davon
 ```
 
+## Bildschirmfotos
+
+<table>
+<tr>
+<td width="68%"><img src="docs/bilder/chat.png" alt="Local KI Chat"></td>
+<td width="32%"><img src="docs/bilder/manager.png" alt="Local KI Manager – Statusfenster"></td>
+</tr>
+<tr>
+<td><b>Local KI Chat</b> – eigener Chat für alle Modelle von llama-swap: Markdown, Tabellen, Code und Mermaid-Diagramme, oben live Token/s und Prompt-Fortschritt, rechts oben die Modellliste.</td>
+<td><b>Manager</b> – Statusfenster im Tray: geladene Modelle, RAM/VRAM/GPU, Bildfortschritt mit Rezept und Seed, Token/s der letzten Anfrage, Versionen, Modell vorladen/entladen und Knopf zum Chat.</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/bilder/chat_bild_fortschritt.png" alt="Bild wird erzeugt"></td>
+<td width="50%"><img src="docs/bilder/chat_bild.png" alt="Fertiges Bild im Chat"></td>
+</tr>
+<tr>
+<td><b>Bilder im Chat</b> – das Modell ruft die Bild-Werkzeuge des ComfyUI-MCP auf; der Fortschritt (Schritt x/y) läuft live mit.</td>
+<td>Das fertige Bild erscheint direkt in der Antwort, mit Rezept, Modell und Seed; alle Bilder sammelt der Reiter <i>Bilder</i>.</td>
+</tr>
+</table>
+
 ## Ordner
 
 ```

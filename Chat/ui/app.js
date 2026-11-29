@@ -692,7 +692,12 @@ window.chrome.webview.addEventListener("message", (e) => {
       modelleZeigen(m.modelle, m.letztesModell); bildWerkzeugeZeigen(); verbindungZeigen(m); statusZeigen(); break;
     case "status":
       zustand.laufend = m.ok ? m.laufend : [];
-      if (!m.ok && zustand.verbunden) $("#verbindung .punkt").className = "punkt fehler";
+      if (!m.ok) {
+        // nicht erreichbar: der Chat versucht es alle 3 s selbst erneut (C# verbindet neu, sobald der Server antwortet)
+        $("#verbindung .punkt").className = "punkt fehler";
+        $("#verbindungText").textContent = `${m.server || zustand.einstellungen.server}: nicht erreichbar – versuche erneut …`;
+        zustand.verbunden = false;
+      }
       // Ohne zuletzt benutztes Modell einmalig das gerade geladene wählen (spart einen Modellwechsel)
       if (!zustand.modellVorgewaehlt && zustand.modelle.length) {
         zustand.modellVorgewaehlt = true;

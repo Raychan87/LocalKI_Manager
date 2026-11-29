@@ -11,6 +11,9 @@
 !/Readme-install.md
 !/LICENSE
 
+# ---- Bildschirmfotos für die README
+!/docs/
+
 # ---- Manager (Quellcode des Tray-Programms)
 !/Manager/
 /Manager/bin/

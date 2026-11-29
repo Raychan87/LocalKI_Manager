@@ -51,7 +51,7 @@ internal sealed class HauptFenster : Form
 
     private async Task StartenAsync()
     {
-        string lokal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Local_KI_Chat");
+        string lokal = Einstellungen.LokalOrdner;
         string ui = Path.Combine(lokal, "ui");
         try
         {
@@ -99,14 +99,29 @@ internal sealed class HauptFenster : Form
         }
     }
 
+    private bool llmOk;
+    private bool verbindetGerade;
+    private DateTime naechsterMcpVersuch = DateTime.MinValue;
+
     private async Task VerbindenAsync()
+    {
+        if (verbindetGerade) return;
+        verbindetGerade = true;
+        try { await VerbindenInnenAsync(); }
+        finally { verbindetGerade = false; }
+        await StatusAsync();
+    }
+
+    private async Task VerbindenInnenAsync()
     {
         llm.Einstellen(einst.SwapBasis, einst.Key);
         mcp.Einstellen(einst.McpBasis, einst.Key);
         string? llmFehler = null;
         try { modelle = await llm.ModelleAsync(); }
         catch (Exception ex) { modelle = new(); llmFehler = Meldung(ex); }
-        bool mcpOk = await mcp.VerbindenAsync();
+        llmOk = llmFehler == null;
+        naechsterMcpVersuch = DateTime.Now.AddSeconds(10);
+        bool mcpOk = llmOk && await mcp.VerbindenAsync();
         Senden(new JsonObject
         {
             ["typ"] = "verbindung",
@@ -122,7 +137,6 @@ internal sealed class HauptFenster : Form
                 ["name"] = t.Name, ["beschreibung"] = t.Beschreibung, ["schema"] = t.Schema.DeepClone(),
             }).ToArray()),
         });
-        await StatusAsync();
     }
 
     private static string Meldung(Exception ex) => ex switch
@@ -132,9 +146,16 @@ internal sealed class HauptFenster : Form
         _ => ex.Message,
     };
 
+    private DateTime naechsterLlmVersuch = DateTime.MinValue;
+
+    /// <summary>
+    /// Alle 3 s: geladene Modelle abfragen – und dabei selbst wieder verbinden: war llama-swap nicht erreichbar
+    /// (z. B. Chat vor dem Manager gestartet) und antwortet jetzt, alles neu laden; fehlt nur der Bild-MCP
+    /// (startet etwas nach llama-swap), alle 10 s erneut versuchen.
+    /// </summary>
     private async Task StatusAsync()
     {
-        if (!bereit) return;
+        if (!bereit || verbindetGerade) return;
         try
         {
             List<LaufendesModell> l = await llm.LaufendAsync();
@@ -143,8 +164,22 @@ internal sealed class HauptFenster : Form
                 ["typ"] = "status", ["ok"] = true,
                 ["laufend"] = new JsonArray(l.Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["zustand"] = m.Zustand, ["name"] = m.Name }).ToArray()),
             });
+            if (!llmOk && DateTime.Now >= naechsterLlmVersuch)
+            {
+                naechsterLlmVersuch = DateTime.Now.AddSeconds(10);   // bei Dauerfehler (z. B. falscher Key) nicht im Kreis
+                await VerbindenAsync();
+            }
+            else if (llmOk && !mcp.Verbunden && laeuft == null && DateTime.Now >= naechsterMcpVersuch)
+            {
+                naechsterMcpVersuch = DateTime.Now.AddSeconds(10);
+                if (await mcp.GesundAsync()) await VerbindenAsync();
+            }
         }
-        catch { Senden(new JsonObject { ["typ"] = "status", ["ok"] = false }); }
+        catch
+        {
+            if (llmOk) { llmOk = false; naechsterLlmVersuch = DateTime.MinValue; }   // Verbindung verloren → neu verbinden, sobald wieder da
+            Senden(new JsonObject { ["typ"] = "status", ["ok"] = false, ["server"] = einst.Server });
+        }
     }
 
     // ------------------------------------------------------------------ Nachrichten der Oberfläche

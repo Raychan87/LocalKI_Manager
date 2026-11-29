@@ -31,6 +31,12 @@ internal sealed class StatusFenster : Form
     private readonly Button laden = new() { Text = "Laden" };
     private readonly Button entladen = new() { Text = "Entladen" };
 
+    // Kopfzeile: Chat starten (rechts neben dem Titel)
+    private readonly Button chat = new() { Text = "Chat öffnen" };
+
+    /// <summary>Klick auf "Chat öffnen".</summary>
+    public event Action? ChatGeklickt;
+
     /// <summary>Klick auf eine rote neue Version: Werkzeug aktualisieren.</summary>
     public event Action<Werkzeug>? UpdateGeklickt;
     private readonly List<(Rectangle Feld, Werkzeug W)> updateFelder = new();
@@ -54,7 +60,7 @@ internal sealed class StatusFenster : Form
         ClientSize = new Size(S(400), S(420));
         SetStyle(ControlStyles.ResizeRedraw, true);
 
-        foreach (Button b in new[] { laden, entladen })
+        foreach (Button b in new[] { laden, entladen, chat })
         {
             b.FlatStyle = FlatStyle.Flat;
             b.BackColor = Farben.AkzentDunkel;
@@ -62,8 +68,10 @@ internal sealed class StatusFenster : Form
             b.FlatAppearance.BorderColor = Farben.Akzent;
             b.Cursor = Cursors.Hand;
         }
-        entladen.BackColor = Farben.Flaeche;
-        entladen.FlatAppearance.BorderColor = Farben.Linie;
+        entladen.BackColor = chat.BackColor = Farben.Flaeche;
+        entladen.FlatAppearance.BorderColor = chat.FlatAppearance.BorderColor = Farben.Linie;
+        chat.Click += (_, _) => ChatGeklickt?.Invoke();
+        Controls.Add(chat);
         auswahl.DrawItem += AuswahlZeichnen;
         laden.Click += (_, _) => { if (auswahl.SelectedItem is ModellEintrag m) LadenGeklickt?.Invoke(m.Id); };
         entladen.Click += (_, _) => { if (auswahl.SelectedItem is ModellEintrag m) EntladenGeklickt?.Invoke(m.Id); };
@@ -84,6 +92,12 @@ internal sealed class StatusFenster : Form
         entladen.SetBounds(w - rand - bb, S(8), bb, h);
         laden.SetBounds(w - rand - 2 * bb - luecke, S(8), bb, h);
         auswahl.SetBounds(rand, S(9), Math.Max(S(80), laden.Left - luecke - rand), h);
+
+        // "Chat öffnen" in der Kopfzeile direkt hinter dem Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)
+        chat.Font = fKlein;
+        Size titel = TextRenderer.MeasureText("Local KI Manager", fKopf);
+        int ch = S(24), cb = TextRenderer.MeasureText(chat.Text, fKlein).Width + S(18);
+        chat.SetBounds(rand + titel.Width + S(6), S(12) + (titel.Height - ch) / 2, cb, ch);
     }
 
     /// <summary>Modellliste für die Auswahl aktualisieren (Auswahl bleibt erhalten).</summary>
