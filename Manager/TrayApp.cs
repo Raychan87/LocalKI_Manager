@@ -57,6 +57,8 @@ internal sealed class TrayApp : ApplicationContext
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Nach Updates suchen", async (_, _) => { await updater.PruefenAsync(); FensterZeigen(); }));
         menue.Items.Add(Punkt("Strata-Modelle verwalten …", async (_, _) => await StrataVerwaltenAsync()));
+        menue.Items.Add(Punkt("llama.cpp-Modell hinzufügen …", async (_, _) => await LlamaModellAsync()));
+        menue.Items.Add(Punkt("Modell entfernen …", async (_, _) => await ModellEntfernenAsync()));
         menue.Items.Add(Punkt("Figur (LoRA) einrichten …", (_, _) => FigurEinrichten()));
         menue.Items.Add(Punkt("Verknüpfung auf den Desktop", (_, _) => Desktop()));
         autostartPunkt = Punkt("Mit Windows starten", (_, _) => AutostartUmschalten());
@@ -171,6 +173,36 @@ internal sealed class TrayApp : ApplicationContext
         List<string> neu = await StrataAbgleichenAsync();
         if (neu.Count == 0) Hinweis("Keine neuen Strata-Presets. Geänderte oder gelöschte Presets gelten nach dem Neustart von llama-swap.", ToolTipIcon.Info);
         await SwapNeuStartenAsync();   // auch ohne neue: gelöschte Presets werden ausgeblendet
+    }
+
+    /// <summary>GGUF-Modell von Hugging Face oder aus Data\Models als llama.cpp-Modell eintragen, danach llama-swap neu starten.</summary>
+    private async Task LlamaModellAsync()
+    {
+        if (!File.Exists(Pfade.SwapConfig)) { Hinweis("config.yaml fehlt: " + Pfade.SwapConfig, ToolTipIcon.Error); return; }
+        string? id;
+        using (var dialog = new LlamaModellDialog(basis))
+        {
+            dialog.ShowDialog();
+            id = dialog.NeueId;
+        }
+        if (id == null) return;
+        Hinweis($"Modell „{id}“ eingetragen – llama-swap startet neu.", ToolTipIcon.Info);
+        await SwapNeuStartenAsync();
+    }
+
+    /// <summary>Modelle aus config.yaml entfernen (llama.cpp: Datei wahlweise in den Papierkorb, Strata: Preset mit), danach llama-swap neu.</summary>
+    private async Task ModellEntfernenAsync()
+    {
+        if (!File.Exists(Pfade.SwapConfig)) { Hinweis("config.yaml fehlt: " + Pfade.SwapConfig, ToolTipIcon.Error); return; }
+        List<string> weg;
+        using (var dialog = new ModellEntfernenDialog(basis))
+        {
+            dialog.ShowDialog();
+            weg = dialog.Entfernt;
+        }
+        if (weg.Count == 0) return;
+        Hinweis("Entfernt: " + string.Join(", ", weg) + " – llama-swap startet neu.", ToolTipIcon.Info);
+        await SwapNeuStartenAsync();
     }
 
     /// <summary>llama-swap mit frisch erzeugter Konfiguration neu starten (Bild-MCP folgt von selbst).</summary>

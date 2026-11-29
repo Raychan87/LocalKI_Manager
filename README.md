@@ -50,7 +50,12 @@ Ausführlich: **[Readme-install.md](Readme-install.md)**.
    - bietet fehlende Programme zur Installation an: **llama-swap** und **llama.cpp** (Pflicht), **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** (optional).
 4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `rezepte_liste`, was fehlt), Strata-Modell siehe [Readme-install.md](Readme-install.md).
 
-Neue Strata-Modelle: **Tray → „Strata-Modelle verwalten …“** öffnet den Strata-Launcher; jedes dort gespeicherte Preset trägt der Manager danach automatisch als Modell ein.
+Neue Modelle über das Tray-Menü:
+- **„llama.cpp-Modell hinzufügen …“** – Hugging-Face-Repo eingeben (z. B. `unsloth/Qwen3-8B-GGUF`), Variante wählen, GPU oder CPU, Kontext; der Manager lädt die Datei nach `Data\Models` und trägt das Modell ein. Oder eine vorhandene GGUF-Datei wählen.
+- **„Strata-Modelle verwalten …“** – öffnet den Strata-Launcher; jedes dort gespeicherte Preset trägt der Manager danach automatisch als Modell ein.
+- **„Modell entfernen …“** – nimmt ein Modell aus `config.yaml`; bei llama.cpp wahlweise mit Modelldatei (Papierkorb), bei Strata wird das Preset mit gelöscht (die Strata-Modelldateien bleiben).
+
+Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung `config.yaml.bak-…`) und dürfen danach angepasst werden.
 
 Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
 

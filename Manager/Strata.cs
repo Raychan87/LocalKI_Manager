@@ -58,6 +58,21 @@ internal static class Strata
         catch { return Presets; }
     }
 
+    /// <summary>Preset in Strata löschen (Modelldateien bleiben). true = danach wirklich weg.</summary>
+    public static async Task<bool> PresetLoeschenAsync(string name)
+    {
+        using Process p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c strata launch --delete-preset \"{name}\" --yes")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+        }) ?? throw new Exception("strata startet nicht");
+        _ = p.StandardOutput.ReadToEndAsync();
+        _ = p.StandardError.ReadToEndAsync();
+        using var cts = new CancellationTokenSource(30000);
+        await p.WaitForExitAsync(cts.Token);
+        List<StrataPreset>? danach = await LesenAsync();
+        return danach != null && !danach.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>Strata-Launcher (geführte Bildschirme) im Konsolenfenster öffnen und warten, bis er geschlossen wird.</summary>
     public static async Task LauncherAsync()
     {
@@ -77,37 +92,22 @@ internal static class Strata
         var neu = new List<string>();
         string datei = Pfade.SwapConfig;
         if (!File.Exists(datei) || presets.Count == 0) return neu;
-        var zeilen = File.ReadAllLines(datei).ToList();
-        string alles = string.Join("\n", zeilen);
+        string[] zeilen = File.ReadAllLines(datei);
 
-        var genutzt = Regex.Matches(alles, PresetMuster).Select(PresetName).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var ids = Regex.Matches(alles, @"(?m)^  ([^\s#][^:]*):").Select(m => m.Groups[1].Value.Trim().Trim('"'))
-                       .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var genutzt = Regex.Matches(string.Join("\n", zeilen), PresetMuster).Select(PresetName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> ids = ConfigDatei.ModellIds(zeilen);
         var fehlend = presets.Where(p => !genutzt.Contains(p.Name)).ToList();
         if (fehlend.Count == 0) return neu;
 
-        int models = zeilen.FindIndex(z => z.StartsWith("models:", StringComparison.Ordinal));
-        if (models < 0) return neu;
-        // Ende von models: = nächste Zeile auf oberster Ebene (z. B. groups:), davor stehende Leer-/Kommentarzeilen bleiben dort
-        int ende = zeilen.FindIndex(models + 1, z => z.Length > 0 && !char.IsWhiteSpace(z[0]) && !z.StartsWith('#'));
-        if (ende < 0) ende = zeilen.Count;
-        int einfuegen = ende;
-        while (einfuegen > models + 1 && (zeilen[einfuegen - 1].Trim().Length == 0 || zeilen[einfuegen - 1].StartsWith('#')))
-            einfuegen--;
-
-        var block = new List<string>();
-        if (!zeilen.Contains(Markierung)) block.AddRange(new[] { "", Markierung });
+        var bloecke = new List<(string, List<string>)>();
         foreach (StrataPreset p in fehlend)
         {
-            string basis = "strata-" + Regex.Replace(p.Name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
-            string id = basis;
-            for (int n = 2; ids.Contains(id); n++) id = basis + "-" + n;
+            string id = ConfigDatei.FreieId("strata-" + p.Name, ids);
             ids.Add(id);
             string beschreibung = string.Join(" ", new[] { p.Familie, p.Modell }.Where(x => !string.IsNullOrWhiteSpace(x)));
             string kontext = p.Kontext is int k && k > 0 ? (k % 1024 == 0 ? $"{k / 1024}k" : k.ToString()) : "preset";
-            block.AddRange(new[]
+            bloecke.Add((id, new List<string>
             {
-                "",
                 $"  {id}:   # Strata-Preset {p.Name}" + (beschreibung.Length > 0 ? $" ({beschreibung})" : "") + $", übernommen am {DateTime.Now:dd.MM.yyyy}",
                 $"    name: Strata {p.Name}",
                 $"    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${{PORT}} -Preset \"{p.Name}\" -Context {kontext} -Set none",
@@ -115,24 +115,11 @@ internal static class Strata
                 "    proxy: http://127.0.0.1:${PORT}",
                 "    checkEndpoint: /v1/models",
                 "    ttl: 0                # bleibt geladen, bis etwas anderes die GPU braucht",
-            });
+            }));
             neu.Add(id);
         }
-        zeilen.InsertRange(einfuegen, block);
-
-        // In die GPU-Gruppe (groups: -> gpu: -> members:), damit es andere GPU-Modelle ablöst statt daneben zu laden
-        int gruppen = zeilen.FindIndex(z => z.StartsWith("groups:", StringComparison.Ordinal));
-        int gpu = gruppen < 0 ? -1 : zeilen.FindIndex(gruppen + 1, z => Regex.IsMatch(z, @"^  gpu:\s*(#.*)?$"));
-        int mitglieder = gpu < 0 ? -1 : zeilen.FindIndex(gpu + 1, z => Regex.IsMatch(z, @"^    members:\s*(#.*)?$"));
-        if (mitglieder >= 0)
-        {
-            int letzte = mitglieder;
-            for (int i = mitglieder + 1; i < zeilen.Count && Regex.IsMatch(zeilen[i], @"^\s{6,}-\s"); i++) letzte = i;
-            zeilen.InsertRange(letzte + 1, neu.Select(id => $"      - {id}   # vom Local KI Manager"));
-        }
-
-        File.Copy(datei, datei + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true);
-        File.WriteAllLines(datei, zeilen, new UTF8Encoding(false));
+        // GPU-Gruppe: löst andere GPU-Modelle ab statt daneben zu laden
+        ConfigDatei.Einfuegen(Markierung, bloecke, "gpu");
         return neu;
     }
 }

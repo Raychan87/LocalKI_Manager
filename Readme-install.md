@@ -49,7 +49,7 @@ Später nachinstallieren oder aktualisieren: Statusfenster → **Versionen** →
 
 | Wohin | Was |
 |---|---|
-| `Data\Models\` | GGUF-Dateien für llama.cpp – Dateinamen stehen in `config.yaml` (`-m ${modelle}/…`) |
+| `Data\Models\` | GGUF-Dateien für llama.cpp – am einfachsten **Tray → „llama.cpp-Modell hinzufügen …“** (lädt von Hugging Face oder nimmt eine vorhandene Datei und trägt das Modell ein); von Hand: Datei ablegen und in `config.yaml` eintragen (`-m ${modelle}/…`) |
 | `Tools\ComfyUI\ComfyUI\models\…` | Bildmodelle – im Chat zeigt `rezepte_liste`, was je Rezept fehlt |
 | `Data\Strata\` | Strata-Modelle (nur mit Strata) |
 
