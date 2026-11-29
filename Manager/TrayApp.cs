@@ -59,6 +59,7 @@ internal sealed class TrayApp : ApplicationContext
         menue.Items.Add(Punkt("Strata-Modelle verwalten …", async (_, _) => await StrataVerwaltenAsync()));
         menue.Items.Add(Punkt("llama.cpp-Modell hinzufügen …", async (_, _) => await LlamaModellAsync()));
         menue.Items.Add(Punkt("Modell entfernen …", async (_, _) => await ModellEntfernenAsync()));
+        menue.Items.Add(Punkt("Bildmodelle laden …", async (_, _) => await BildModelleAsync()));
         menue.Items.Add(Punkt("Figur (LoRA) einrichten …", (_, _) => FigurEinrichten()));
         menue.Items.Add(Punkt("Verknüpfung auf den Desktop", (_, _) => Desktop()));
         autostartPunkt = Punkt("Mit Windows starten", (_, _) => AutostartUmschalten());
@@ -203,6 +204,28 @@ internal sealed class TrayApp : ApplicationContext
         if (weg.Count == 0) return;
         Hinweis("Entfernt: " + string.Join(", ", weg) + " – llama-swap startet neu.", ToolTipIcon.Info);
         await SwapNeuStartenAsync();
+    }
+
+    /// <summary>Fehlende Modelldateien der Bild-Rezepte laden (Quellen: ComfyUI-MCP\modelle.json), danach Bild-MCP neu.</summary>
+    private async Task BildModelleAsync()
+    {
+        if (!Einrichtung.ComfyDa())
+        {
+            if (MessageBox.Show("ComfyUI ist nicht installiert (optional). Jetzt installieren?", "Local KI Manager",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                await UpdateAsync(Werkzeug.ComfyUI);
+            return;
+        }
+        int geladen;
+        using (var dialog = new BildModelleDialog(basis))
+        {
+            dialog.ShowDialog();
+            geladen = dialog.Geladen;
+        }
+        if (geladen == 0) return;
+        bildMcp.NeuStarten();   // neue Rezepte erscheinen in der Werkzeugliste
+        Hinweis($"{geladen} Bildmodell(e) geladen – Bild-MCP startet neu (im Chat ggf. die Werkzeugliste neu laden).", ToolTipIcon.Info);
+        await AktualisierenAsync();
     }
 
     /// <summary>llama-swap mit frisch erzeugter Konfiguration neu starten (Bild-MCP folgt von selbst).</summary>

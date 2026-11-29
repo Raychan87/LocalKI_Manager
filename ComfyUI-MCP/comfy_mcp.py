@@ -18,7 +18,7 @@ Aufbau neben diesem Skript:
                        (rechner-eigene Werte/Key optional in einstellungen.lokal.json, nicht im Repo)
   bereiche.json        Bereiche = ein MCP-Werkzeug je Bereich (bild_anime, bild_foto, ...)
   rezepte/<name>/      ein Ordner je Rezept: steckbrief.json + workflow.json (ComfyUI-API-Format)
-  ..\Data\Images\      fertige Bilder (Ordner in einstellungen.json, relativ zu diesem Skript)
+  ../Data/Images/      fertige Bilder (Ordner in einstellungen.json, relativ zu diesem Skript)
 
 Rezeptnamen: modell-zweck-stufe (z. B. illustrious-anime-high). Bindestrich trennt die Teile,
 Unterstrich verbindet Woerter im Zweck. Der Parameter "rezept" nimmt den vollen Namen ODER
@@ -654,22 +654,70 @@ CUSTOM_NODES = {"ApplyTiledDiffusion": "ComfyUI-MooshieTiledDiffusion",
                 "MalenNachZahlen": "comfyui-malen-nach-zahlen"}
 
 
-def missing_files(wf):
-    models = os.path.join(COMFY_DIR, "models")
-    if not os.path.isdir(models):
-        return []
-    missing = []
+def load_modellliste():
+    """Download-Quellen der Modelldateien: modelle.json (Repo) + modelle.lokal.json (privat, z. B. eigene Rezepte)."""
+    liste = dict((_load_json(os.path.join(HERE, "modelle.json"), {}) or {}).get("dateien", {}))
+    liste.update((_load_json(os.path.join(HERE, "modelle.lokal.json"), {}) or {}).get("dateien", {}))
+    return liste
+
+
+def benoetigte_dateien(wf):
+    """(Dateiname, Ordner unter models, moegliche Ordner) aller Modelldateien eines Workflows."""
+    erg = []
     for n in wf.values():
         ct = n.get("class_type")
         if ct in MODEL_DIRS:
             key, dirs = MODEL_DIRS[ct]
-            fname = n["inputs"].get(key)
-            if isinstance(fname, str) and not any(
-                    os.path.isfile(os.path.join(models, d, fname.replace("\\", os.sep))) for d in dirs):
-                missing.append(f"{fname} (gehoert nach models\\{dirs[0]})")
+            fname = n.get("inputs", {}).get(key)
+            if isinstance(fname, str) and not fname.startswith("%"):
+                erg.append((fname, dirs[0], dirs))
+    return erg
+
+
+def _vorhanden(fname, dirs):
+    models = os.path.join(COMFY_DIR, "models")
+    return any(os.path.isfile(os.path.join(models, d, fname.replace("\\", os.sep))) for d in dirs)
+
+
+def missing_files(wf):
+    if not os.path.isdir(os.path.join(COMFY_DIR, "models")):
+        return []
+    quellen = load_modellliste()
+    missing = []
+    for fname, ordner, dirs in benoetigte_dateien(wf):
+        if not _vorhanden(fname, dirs):
+            hinweis = "; laden: Local KI Manager -> Bildmodelle laden" if os.path.basename(fname) in quellen else ""
+            missing.append(f"{fname} (gehoert nach models\\{ordner}{hinweis})")
+    for n in wf.values():
+        ct = n.get("class_type")
         if ct in CUSTOM_NODES and not os.path.isdir(os.path.join(COMFY_DIR, "custom_nodes", CUSTOM_NODES[ct])):
             missing.append(f"Zusatz-Node {CUSTOM_NODES[ct]} (gehoert nach custom_nodes)")
     return sorted(set(missing))
+
+
+def fehlende_modelle():
+    """Fuer den Local KI Manager (Aufruf --fehlende-modelle): je Rezept die fehlenden Dateien und deren Quellen."""
+    quellen = load_modellliste()
+    rezepte, dateien = [], {}
+    for r in sorted(load_rezepte().values(), key=lambda x: (x.get("bereich", ""), x["name"])):
+        if r.get("status") == "geplant":
+            continue
+        wfs = [r.get("workflow", "workflow.json")] + [w for w in (r.get("workflow_bei") or {}).values() if not w.startswith("!")]
+        fehlt = set()
+        for w in wfs:
+            try:
+                wf = load_wf(r, w)
+            except RuntimeError:
+                continue
+            for fname, ordner, dirs in benoetigte_dateien(wf):
+                name = os.path.basename(fname.replace("\\", "/"))
+                eintrag = dateien.setdefault(name, dict(quellen.get(name, {}), datei=fname, ordner=ordner,
+                                                         vorhanden=_vorhanden(fname, dirs), quelle_bekannt=name in quellen))
+                if not eintrag["vorhanden"]:
+                    fehlt.add(name)
+        rezepte.append({"name": r["name"], "bereich": r.get("bereich"), "titel": r.get("titel", ""),
+                        "nsfw": bool(r.get("nsfw")), "fehlt": sorted(fehlt)})
+    return {"models_ordner": os.path.join(COMFY_DIR, "models"), "rezepte": rezepte, "dateien": dateien}
 
 
 def _wf_file(r, args):
@@ -1595,6 +1643,9 @@ def http_dienst(host, port):
 
 def main():
     a = sys.argv[1:]
+    if "--fehlende-modelle" in a:   # fuer den Local KI Manager ("Bildmodelle laden …")
+        sys.stdout.buffer.write(json.dumps(fehlende_modelle(), ensure_ascii=False).encode("utf-8"))
+        return
     if "--http" in a:
         def wert(name, standard):
             return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else standard

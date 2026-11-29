@@ -50,7 +50,7 @@ Später nachinstallieren oder aktualisieren: Statusfenster → **Versionen** →
 | Wohin | Was |
 |---|---|
 | `Data\Models\` | GGUF-Dateien für llama.cpp – am einfachsten **Tray → „llama.cpp-Modell hinzufügen …“** (lädt von Hugging Face oder nimmt eine vorhandene Datei und trägt das Modell ein); von Hand: Datei ablegen und in `config.yaml` eintragen (`-m ${modelle}/…`) |
-| `Tools\ComfyUI\ComfyUI\models\…` | Bildmodelle – im Chat zeigt `rezepte_liste`, was je Rezept fehlt |
+| `Tools\ComfyUI\ComfyUI\models\…` | Bildmodelle – am einfachsten **Tray → „Bildmodelle laden …“** (Rezepte anhaken, der Manager lädt die fehlenden Dateien in den richtigen Ordner und prüft sie per SHA256). Rezepte ohne ihre Modelle blendet der Bild-MCP aus; im Chat zeigt `rezepte_liste`, was fehlt. Quellen: `ComfyUI-MCP\modelle.json` (Lizenzen der Modelle beachten). Für Downloads mit Anmeldung: `HF_TOKEN` bzw. `CIVITAI_TOKEN` setzen |
 | `Data\Strata\` | Strata-Modelle (nur mit Strata) |
 
 **Strata (optional):** installiert der Manager (offizielles Installationsskript im Konsolenfenster). Modelle danach am einfachsten über **Tray → „Strata-Modelle verwalten …“**: Das öffnet den Strata-Launcher; dort ein Modell aussuchen (wird geladen) und als Preset speichern. Nach dem Schließen trägt der Manager jedes neue Preset automatisch als Modell in `config.yaml` ein (markierter Abschnitt am Ende von `models:` plus GPU-Gruppe, vorher Sicherung `config.yaml.bak-…`) und startet llama-swap neu. Gelöschte Presets werden ausgeblendet.

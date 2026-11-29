@@ -53,6 +53,7 @@ Ausführlich: **[Readme-install.md](Readme-install.md)**.
 Neue Modelle über das Tray-Menü:
 - **„llama.cpp-Modell hinzufügen …“** – Hugging-Face-Repo eingeben (z. B. `unsloth/Qwen3-8B-GGUF`), Variante wählen, GPU oder CPU, Kontext; der Manager lädt die Datei nach `Data\Models` und trägt das Modell ein. Oder eine vorhandene GGUF-Datei wählen.
 - **„Strata-Modelle verwalten …“** – öffnet den Strata-Launcher; jedes dort gespeicherte Preset trägt der Manager danach automatisch als Modell ein.
+- **„Bildmodelle laden …“** – zeigt die Bild-Rezepte, denen Modelle fehlen, mit Download-Größe; angehakte werden geladen (Quellen und Prüfsummen in `ComfyUI-MCP\modelle.json`, 27 Dateien, zusammen ca. 127 GB für alle Rezepte).
 - **„Modell entfernen …“** – nimmt ein Modell aus `config.yaml`; bei llama.cpp wahlweise mit Modelldatei (Papierkorb), bei Strata wird das Preset mit gelöscht (die Strata-Modelldateien bleiben).
 
 Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung `config.yaml.bak-…`) und dürfen danach angepasst werden.
