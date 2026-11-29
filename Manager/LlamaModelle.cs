@@ -156,7 +156,8 @@ internal static class LlamaModelle
             "      ${llama}",
             "      -m ${modelle}/" + datei,
         };
-        if (mmproj != null) z.Add("      --mmproj ${modelle}/" + mmproj + "   # Bildverständnis");
+        // Achtung: in "cmd: |" ist "#" KEIN Kommentar – alles geht wörtlich an llama-server. Also keine Kommentare hier.
+        if (mmproj != null) z.Add("      --mmproj ${modelle}/" + mmproj);
         if (gpu)
         {
             z.Add("      -ngl 99 -fa on");
