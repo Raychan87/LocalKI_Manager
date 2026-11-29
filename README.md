@@ -79,10 +79,11 @@ Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroff
 
 - **Eingabeleiste:** Modell wählen (👁 = versteht Bilder), Dateien und Bilder anhängen (📎, Ziehen oder **Strg+V**), Schalter für **Web** und **Bilder**. Enter sendet, Umschalt+Enter = neue Zeile, Esc stoppt.
 - **Werkzeuge:** Das Modell kann im Web suchen (DuckDuckGo, ohne Key) und Seiten lesen, und mit dem Bild-MCP Bilder erzeugen oder bearbeiten – Bilder erscheinen im Chat; Rechtsklick: speichern (volle Größe), kopieren, anhängen.
-- **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer; oben, welches Modell gerade geladen ist.
+- **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer. Kopfzeile: neben den Reitern live Token/s und Token-Anzahl, solange eine Antwort läuft; rechts die geladenen Modelle wie im Manager. Bildaufträge mit Fortschrittsbalken (Schritt x/y, Teil, Warteschlange – vom Manager über den Bild-MCP, auch übers Netz). Dunkle Titelleiste.
 - **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {bilder: true}` in `config.yaml`).
 - **Reiter „Bilder“:** Bild-Werkzeuge direkt, ohne Sprachmodell – Rezept, Prompt, Format, Figur, Stil, Eingabebild; Galerie der Ergebnisse.
 - **Bearbeiten:** „✎ Bearbeiten“ an der letzten eigenen Nachricht (z. B. nach Stopp) – Text ändern, „Neu senden“; alles danach wird ersetzt. „↻ Neu generieren“ fragt dieselbe Nachricht noch einmal.
+- **Löschen:** „🗑 Löschen“ an jeder Nachricht (beim Darüberfahren; zweiter Klick bestätigt). Eine KI-Antwort verschwindet samt ihren Werkzeug-Ergebnissen und Bildern – so lassen sich z. B. die letzten Nachrichten einzeln entfernen und an früherer Stelle weiterschreiben.
 - **Verlauf:** Seitenleiste mit allen Unterhaltungen (umbenennen, löschen). Gespeichert auf dem Rechner, auf dem der Chat läuft: `%APPDATA%\Local_KI_Chat` (der API-Key dort nur verschlüsselt; ohne Eintrag gilt `LLAMA_SWAP_KEY`).
 - Braucht die Microsoft Edge WebView2-Laufzeit (bei Windows 10/11 normalerweise vorhanden). Bauen: `Chat\Bauen.bat`.
 

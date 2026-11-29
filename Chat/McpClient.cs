@@ -1,4 +1,4 @@
-using System.Net.Http.Headers;
+﻿using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -8,6 +8,9 @@ namespace LokalKI.Chat;
 internal sealed record McpWerkzeug(string Name, string Beschreibung, JsonNode Schema);
 
 internal sealed record McpBild(byte[] Daten, string Mime);
+
+/// <summary>Lebenszeichen eines laufenden Bildauftrags (ComfyUI-Stand vom Local KI Manager über den Bild-MCP).</summary>
+internal sealed record McpFortschritt(string Text, string? Comfy, int? Schritt, int? Max, int? Teil, int? Wartend, int? Sekunden);
 
 internal sealed class McpErgebnis
 {
@@ -70,7 +73,7 @@ internal sealed class McpClient : IDisposable
     }
 
     /// <summary>Werkzeug aufrufen; fortschritt bekommt Lebenszeichen wie "läuft seit 45 s".</summary>
-    public async Task<McpErgebnis> AufrufenAsync(string name, JsonObject argumente, Action<string>? fortschritt, CancellationToken ct)
+    public async Task<McpErgebnis> AufrufenAsync(string name, JsonObject argumente, Action<McpFortschritt>? fortschritt, CancellationToken ct)
     {
         JsonNode? r = await RpcAsync("tools/call", new JsonObject
         {
@@ -112,7 +115,9 @@ internal sealed class McpClient : IDisposable
         return await http.GetByteArrayAsync(i >= 0 ? basis + url[i..] : url, ct);
     }
 
-    private async Task<JsonNode?> RpcAsync(string methode, JsonObject parameter, Action<string>? fortschritt, CancellationToken ct, int timeoutMs)
+    private static int? Ganz(JsonNode? n) => n is JsonValue v && v.TryGetValue(out double d) ? (int)d : null;
+
+    private async Task<JsonNode?> RpcAsync(string methode, JsonObject parameter, Action<McpFortschritt>? fortschritt, CancellationToken ct, int timeoutMs)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (timeoutMs > 0) cts.CancelAfter(timeoutMs);
@@ -133,7 +138,11 @@ internal sealed class McpClient : IDisposable
                 if (!zeile.StartsWith("data:", StringComparison.Ordinal)) continue;
                 JsonNode? j = JsonNode.Parse(zeile[5..]);
                 if (j?["method"]?.GetValue<string>() == "notifications/progress")
-                    fortschritt?.Invoke(j["params"]?["message"]?.GetValue<string>() ?? "läuft …");
+                {
+                    JsonNode? p = j["params"];
+                    fortschritt?.Invoke(new McpFortschritt(p?["message"]?.GetValue<string>() ?? "läuft …", p?["comfy"]?.GetValue<string>(),
+                        Ganz(p?["schritt"]), Ganz(p?["max"]), Ganz(p?["durchgang"]), Ganz(p?["wartend"]), Ganz(p?["sekunden"])));
+                }
                 else if (j?["id"] != null) { antwort = j; break; }
             }
         }

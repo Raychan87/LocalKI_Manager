@@ -83,9 +83,26 @@ function nutzerAnzeigen(n) {
   }
   w.dataset.text = n.text || "";
   w.dataset.anhaenge = String((n.anhaenge || []).length);
+  if (n.index != null) w.dataset.index = n.index;
   if (n.text) w.append(el("div", "blase", n.text));
+  const aktionen = el("div", "nutzerAktionen");
+  if (n.index != null) aktionen.append(loeschKnopf(n.index));
+  w.append(aktionen);
   $("#verlauf").append(w);
   return w;
+}
+
+/** "🗑 Löschen" mit Sicherheitsabfrage: erster Klick fragt, zweiter (innerhalb 3 s) löscht. */
+function loeschKnopf(index) {
+  const b = el("button", "loeschKnopf", "🗑 Löschen");
+  b.title = "Diese Nachricht aus dem Verlauf löschen";
+  b.onclick = () => {
+    if (zustand.laeuft) return;
+    if (b.classList.contains("sicher")) { senden({ typ: "nachrichtLoeschen", index }); return; }
+    b.classList.add("sicher"); b.textContent = "Wirklich löschen?";
+    clearTimeout(b.zeit); b.zeit = setTimeout(() => { b.classList.remove("sicher"); b.textContent = "🗑 Löschen"; }, 3000);
+  };
+  return b;
 }
 
 /** "✎ Bearbeiten" an der letzten eigenen Nachricht (nur wenn gerade nichts läuft). */
@@ -98,7 +115,7 @@ function bearbeitenKnopf() {
   const b = el("button", "bearbeitenKnopf", "✎ Bearbeiten");
   b.title = "Nachricht ändern und neu senden – alles danach wird ersetzt";
   b.onclick = () => bearbeitenStarten(letzte);
-  letzte.append(b);
+  (letzte.querySelector(".nutzerAktionen") || letzte).prepend(b);
 }
 
 function bearbeitenStarten(w) {
@@ -111,10 +128,12 @@ function bearbeitenStarten(w) {
   const ab = el("button", "knopf flach", "Abbrechen"), los = el("button", "knopf akzent", "Neu senden");
   knoepfe.append(el("span", "platz"), ab, los);
   box.append(ta, el("div", "gedimmt klein", "Antworten nach dieser Nachricht werden ersetzt. Enter = senden, Umschalt+Enter = neue Zeile, Esc = abbrechen."), knoepfe);
+  const aktionen = w.querySelector(".nutzerAktionen");
   if (blase) blase.hidden = true;
+  if (aktionen) aktionen.hidden = true;
   w.querySelector(".bearbeitenKnopf")?.remove();
   w.append(box);
-  const schliessen = () => { box.remove(); if (blase) blase.hidden = false; bearbeitenKnopf(); };
+  const schliessen = () => { box.remove(); if (blase) blase.hidden = false; if (aktionen) aktionen.hidden = false; bearbeitenKnopf(); };
   const absenden = () => {
     const t = ta.value.trim();
     if (!t && w.dataset.anhaenge === "0") { toast("Die Nachricht ist leer."); return; }
@@ -164,6 +183,7 @@ function kiAnzeigen(n, wurzel) {
     const k = el("button", null, "Kopieren"); k.onclick = () => { senden({ typ: "textKopieren", text: n.text }); toast("Kopiert."); };
     fuss.append(k);
   }
+  if (n.index != null) { w.dataset.index = n.index; fuss.append(loeschKnopf(n.index)); }
   if (fuss.children.length) w.append(fuss);
   return w;
 }
@@ -322,6 +342,7 @@ function bildModellFragen(modell, andere) {
 
 function laufendSetzen(an) {
   zustand.laeuft = an;
+  document.body.classList.toggle("laeuft", an);   // Löschen-Knöpfe ausblenden, solange eine Antwort läuft
   const b = $("#senden");
   b.textContent = an ? "■ Stopp" : "Senden";
   b.classList.toggle("akzent", !an);
@@ -461,20 +482,62 @@ function modelleZeigen(liste, letztes) {
   s.value = liste.some((m) => m.id === alt) ? alt : liste.some((m) => m.id === letztes) ? letztes : (liste[0]?.id || "");
 }
 
+// Oben rechts: was llama-swap gerade geladen hat – wie im Manager unter "Modelle (llama-swap)"
+const ZUSTAENDE = { ready: "bereit", starting: "lädt …", stopping: "wird beendet …", stopped: "gestoppt", shutdown: "heruntergefahren" };
 function statusZeigen() {
   const z = $("#modellStatus"); z.innerHTML = "";
   if (!zustand.verbunden) return;
-  const wahl = $("#modell").value;
-  const geladen = zustand.laufend.filter((m) => m.id !== "comfyui_auto" || true);
-  const punkt = el("span", "punkt");
-  let t;
-  const meine = zustand.laufend.find((m) => m.id === wahl);
-  if (meine) { punkt.classList.add(meine.zustand === "ready" ? "ok" : "lädt"); t = `${name(wahl)} ${meine.zustand === "ready" ? "bereit" : "lädt …"}`; }
-  else if (geladen.length) { punkt.classList.add("lädt"); t = `geladen: ${geladen.map((m) => name(m.id)).join(", ")} – ${name(wahl)} wird beim Senden geladen`; }
-  else t = "kein Modell geladen – wird beim Senden geladen";
-  z.append(punkt, el("span", null, t));
+  if (!zustand.laufend.length) { z.append(el("span", "gedimmt", "kein Modell geladen – Grafikkarte frei")); return; }
+  for (const m of zustand.laufend) {
+    const bereit = m.zustand === "ready";
+    const e = el("span", "modell");
+    e.append(el("span", "punkt " + (bereit ? "ok" : "lädt")), el("span", null, m.name || name(m.id)),
+             el("span", "zustand" + (bereit ? "" : " lädt"), ZUSTAENDE[m.zustand] || m.zustand));
+    z.append(e);
+  }
 }
 const name = (id) => id === "comfyui_auto" ? "ComfyUI" : (zustand.modelle.find((m) => m.id === id)?.name || id);
+
+// ------------------------------------------------------------------ Live-Anzeige (rechts neben den Reitern)
+
+const live = { an: false };
+function liveStart() {
+  Object.assign(live, { an: true, start: Date.now(), erster: null, token: 0, werkzeug: null });
+  clearInterval(live.uhr); live.uhr = setInterval(liveZeigen, 250); liveZeigen();
+}
+function liveToken() { if (!live.an) return; if (!live.erster) live.erster = Date.now(); live.token++; }
+function liveWerkzeug(n) { live.an = true; live.werkzeug = werkzeugName(n); clearInterval(live.uhr); live.uhr = setInterval(liveZeigen, 500); liveZeigen(); }
+function liveTeile(...teile) {
+  const z = $("#live"); z.innerHTML = "";
+  for (const t of teile) { if (!t) continue; const s = el("span"); for (const [txt, art] of t) s.append(art ? el(art === "a" ? "span" : "b", art === "a" ? "akzent" : null, txt) : document.createTextNode(txt)); z.append(s); }
+}
+function liveZeigen() {
+  if (!live.an) return;
+  const s = (Date.now() - live.start) / 1000;
+  if (live.werkzeug) { liveTeile([[live.werkzeug + " läuft …", null]]); return; }
+  if (!live.erster) { liveTeile([["liest Prompt … ", null], [zahl(s, 0) + " s", "b"]]); return; }
+  const t = (Date.now() - live.erster) / 1000;
+  liveTeile([["⚡ ", null], [t > 0.4 ? zahl(live.token / t) : "…", "a"], [" Token/s", null]], [[String(live.token), "b"], [" Token", null]]);
+}
+/** Nach der Antwort: Live-Anzeige leeren – die Werte stehen unter jeder Nachricht. */
+function liveFertig() {
+  clearInterval(live.uhr); live.an = false; live.werkzeug = null;
+  $("#live").innerHTML = "";
+}
+
+// ------------------------------------------------------------------ Fortschrittsbalken (Bildaufträge)
+
+function fortschrittFuellen(ziel, m) {
+  ziel.innerHTML = "";
+  if (m.schritt != null && m.max) {
+    const zeile = el("div", "balkenZeile"); const b = el("div", "balken"); const f = el("div");
+    f.style.width = Math.min(100, 100 * m.schritt / m.max) + "%"; b.append(f);
+    zeile.append(el("span", "gedimmt", "Schritt"), b, el("span", "wert", `${m.schritt} / ${m.max}` + (m.teil > 1 ? `  (Teil ${m.teil})` : "")));
+    ziel.append(zeile);
+    const info = []; if (m.wartend) info.push(`Warteschlange: ${m.wartend} weitere`); if (m.sekunden != null) info.push(`${m.sekunden} s`);
+    if (info.length) ziel.append(el("div", "gedimmt klein", info.join(" · ")));
+  } else ziel.append(el("div", "gedimmt klein", m.text));
+}
 
 function verbindungZeigen(v) {
   zustand.verbunden = v.llm;
@@ -640,20 +703,28 @@ window.chrome.webview.addEventListener("message", (e) => {
     case "chats": chatListeZeigen(m.liste); break;
     case "chat": chatAnzeigen(m); break;
     case "nutzer": zustand.chatId = m.id; nutzerAnzeigen(m.nachricht); nachUnten(true); break;
-    case "antwortStart": antwortStart(); break;
-    case "strom": strom(m.art, m.t); break;
-    case "antwortEnde": antwortEnde(m.nachricht); break;
-    case "werkzeugStart": break;   // Karte entsteht mit antwortEnde (enthält die Aufrufe)
+    case "antwortStart": antwortStart(); liveStart(); break;
+    case "strom": strom(m.art, m.t); liveToken(); break;
+    case "antwortEnde": antwortEnde(m.nachricht); liveFertig(); break;
+    case "werkzeugStart": liveWerkzeug(m.name); break;   // Karte entsteht mit antwortEnde (enthält die Aufrufe)
     case "werkzeugFortschritt": {
-      const k = document.querySelector(`details.werkzeug[data-id="${CSS.escape(m.id)}"] .koerper`);
-      if (k) { let f = k.querySelector(".fortschritt"); if (!f) { f = el("div", "fortschritt gedimmt klein"); k.prepend(f); } f.textContent = m.text; }
-      const s = document.querySelector(`details.werkzeug[data-id="${CSS.escape(m.id)}"] .arg`);
-      if (s && !s.dataset.orig) s.dataset.orig = s.textContent;
-      if (s) s.textContent = s.dataset.orig + "  ·  " + m.text;
+      // Balken unter der (zugeklappten) Karte, wie im Manager
+      const karte = document.querySelector(`details.werkzeug[data-id="${CSS.escape(m.id)}"]`);
+      if (karte) {
+        let f = document.querySelector(`.werkzeugFortschritt[data-id="${CSS.escape(m.id)}"]`);
+        if (!f) { f = el("div", "werkzeugFortschritt"); f.dataset.id = m.id; karte.after(f); }
+        const u = unten(); fortschrittFuellen(f, m); if (u) nachUnten(true);
+      }
       break;
     }
-    case "werkzeugEnde": werkzeugErgebnis(m.nachricht); nachUnten(); break;
-    case "fertig": aktuell = null; laufendSetzen(false); break;
+    case "werkzeugEnde":
+      document.querySelector(`.werkzeugFortschritt[data-id="${CSS.escape(m.nachricht.aufrufId || "")}"]`)?.remove();
+      werkzeugErgebnis(m.nachricht); nachUnten(); break;
+    case "fertig":
+      aktuell = null; laufendSetzen(false);
+      document.querySelectorAll(".werkzeugFortschritt").forEach((x) => x.remove());
+      liveFertig();
+      break;
     case "hinweis": toast(m.text); break;
     case "fehler": toast("Fehler: " + m.text, 5000); break;
     case "anhang":
@@ -662,7 +733,7 @@ window.chrome.webview.addEventListener("message", (e) => {
         bildEingabeSetzen(aktivesAblageFeld(), new File([blob], m.name, { type: m.mime }));
       } else { zustand.anhaenge.push({ name: m.name, mime: m.mime, daten: m.daten, vorschau: `data:${m.mime};base64,${m.daten}` }); anhaengeZeigen(); }
       break;
-    case "bildFortschritt": $("#bildStatus").textContent = m.text; break;
+    case "bildFortschritt": fortschrittFuellen($("#bildStatus"), m); break;
     case "bildErgebnis":
       zustand.bildLaeuft = false; $("#bildLos").textContent = "Erzeugen";
       $("#bildStatus").textContent = m.fehler ? "Fehler – Details unten" : `fertig: ${m.bilder.length} Bild(er)`;

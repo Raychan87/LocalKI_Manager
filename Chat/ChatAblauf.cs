@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json.Nodes;
 
 namespace LokalKI.Chat;
@@ -128,7 +128,7 @@ internal sealed class ChatAblauf
             antwort.Statistik = erg.Statistik;
             erg.Statistik.Modell = modell.Name;
             chat.Nachrichten.Add(antwort);
-            melden(new JsonObject { ["typ"] = "antwortEnde", ["nachricht"] = AlsJson(antwort) });
+            melden(new JsonObject { ["typ"] = "antwortEnde", ["nachricht"] = AlsJson(antwort, chat.Nachrichten.Count - 1) });
             Verlauf.Speichern(chat);
             if (antwort.Aufrufe.Count == 0) return;
 
@@ -137,7 +137,7 @@ internal sealed class ChatAblauf
                 melden(new JsonObject { ["typ"] = "werkzeugStart", ["id"] = a.Id, ["name"] = a.Name, ["argumente"] = a.Argumente });
                 Nachricht ergebnis = await WerkzeugAsync(chat, a, ct);
                 chat.Nachrichten.Add(ergebnis);
-                melden(new JsonObject { ["typ"] = "werkzeugEnde", ["nachricht"] = AlsJson(ergebnis) });
+                melden(new JsonObject { ["typ"] = "werkzeugEnde", ["nachricht"] = AlsJson(ergebnis, chat.Nachrichten.Count - 1) });
                 Verlauf.Speichern(chat);
             }
         }
@@ -170,8 +170,7 @@ internal sealed class ChatAblauf
                 n.Text = await WebWerkzeuge.AusfuehrenAsync(a.Name, args, ct);
             else if (mcp.Werkzeuge.Any(w => w.Name == a.Name))
             {
-                McpErgebnis e = await mcp.AufrufenAsync(a.Name, args,
-                    f => melden(new JsonObject { ["typ"] = "werkzeugFortschritt", ["id"] = a.Id, ["text"] = f }), ct);
+                McpErgebnis e = await mcp.AufrufenAsync(a.Name, args, f => melden(FortschrittJson("werkzeugFortschritt", a.Id, f)), ct);
                 n.Fehler = e.Fehler;
                 n.Text = e.Text;
                 n.Bilder = BilderSpeichern(Path.Combine("chats", chat.Id, "bilder"), e);
@@ -272,10 +271,12 @@ internal sealed class ChatAblauf
 
     // ------------------------------------------------------------------ Für die Oberfläche
 
-    public static JsonObject AlsJson(Nachricht n)
+    /// <summary>Nachricht für die Oberfläche; index = Position im Verlauf (zum Löschen einzelner Nachrichten).</summary>
+    public static JsonObject AlsJson(Nachricht n, int index)
     {
         var o = new JsonObject
         {
+            ["index"] = index,
             ["rolle"] = n.Rolle, ["text"] = n.Text, ["denken"] = n.Denken, ["denkSekunden"] = n.DenkSekunden,
             ["fehler"] = n.Fehler, ["aufrufId"] = n.AufrufId, ["werkzeug"] = n.WerkzeugName,
             ["anhaenge"] = new JsonArray(n.Anhaenge.Select(a => (JsonNode)new JsonObject
@@ -301,4 +302,11 @@ internal sealed class ChatAblauf
     }
 
     public static JsonObject Hinweis(string text) => new() { ["typ"] = "hinweis", ["text"] = text };
+
+    /// <summary>Fortschritt eines Bildauftrags für die Oberfläche (Balken wie im Manager).</summary>
+    public static JsonObject FortschrittJson(string typ, string? id, McpFortschritt f) => new()
+    {
+        ["typ"] = typ, ["id"] = id, ["text"] = f.Text, ["comfy"] = f.Comfy, ["schritt"] = f.Schritt, ["max"] = f.Max,
+        ["teil"] = f.Teil, ["wartend"] = f.Wartend, ["sekunden"] = f.Sekunden,
+    };
 }

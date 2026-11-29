@@ -295,6 +295,7 @@ internal sealed class TrayApp : ApplicationContext
             comfy.Verbinden(cm is { Bereit: true } ? ComfyAdresse(cm) : null);
             if (cm is { Bereit: true }) z.Comfy = await comfy.StandAsync();
             z.Mcp = McpStatus.Lesen();
+            ComfyFortschrittSchreiben(z);
 
             // Bild-MCP läuft zusammen mit llama-swap (Prozess, nicht /health: kurze Hänger sollen ihn nicht beenden).
             // Während eines ComfyUI-Updates pausiert er, weil pip sonst seine geladenen Pakete nicht ersetzen kann.
@@ -364,6 +365,38 @@ internal sealed class TrayApp : ApplicationContext
         {
             aktualisiertGerade = false;
         }
+    }
+
+    private string? letzterFortschritt;
+    private DateTime fortschrittGeschrieben = DateTime.MinValue;
+
+    /// <summary>
+    /// ComfyUI-Fortschritt für den Bild-MCP (der ihn an den Chat weitergibt – auch übers Netz, wo ComfyUI selbst
+    /// nicht erreichbar ist): ComfyUI-MCP\comfy_fortschritt.json, bei Änderung sofort, sonst alle 4 s.
+    /// </summary>
+    private void ComfyFortschrittSchreiben(Zustand z)
+    {
+        try
+        {
+            if (!Directory.Exists(Pfade.Mcp)) return;
+            LaufendesModell? cm = z.ComfyModell;
+            ComfyStand? c = z.Comfy;
+            var o = new System.Text.Json.Nodes.JsonObject
+            {
+                ["comfy"] = cm == null ? "aus" : cm.Bereit ? "bereit" : "lädt",
+                ["rechnet"] = c?.Rechnet ?? false, ["schritt"] = c?.Schritt, ["max"] = c?.Max,
+                ["durchgang"] = c?.Durchgang ?? 0, ["wartend"] = c?.Wartend ?? 0,
+            };
+            string inhalt = o.ToJsonString();
+            if (inhalt == letzterFortschritt && DateTime.Now - fortschrittGeschrieben < TimeSpan.FromSeconds(4)) return;
+            o["zeit"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            string datei = Path.Combine(Pfade.Mcp, "comfy_fortschritt.json");
+            File.WriteAllText(datei + ".tmp", o.ToJsonString());
+            File.Move(datei + ".tmp", datei, true);
+            letzterFortschritt = inhalt;
+            fortschrittGeschrieben = DateTime.Now;
+        }
+        catch { }   // Datei kurz gesperrt: beim nächsten Takt
     }
 
     /// <summary>Eigener Port von ComfyUI (aus /running), damit die Abfragen nicht über llama-swap laufen.</summary>

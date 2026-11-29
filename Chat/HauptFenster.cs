@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -141,7 +141,7 @@ internal sealed class HauptFenster : Form
             Senden(new JsonObject
             {
                 ["typ"] = "status", ["ok"] = true,
-                ["laufend"] = new JsonArray(l.Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["zustand"] = m.Zustand }).ToArray()),
+                ["laufend"] = new JsonArray(l.Select(m => (JsonNode)new JsonObject { ["id"] = m.Id, ["zustand"] = m.Zustand, ["name"] = m.Name }).ToArray()),
             });
         }
         catch { Senden(new JsonObject { ["typ"] = "status", ["ok"] = false }); }
@@ -233,6 +233,7 @@ internal sealed class HauptFenster : Form
                 case "neuGenerieren": await SendenAsync(m!, Modus.NeuGenerieren); break;
                 case "bearbeiten": await SendenAsync(m!, Modus.Bearbeiten); break;
                 case "stopp": laeuft?.Cancel(); break;
+                case "nachrichtLoeschen": NachrichtLoeschen(m!["index"]!.GetValue<int>()); break;
                 case "bildSpeichern": await BildSpeichernAsync(m!["url"]!.GetValue<string>(), m["original"]?.GetValue<string>()); break;
                 case "bildKopieren": BildKopieren(m!["url"]!.GetValue<string>()); break;
                 case "bildAlsAnhang": BildAlsAnhang(m!["url"]!.GetValue<string>(), m["ziel"]?.GetValue<string>() ?? "chat"); break;
@@ -264,7 +265,7 @@ internal sealed class HauptFenster : Form
         Senden(new JsonObject
         {
             ["typ"] = "chat", ["id"] = chat.Id, ["titel"] = chat.Titel, ["modell"] = chat.Modell,
-            ["nachrichten"] = new JsonArray(chat.Nachrichten.Select(n => (JsonNode)ChatAblauf.AlsJson(n)).ToArray()),
+            ["nachrichten"] = new JsonArray(chat.Nachrichten.Select((n, i) => (JsonNode)ChatAblauf.AlsJson(n, i)).ToArray()),
         });
     }
 
@@ -320,7 +321,7 @@ internal sealed class HauptFenster : Form
                     anhaenge.Add(new NeuerAnhang(a!["name"]!.GetValue<string>(), a["mime"]?.GetValue<string>() ?? "application/octet-stream",
                                                  Convert.FromBase64String(a["daten"]!.GetValue<string>())));
                 Nachricht n = await ablauf.NutzerNachrichtAsync(chat, m["text"]?.GetValue<string>() ?? "", anhaenge, laeuft.Token);
-                Senden(new JsonObject { ["typ"] = "nutzer", ["nachricht"] = ChatAblauf.AlsJson(n), ["titel"] = chat.Titel, ["id"] = chat.Id });
+                Senden(new JsonObject { ["typ"] = "nutzer", ["nachricht"] = ChatAblauf.AlsJson(n, chat.Nachrichten.Count - 1), ["titel"] = chat.Titel, ["id"] = chat.Id });
                 Verlauf.Speichern(chat);
                 ChatsSenden();
             }
@@ -330,7 +331,7 @@ internal sealed class HauptFenster : Form
         catch (Exception ex)
         {
             chat.Nachrichten.Add(new Nachricht { Rolle = "assistant", Text = "**Fehler:** " + Meldung(ex), Fehler = true });
-            Senden(new JsonObject { ["typ"] = "antwortEnde", ["nachricht"] = ChatAblauf.AlsJson(chat.Nachrichten[^1]) });
+            Senden(new JsonObject { ["typ"] = "antwortEnde", ["nachricht"] = ChatAblauf.AlsJson(chat.Nachrichten[^1], chat.Nachrichten.Count - 1) });
         }
         finally
         {
@@ -340,6 +341,34 @@ internal sealed class HauptFenster : Form
             Senden(new JsonObject { ["typ"] = "fertig" });
             ChatsSenden();
         }
+    }
+
+    /// <summary>
+    /// Eine Nachricht aus dem Verlauf löschen. KI-Antwort: samt ihrer Werkzeug-Ergebnisse (sonst wäre der Verlauf für
+    /// das Modell unvollständig). Bild-/Anhangdateien der gelöschten Nachrichten werden mit entfernt.
+    /// </summary>
+    private void NachrichtLoeschen(int index)
+    {
+        if (laeuft != null || chat == null || index < 0 || index >= chat.Nachrichten.Count) return;
+        Nachricht n = chat.Nachrichten[index];
+        var weg = new List<Nachricht> { n };
+        if (n.Rolle == "assistant" && n.Aufrufe.Count > 0)
+        {
+            var ids = n.Aufrufe.Select(a => a.Id).ToHashSet();
+            weg.AddRange(chat.Nachrichten.Where(x => x.Rolle == "tool" && x.AufrufId != null && ids.Contains(x.AufrufId)));
+        }
+        foreach (Nachricht x in weg)
+        {
+            chat.Nachrichten.Remove(x);
+            foreach (string? datei in x.Bilder.Select(b => b.Datei).Concat(x.Anhaenge.Select(a => a.Datei)))
+            {
+                if (datei == null) continue;
+                try { File.Delete(Path.Combine(Einstellungen.Ordner, datei)); } catch { }
+            }
+        }
+        Verlauf.Speichern(chat);
+        ChatSenden();
+        ChatsSenden();
     }
 
     // ------------------------------------------------------------------ Bilder: speichern, kopieren, anhängen
@@ -421,7 +450,7 @@ internal sealed class HauptFenster : Form
                 if (wert?["daten"]?.GetValue<string>() is string daten)
                     args[feld] = await mcp.HochladenAsync(Convert.FromBase64String(daten), wert["name"]?.GetValue<string>() ?? "bild.png", bildLaeuft.Token);
             McpErgebnis e = await mcp.AufrufenAsync(werkzeug, (JsonObject)args.DeepClone(),
-                f => Senden(new JsonObject { ["typ"] = "bildFortschritt", ["text"] = f }), bildLaeuft.Token);
+                f => Senden(ChatAblauf.FortschrittJson("bildFortschritt", null, f)), bildLaeuft.Token);
             List<Bild> bilder = ChatAblauf.BilderSpeichern("bilder", e);
             var galerie = GalerieLesen();
             foreach (Bild b in bilder)
@@ -470,5 +499,28 @@ internal sealed class HauptFenster : Form
     {
         if (disposing) { takt.Dispose(); llm.Dispose(); mcp.Dispose(); }
         base.Dispose(disposing);
+    }
+
+    // ------------------------------------------------------------------ Dunkle Titelleiste
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// <summary>Titelleiste dunkel (Windows 10/11) und in den Farben des Chats (Windows 11).</summary>
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            int an = 1;
+            DwmSetWindowAttribute(Handle, 20, ref an, sizeof(int));        // DWMWA_USE_IMMERSIVE_DARK_MODE
+            int hintergrund = 0x00221A1C;                                   // #1C1A22 als COLORREF (0x00BBGGRR)
+            int text = 0x00EDE6E8;                                          // #E8E6ED
+            int rand = 0x0045353A;                                          // #3A3545 (Linienfarbe)
+            DwmSetWindowAttribute(Handle, 35, ref hintergrund, sizeof(int)); // DWMWA_CAPTION_COLOR (ab Windows 11)
+            DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));        // DWMWA_TEXT_COLOR
+            DwmSetWindowAttribute(Handle, 34, ref rand, sizeof(int));        // DWMWA_BORDER_COLOR
+        }
+        catch { }
     }
 }

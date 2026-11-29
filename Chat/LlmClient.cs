@@ -7,7 +7,7 @@ namespace LokalKI.Chat;
 
 internal sealed record ModellInfo(string Id, string Name, bool Bilder, string? Beschreibung);
 
-internal sealed record LaufendesModell(string Id, string Zustand);
+internal sealed record LaufendesModell(string Id, string Zustand, string? Name);
 
 internal sealed class AntwortErgebnis
 {
@@ -60,7 +60,8 @@ internal sealed class LlmClient : IDisposable
         cts.CancelAfter(4000);
         JsonNode? j = JsonNode.Parse(await http.GetStringAsync(basis + "/running", cts.Token));
         return (j?["running"]?.AsArray() ?? new JsonArray())
-            .Select(m => new LaufendesModell(m?["model"]?.GetValue<string>() ?? "?", m?["state"]?.GetValue<string>() ?? "?")).ToList();
+            .Select(m => new LaufendesModell(m?["model"]?.GetValue<string>() ?? "?", m?["state"]?.GetValue<string>() ?? "?",
+                                             m?["name"]?.GetValue<string>() is string n && n.Length > 0 ? n : null)).ToList();
     }
 
     /// <summary>Gestreamte Antwort. text/denken: Teilstücke für die Anzeige.</summary>

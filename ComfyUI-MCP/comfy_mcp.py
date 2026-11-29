@@ -1474,6 +1474,33 @@ def download_links(result, basis):
                                                 "Benutzer beliebig, Passwort = API-Key):\n" + "\n".join(urls)})
 
 
+def _comfy_fortschritt():
+    """ComfyUI-Fortschritt, den der Local KI Manager schreibt (comfy_fortschritt.json); None wenn alt/fehlt."""
+    try:
+        f = _load_json(os.path.join(HERE, "comfy_fortschritt.json"), None)
+    except Exception:   # wird gerade geschrieben
+        return None
+    if not isinstance(f, dict) or time.time() - float(f.get("zeit") or 0) > 10:
+        return None
+    return f
+
+
+def _fortschritt_text(f, sek):
+    if not f:
+        return f"läuft seit {sek} s"
+    if f.get("comfy") == "aus":
+        return f"ComfyUI wird gestartet … ({sek} s)"
+    if f.get("comfy") == "lädt":
+        return f"ComfyUI lädt … ({sek} s)"
+    if f.get("rechnet") and f.get("schritt") is not None and f.get("max"):
+        teil = f" · Teil {f['durchgang']}" if (f.get("durchgang") or 0) > 1 else ""
+        warte = f" · {f['wartend']} weitere in der Warteschlange" if f.get("wartend") else ""
+        return f"Schritt {f['schritt']}/{f['max']}{teil}{warte} · {sek} s"
+    if f.get("rechnet"):
+        return f"rechnet … ({sek} s)"
+    return f"bereitet vor … ({sek} s)"
+
+
 def http_dienst(host, port):
     import hmac
     import mimetypes
@@ -1623,20 +1650,28 @@ def http_dienst(host, port):
             t = threading.Thread(target=lambda: erg.setdefault("a", self._antwort(msg)), daemon=True)
             t.start()
             token = ((msg.get("params") or {}).get("_meta") or {}).get("progressToken")
-            start, n = time.time(), 0
+            start, n, letzt, gesendet = time.time(), 0, None, 0.0
             while True:
-                t.join(15)
+                t.join(2)
                 if not t.is_alive():
                     break
-                n += 1
                 try:
                     if token is not None:
-                        self._sse({"jsonrpc": "2.0", "method": "notifications/progress",
-                                   "params": {"progressToken": token, "progress": n,
-                                              "message": f"läuft seit {int(time.time() - start)} s"}})
-                    else:
+                        # ComfyUI-Fortschritt vom Local KI Manager (Schritt x/y, Teil, Warteschlange) mitschicken
+                        f = _comfy_fortschritt()
+                        sek = int(time.time() - start)
+                        stand = (f.get("comfy"), f.get("schritt"), f.get("max"), f.get("durchgang"), f.get("wartend")) if f else None
+                        if stand != letzt or time.time() - gesendet >= 15:
+                            n += 1
+                            params = {"progressToken": token, "progress": n, "message": _fortschritt_text(f, sek), "sekunden": sek}
+                            if f:
+                                params.update({k: f.get(k) for k in ("comfy", "schritt", "max", "durchgang", "wartend")})
+                            self._sse({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
+                            letzt, gesendet = stand, time.time()
+                    elif time.time() - gesendet >= 15:
                         self.wfile.write(b": laeuft\n\n")
                         self.wfile.flush()
+                        gesendet = time.time()
                 except OSError:
                     log("Verbindung abgebrochen - der Auftrag laeuft trotzdem zu Ende")
                     t.join()
