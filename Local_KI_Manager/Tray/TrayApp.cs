@@ -1,0 +1,426 @@
+using System.Diagnostics;
+
+namespace LokalKI.Tray;
+
+/// <summary>Tray-Icon mit LED, Menü und Statusfenster.</summary>
+internal sealed class TrayApp : ApplicationContext
+{
+    private readonly NotifyIcon tray;
+    private readonly ContextMenuStrip menue;
+    private readonly ToolStripMenuItem autostartPunkt;
+    private readonly System.Windows.Forms.Timer takt;
+    private readonly SwapClient swap = new();
+    private readonly ComfyMonitor comfy = new();
+    private readonly Updater updater = new();
+    private readonly Icon basis;
+    private readonly Dictionary<Led, Icon> ledIcons = new();
+    private readonly SynchronizationContext ui;
+    private readonly RegisteredWaitHandle warteAufZeigen;
+
+    private StatusFenster? fenster;
+    private bool aktualisiertGerade;
+    private Led? aktuelleLed;
+    private DateTime startetBis = DateTime.MinValue;
+    private DateTime naechsteToken = DateTime.MinValue;
+    private readonly TextMonitor textMonitor = new();
+    private TextLetzte? letzteText;
+    private bool textLief;
+    private readonly Dictionary<string, string> modellNamen = new();      // ID -> Anzeigename
+    private readonly HashSet<string> strataModelle = new();               // deren Werte kommen direkt von Strata
+    private readonly DateTime gestartet = DateTime.Now;
+    private DateTime naechsteModellliste = DateTime.MinValue;
+
+    public TrayApp(EventWaitHandle zeigen)
+    {
+        Autostart.Umziehen();
+        basis = Icons.Basis();
+        foreach (Led l in Enum.GetValues<Led>())
+            ledIcons[l] = Icons.MitLed(basis, Farben.Von(l));
+
+        menue = new ContextMenuStrip { Renderer = new DunklesMenue(), ShowImageMargin = true, BackColor = Farben.Flaeche, ForeColor = Farben.Text };
+        // Das erste Steuerelement richtet den UI-SynchronizationContext ein.
+        ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
+        ToolStripMenuItem status = Punkt("Statusfenster öffnen", (_, _) => FensterZeigen());
+        status.Font = new Font(menue.Font, FontStyle.Bold);
+        menue.Items.Add(status);
+        menue.Items.Add(new ToolStripSeparator());
+        menue.Items.Add(Punkt("Oberfläche öffnen (/ui)", (_, _) => Oeffnen(MitKey("/ui/"))));
+        menue.Items.Add(Punkt("ComfyUI öffnen", (_, _) => Oeffnen(MitKey("/comfyui/"))));
+        menue.Items.Add(new ToolStripSeparator());
+        menue.Items.Add(Punkt("Alle Modelle entladen (GPU frei)", async (_, _) => await EntladenAsync()));
+        menue.Items.Add(Punkt("llama-swap starten", (_, _) => SwapStarten()));
+        menue.Items.Add(Punkt("KI stoppen (Programm bleibt offen)", async (_, _) => await AllesBeendenAsync()));
+        menue.Items.Add(new ToolStripSeparator());
+        menue.Items.Add(Punkt("Nach Updates suchen", async (_, _) => { await updater.PruefenAsync(); FensterZeigen(); }));
+        menue.Items.Add(Punkt("Figur (LoRA) einrichten …", (_, _) => FigurEinrichten()));
+        menue.Items.Add(Punkt("Verknüpfung auf den Desktop", (_, _) => Desktop()));
+        autostartPunkt = Punkt("Mit Windows starten", (_, _) => AutostartUmschalten());
+        autostartPunkt.Checked = Autostart.Aktiv;
+        menue.Items.Add(autostartPunkt);
+        menue.Items.Add(new ToolStripSeparator());
+        menue.Items.Add(Punkt("Beenden (KI wird gestoppt)", async (_, _) => await BeendenAsync()));
+        menue.Opening += (_, _) => autostartPunkt.Checked = Autostart.Aktiv;
+
+        tray = new NotifyIcon
+        {
+            Icon = ledIcons[Led.Rot],
+            Text = "Local KI Manager",
+            ContextMenuStrip = menue,
+            Visible = true,
+        };
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) FensterUmschalten(); };
+
+        // Zweiter Programmstart -> Statusfenster der laufenden Instanz zeigen
+        warteAufZeigen = ThreadPool.RegisterWaitForSingleObject(zeigen,
+            (_, _) => ui.Post(_ => FensterZeigen(), null), null, Timeout.Infinite, false);
+
+        takt = new System.Windows.Forms.Timer { Interval = 1500 };
+        takt.Tick += async (_, _) => await AktualisierenAsync();
+        takt.Start();
+
+        Microsoft.Win32.SystemEvents.SessionEnding += SitzungEndet;
+
+        // Wie das Startmenü: llama-swap gleich mitstarten
+        if (!SwapClient.ProzessLaeuft()) SwapStarten();
+        _ = AktualisierenAsync();
+    }
+
+    private ToolStripMenuItem Punkt(string text, EventHandler klick)
+    {
+        var p = new ToolStripMenuItem(text) { ForeColor = Farben.Text };
+        p.Click += klick;
+        return p;
+    }
+
+    // ------------------------------------------------------------------ Status
+
+    private async Task AktualisierenAsync()
+    {
+        if (aktualisiertGerade) return;
+        aktualisiertGerade = true;
+        try
+        {
+            var z = new Zustand { KeyFehlt = swap.Key.Length == 0 };
+            z.SwapLaeuft = await swap.LaeuftAsync();
+            z.SwapStartet = !z.SwapLaeuft && DateTime.Now < startetBis;
+            if (z.SwapLaeuft)
+            {
+                startetBis = DateTime.MinValue;
+                z.Modelle = await swap.LaufendAsync() ?? new List<LaufendesModell>();
+                foreach (LaufendesModell m in z.Modelle)
+                {
+                    modellNamen[m.Id] = m.Anzeigename;
+                    if ((m.Cmd ?? "").Contains("strata", StringComparison.OrdinalIgnoreCase)) strataModelle.Add(m.Id);
+                }
+
+                // Textmodelle live: was läuft gerade, Token/s, letzte Anfrage
+                (TextLive? live, TextLetzte? letzte) = await textMonitor.AbfragenAsync(z.Modelle);
+                z.TextLive = live;
+                if (letzte != null && (letzteText == null || letzte.Ende > letzteText.Ende)) letzteText = letzte;
+                if (textLief && live == null) naechsteToken = DateTime.MinValue;   // gerade fertig: Werte gleich holen
+                textLief = live != null;
+            }
+            int takte = z.TextLive != null ? 1000 : 1500;    // während einer Antwort schneller aktualisieren
+            if (takt.Interval != takte) takt.Interval = takte;
+
+            LaufendesModell? cm = z.ComfyModell;
+            z.ComfyGeladen = cm != null;
+            comfy.Verbinden(cm is { Bereit: true } ? ComfyAdresse(cm) : null);
+            if (cm is { Bereit: true }) z.Comfy = await comfy.StandAsync();
+            z.Mcp = McpStatus.Lesen();
+
+            bool sichtbar = fenster is { Visible: true };
+            (z.RamBelegtGb, z.RamGesamtGb) = SystemInfo.Ram();
+            z.CpuProzent = SystemInfo.Cpu();
+            if (sichtbar)
+            {
+                z.Gpu = await SystemInfo.GpuAsync();
+                z.GpuFehlt = SystemInfo.NvidiaFehlt;
+                if (z.SwapLaeuft && DateTime.Now >= naechsteToken)
+                {
+                    // llama.cpp-Modelle: Werte der letzten Anfrage aus llama-swap (Strata liefert sie dort nicht)
+                    if (await swap.LetzteTokenAsync() is TokenInfo t && !strataModelle.Contains(t.Modell)
+                        && (t.Ausgabe > 0 || t.TokensProSek >= 0) && t.Zeit is DateTime zeit)
+                    {
+                        var neu = new TextLetzte(modellNamen.GetValueOrDefault(t.Modell, t.Modell), t.Eingabe, t.Eingabe, 0,
+                            t.PromptProSek >= 0 ? t.PromptProSek : (double?)null, null, t.Ausgabe,
+                            t.TokensProSek >= 0 ? t.TokensProSek : (double?)null, null, zeit);
+                        if (letzteText == null || neu.Ende > letzteText.Ende.AddSeconds(2)) letzteText = neu;
+                    }
+                    naechsteToken = DateTime.Now.AddSeconds(5);
+                }
+                z.TokenNichtVerfuegbar = !swap.TokenVerfuegbar;
+                if (z.SwapLaeuft && DateTime.Now >= naechsteModellliste)
+                {
+                    List<ModellEintrag>? liste = await swap.ModelleAsync();
+                    if (liste != null && fenster is { IsDisposed: false })
+                    {
+                        fenster.SetzeModelle(liste);
+                        naechsteModellliste = DateTime.Now.AddSeconds(30);
+                    }
+                }
+            }
+
+            // Versionen: einmal 20 s nach dem Programmstart (und von Hand über das Menü bzw. nach einem Update)
+            z.Versionen = updater.Zeilen;
+            z.VersionenGeprueft = updater.GeprueftAm;
+            z.UpdateLaeuft = updater.Laeuft;
+            z.UpdateText = updater.Fortschritt;
+            bool faellig = updater.GeprueftAm == DateTime.MinValue && DateTime.Now - gestartet > TimeSpan.FromSeconds(20);
+            if (faellig && updater.Laeuft == null) _ = updater.PruefenAsync();
+
+            z.TextLetzte = letzteText;
+            z.Led = z.BestimmeLed();
+            if (aktuelleLed != z.Led)
+            {
+                tray.Icon = ledIcons[z.Led];
+                aktuelleLed = z.Led;
+            }
+            tray.Text = z.Kurztext();
+            if (sichtbar) fenster!.Anzeigen(z);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine(ex);
+        }
+        finally
+        {
+            aktualisiertGerade = false;
+        }
+    }
+
+    /// <summary>Eigener Port von ComfyUI (aus /running), damit die Abfragen nicht über llama-swap laufen.</summary>
+    private static string? ComfyAdresse(LaufendesModell m)
+    {
+        if (!string.IsNullOrEmpty(m.Proxy) && m.Proxy.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !m.Proxy.Contains("${"))
+            return m.Proxy.TrimEnd('/');
+        if (m.Cmd != null)
+        {
+            var t = System.Text.RegularExpressions.Regex.Match(m.Cmd, @"--port\s+(\d+)");
+            if (t.Success) return "http://127.0.0.1:" + t.Groups[1].Value;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ Fenster
+
+    private void FensterUmschalten()
+    {
+        if (fenster is { Visible: true }) fenster.Hide();
+        else FensterZeigen();
+    }
+
+    private void FensterZeigen()
+    {
+        if (fenster == null || fenster.IsDisposed)
+        {
+            fenster = new StatusFenster(menue, basis);
+            fenster.LadenGeklickt += id => _ = ModellLadenAsync(id);
+            fenster.EntladenGeklickt += id => _ = ModellEntladenAsync(id);
+            fenster.UpdateGeklickt += w => _ = UpdateAsync(w);
+            naechsteModellliste = DateTime.MinValue;
+        }
+        if (!fenster.Visible)
+        {
+            fenster.PositionUntenRechts();
+            fenster.Show();
+        }
+        if (fenster.WindowState == FormWindowState.Minimized) fenster.WindowState = FormWindowState.Normal;
+        fenster.Activate();
+        naechsteToken = DateTime.MinValue;
+        _ = AktualisierenAsync();
+    }
+
+    // ------------------------------------------------------------------ Befehle
+
+    private async void SwapStarten()
+    {
+        if (SwapClient.ProzessLaeuft()) return;
+        try
+        {
+            startetBis = DateTime.Now.AddSeconds(60);
+            // Läuft llama-swap nicht, gehört ein noch laufendes Strata zu keinem llama-swap mehr (z. B. nach
+            // Bauen.bat oder Absturz: Strata löst sich beim Start vom Job). Es belegt unsichtbar die Grafikkarte
+            // und würde beim nächsten Laden per --restart ersetzt -> vorher sauber beenden.
+            await Task.Run(() => SwapClient.Ausfuehren("cmd.exe", "/c strata launch --stop", 30000));
+            if (SwapClient.ProzessLaeuft()) return;
+            if (!SwapClient.Starten())
+            {
+                Hinweis("llama-swap.exe nicht gefunden in " + Pfade.SwapOrdner, ToolTipIcon.Error);
+                return;
+            }
+            startetBis = DateTime.Now.AddSeconds(30);
+        }
+        catch (Exception ex)
+        {
+            Hinweis("llama-swap startet nicht: " + ex.Message, ToolTipIcon.Error);
+        }
+    }
+
+    private async Task EntladenAsync()
+    {
+        Hinweis("Entlade alle Modelle …", ToolTipIcon.Info);
+        await swap.EntladenAsync();
+        Hinweis("Grafikkarte ist frei.", ToolTipIcon.Info);
+        await AktualisierenAsync();
+    }
+
+    private async Task ModellLadenAsync(string id)
+    {
+        Hinweis($"Lade {id} … (andere Modelle auf der GPU werden dafür beendet)", ToolTipIcon.Info);
+        _ = AktualisierenAsync();
+        string? fehler = await swap.LadenAsync(id);
+        Hinweis(fehler == null ? $"{id} ist geladen." : $"{id} konnte nicht geladen werden: {fehler}",
+                fehler == null ? ToolTipIcon.Info : ToolTipIcon.Error);
+        await AktualisierenAsync();
+    }
+
+    private async Task ModellEntladenAsync(string id)
+    {
+        string? fehler = await swap.EntladenAsync(id);
+        if (fehler != null) Hinweis($"{id} nicht entladen: {fehler}", ToolTipIcon.Error);
+        await AktualisierenAsync();
+    }
+
+    private async Task UpdateAsync(Werkzeug w)
+    {
+        VersionsZeile? v = updater.Zeilen.FirstOrDefault(x => x.Werkzeug == w);
+        string name = updater.NameVon(w);
+        string text = $"{name} von {v?.Installiert ?? "?"} auf {v?.Neu ?? "die neueste Version"} aktualisieren?\n\n"
+                      + (w == Werkzeug.ComfyUI ? "ComfyUI wird dafür entladen."
+                         : w == Werkzeug.Strata ? "Strata wird dafür beendet."
+                         : "Alle Modelle werden entladen und llama-swap kurz beendet.")
+                      + (w == Werkzeug.LlamaCpp ? "\nDie alte Version bleibt als llama.cpp_alt erhalten." : "")
+                      + (w == Werkzeug.LlamaSwap ? "\nDie alte Version bleibt als llama-swap.exe.alt erhalten." : "");
+        if (MessageBox.Show(text, "Local KI Manager – Update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        Hinweis($"{name} wird aktualisiert … (Fortschritt im Statusfenster)", ToolTipIcon.Info);
+        FensterZeigen();
+        string? fehler = await updater.AktualisierenAsync(w, swap);
+        if (w is Werkzeug.LlamaSwap or Werkzeug.LlamaCpp) startetBis = DateTime.Now.AddSeconds(30);
+        if (fehler == null)
+            Hinweis($"{name} ist aktualisiert.", ToolTipIcon.Info);
+        else
+            MessageBox.Show($"{name}: Das Update hat nicht geklappt.\n\n{fehler}", "Local KI Manager – Update",
+                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+        await updater.PruefenAsync();
+        await AktualisierenAsync();
+    }
+
+    private async Task AllesBeendenAsync()
+    {
+        if (SwapClient.ProzessLaeuft()) await swap.EntladenAsync();
+        await Task.Delay(1500);   // Modelle sauber beenden lassen, bevor llama-swap geht
+        SwapClient.Beenden();
+        Hinweis("llama-swap und alle Modelle beendet.", ToolTipIcon.Info);
+        await AktualisierenAsync();
+    }
+
+    /// <summary>Neue Charakter-LoRA(s) auswählen und mit comfy-mcp\Figur-einrichten.bat als Figur anlegen.</summary>
+    private void FigurEinrichten()
+    {
+        string bat = Path.Combine(Pfade.Root, "comfy-mcp", "Figur-einrichten.bat");
+        if (!File.Exists(bat)) { Hinweis("Figur-einrichten.bat fehlt.", ToolTipIcon.Error); return; }
+        string downloads = Path.Combine(Pfade.Root, "_download");
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Charakter-LoRA auswählen",
+            Filter = "LoRA (*.safetensors)|*.safetensors",
+            Multiselect = true,
+            InitialDirectory = Directory.Exists(downloads) ? downloads : Pfade.Root,
+        };
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+        string dateien = string.Join(" ", dialog.FileNames.Select(f => $"\"{f}\""));
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{bat}\" {dateien}\"")
+        { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(bat)! });
+    }
+
+    private void Desktop()
+    {
+        try
+        {
+            Autostart.DesktopVerknuepfung();
+            Hinweis("Verknüpfung „Local KI Manager“ liegt auf dem Desktop.", ToolTipIcon.Info);
+        }
+        catch (Exception ex) { Hinweis("Verknüpfung nicht angelegt: " + ex.Message, ToolTipIcon.Error); }
+    }
+
+    private void AutostartUmschalten()
+    {
+        try
+        {
+            bool an = !Autostart.Aktiv;
+            Autostart.Setzen(an);
+            autostartPunkt.Checked = an;
+            Hinweis(an ? "Local KI Manager startet jetzt mit Windows." : "Autostart ist aus.", ToolTipIcon.Info);
+        }
+        catch (Exception ex) { Hinweis("Autostart nicht geändert: " + ex.Message, ToolTipIcon.Error); }
+    }
+
+    /// <summary>
+    /// Adresse mit dem API-Key als Anmeldung (Basic: Benutzer egal, Passwort = Key), damit der Browser nicht fragt.
+    /// llama-swap nimmt den Key so an; der Browser merkt sich die Anmeldung für 127.0.0.1:9292 bis zum Schließen.
+    /// </summary>
+    private string MitKey(string pfad)
+    {
+        if (swap.Key.Length == 0) return SwapClient.Basis + pfad;
+        return $"http://lokalki:{Uri.EscapeDataString(swap.Key)}@127.0.0.1:{SwapClient.Port}{pfad}";
+    }
+
+    private void Oeffnen(string ziel)
+    {
+        try { Process.Start(new ProcessStartInfo(ziel) { UseShellExecute = true }); }
+        catch (Exception ex) { Hinweis("Öffnen fehlgeschlagen: " + ex.Message, ToolTipIcon.Error); }
+    }
+
+    private void Hinweis(string text, ToolTipIcon art) => tray.ShowBalloonTip(3000, "Local KI Manager", text, art);
+
+    /// <summary>Programm beenden: vorher alle Modelle entladen und llama-swap stoppen.</summary>
+    private async Task BeendenAsync()
+    {
+        takt.Stop();
+        tray.Text = "Local KI Manager – wird beendet …";
+        tray.Icon = ledIcons[Led.Gelb];
+        fenster?.Hide();
+        try
+        {
+            if (SwapClient.ProzessLaeuft())
+            {
+                await swap.EntladenAsync();
+                await Task.Delay(1500);
+                SwapClient.Beenden();
+            }
+            else
+                await Task.Run(() => SwapClient.Ausfuehren("cmd.exe", "/c strata launch --stop", 20000));
+        }
+        catch { }
+        Beenden();
+    }
+
+    /// <summary>Windows faehrt herunter oder meldet ab: schnell alles stoppen.</summary>
+    private void SitzungEndet(object? sender, Microsoft.Win32.SessionEndingEventArgs e)
+    {
+        try
+        {
+            SwapClient.Beenden();
+            SwapClient.Ausfuehren("cmd.exe", "/c strata launch --stop", 5000);
+        }
+        catch { }
+    }
+
+    private void Beenden()
+    {
+        Microsoft.Win32.SystemEvents.SessionEnding -= SitzungEndet;
+        takt.Stop();
+        warteAufZeigen.Unregister(null);
+        comfy.Dispose();
+        swap.Dispose();
+        textMonitor.Dispose();
+        updater.Dispose();
+        tray.Visible = false;
+        tray.Dispose();
+        fenster?.Dispose();
+        ExitThread();
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "flux2klein-mehrfach_referenz-normal",
+  "bereich": "bearbeiten",
+  "modell": "flux2klein",
+  "zweck": "mehrfach_referenz",
+  "stufe": "normal",
+  "status": "ungetestet",
+  "eingabebild": true,
+  "aliase": [
+    "flux",
+    "klein",
+    "mehrfach",
+    "kombinieren"
+  ],
+  "titel": "Zwei Bilder kombinieren",
+  "wofuer": "zwei Bilder per Anweisung kombinieren (bild = Bild 1, bild2 = Bild 2), z. B. 'Put the character from image 1 into the background of image 2.'",
+  "prompt_hinweis": "Englische Anweisung in ganzen Saetzen, z. B. 'Change the background to a starry night sky, keep the character and line art unchanged.'"
+}

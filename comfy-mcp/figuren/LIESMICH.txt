@@ -1,0 +1,15 @@
+Figuren = Charakter-LoRAs. Ein Ordner pro Figur mit figur.json (optional referenz.png).
+Die LoRA-Dateien selbst liegen in ComfyUI\ComfyUI\models\loras\figuren\.
+
+Am einfachsten: neue LoRA auf comfy-mcp\Figur-einrichten.bat ziehen
+(oder im Local KI Manager: Rechtsklick - Figur (LoRA) einrichten ...).
+Das Skript holt Name, Basismodell und Ausloesewoerter von Civitai, verschiebt die Datei
+und legt die figur.json an. Danach den MCP in VS Code neu starten.
+
+figur.json (Vorlage: _beispiel\figur.json, Ordner mit _ werden nicht geladen):
+  name, anzeige, aliase      Namen, unter denen die Figur gefunden wird
+  erwachsen                  true nur fuer eindeutig erwachsene Figuren (sonst nie in NSFW-Rezepten)
+  beschreibung               Tags fuer Rezepte ohne passende LoRA (Aehnlichkeit begrenzt)
+  loras.<familie>            anima / illustrious / pony: datei (relativ zu models\loras), staerke, trigger
+  outfits                    "standard" wird automatisch gesetzt, andere per Parameter outfit
+Eine LoRA fuer mehrere Figuren: in jeder figur.json dieselbe datei eintragen, nur die trigger unterscheiden sich.

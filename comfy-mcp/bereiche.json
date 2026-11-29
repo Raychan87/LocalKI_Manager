@@ -1,0 +1,45 @@
+{
+  "anime": {
+    "werkzeug": "bild_anime",
+    "beschreibung": "Erzeugt Anime-/Illustrations-Bilder (Einzelfigur, Figur in Szene, bekannte Charaktere). Stufe normal = ca. 1 MP, high = 2K bis 8K (zielgroesse).",
+    "auswahl": "Nennt der Nutzer ein Modell, einen Zweck oder ein Rezept, genau das nehmen. Sonst: bekannter Anime-/Game-Charakter -> illustrious, sonst anima. Kennt das Modell einen Charakter vermutlich nicht, dem Nutzer das sagen."
+  },
+  "szene": {
+    "werkzeug": "bild_szene",
+    "beschreibung": "Komplexe Szenen mit mehreren Figuren und raeumlicher Logik, im Anime-Look oder realistisch (Krea 2, liefert direkt ca. 2 MP).",
+    "auswahl": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: Anime/Zeichenstil -> anime_szene, realistisch/Foto -> foto_szene."
+  },
+  "hintergrund": {
+    "werkzeug": "bild_hintergrund",
+    "beschreibung": "Hintergruende OHNE Figuren: hinter eigene Zeichnungen, als Desktop-/Handy-Hintergrund (format 16:9, 9:16, 21:9), Natur/Fantasy, Gebaeude/Innenraeume.",
+    "auswahl": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: Gebaeude/Innenraum/Perspektive -> krea2-gebaeude, Manga/schwarz-weiss -> illustrious-sw, sonst anima-farbig."
+  },
+  "manga": {
+    "werkzeug": "bild_manga",
+    "beschreibung": "Fertige Manga-Bilder in Schwarz-Weiss (Stile graustufen, raster, nur_linien)."
+  },
+  "sticker": {
+    "werkzeug": "bild_sticker",
+    "beschreibung": "Sticker (freigestellt, PNG + WebP 512 px fuer Telegram/WhatsApp), Druck-Aufkleber (cm), Programm-Icons (ICO), Sticker-Sets aus einem Hauptbild und per KI animierte Sticker (WEBM/GIF/WebP). Einfache Bewegungen ohne KI mit sticker_animieren.",
+    "auswahl": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: bekannter Charakter -> illustrious-sticker, Druck -> anima-sticker-high, Icon mit Figur -> anima-icon, modernes Symbol-Icon -> zimage-icon, mehrere Sticker derselben Figur (Set, Gefuehle) -> flux2klein-sticker_set, vorhandenen Sticker per KI bewegen (winken, blinzeln) -> wan-sticker_animiert, sonst anima-sticker-normal."
+  },
+  "foto": {
+    "werkzeug": "bild_foto",
+    "beschreibung": "Erzeugt realistische Fotos von erfundenen Menschen, Orten und Dingen (keine echten, namentlich bekannten Personen).",
+    "auswahl": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: einfache Fotos -> zimage, anspruchsvolle (Licht, Details, mehrere Elemente) -> krea2."
+  },
+  "gui_text": {
+    "werkzeug": "bild_gui_text",
+    "beschreibung": "Erzeugt GUI-Entwuerfe (Desktop-Programme, Webseiten, Handy-Apps) und Bilder mit viel lesbarem Text: Poster, Flyer, Schriftzuege, Infografiken.",
+    "auswahl": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: Programm/App/Webseite -> moss-gui (ernie-gui als Alternative); Plakat/Flyer/Cover -> moss-poster; Schriftzug/Logo-Text/Schild -> moss-schriftzug; Infografik/Schaubild -> moss-infografik. high nur fuer Druck oder ausdruecklich grosse Bilder."
+  },
+  "bearbeiten": {
+    "werkzeug": "bild_bearbeiten",
+    "beschreibung": "Bearbeitet ein VORHANDENES Bild (Parameter bild = absoluter Pfad): hochrechnen oder per Anweisung aendern.",
+    "auswahl": "Nennt der Nutzer ein Rezept, genau das nehmen. Nur groesser/schaerfer: Foto -> seedvr2-foto_hochrechnen, Anime/Zeichnung -> realesrgan-anime_hochrechnen. Zeichnung farbig machen -> kolorieren. Zeichnung in anderen Stil -> zeichnung_stil. Fehler/Anatomie korrigieren -> zeichnung_korrektur. Zwei Bilder kombinieren -> mehrfach_referenz. Sonst Inhalt aendern -> anweisung (bei Fotos in high: art=foto)."
+  },
+  "malen_nach_zahlen": {
+    "werkzeug": "bild_malen_nach_zahlen",
+    "beschreibung": "Erzeugt ein Bild UND daraus eine Malen-nach-Zahlen-Vorlage (Vorlage mit Zahlen, Farbpalette, Vorschau, PDF in A4). Gute Motive: ein Hauptmotiv umgeben von vielen Blumen, Blaettern, Ornamenten und Mustern."
+  }
+}

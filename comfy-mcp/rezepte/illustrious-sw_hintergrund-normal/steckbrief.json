@@ -1,0 +1,16 @@
+{
+  "name": "illustrious-sw_hintergrund-normal",
+  "bereich": "hintergrund",
+  "modell": "illustrious",
+  "zweck": "sw_hintergrund",
+  "stufe": "normal",
+  "status": "ungetestet",
+  "aliase": [
+    "sw",
+    "manga",
+    "schwarzweiss"
+  ],
+  "titel": "Manga-Hintergrund S/W",
+  "wofuer": "Manga-Hintergruende schwarz-weiss ohne Figuren.",
+  "prompt_hinweis": "Danbooru-Tags kommagetrennt (1girl, solo, long hair, blue eyes, school uniform, outdoors ...). Bekannte Charaktere als Danbooru-Tag, z. B. 'hatsune miku' oder 'character name (series)', dazu die Serie. Qualitaets-Tags NICHT selbst schreiben."
+}

@@ -1,0 +1,19 @@
+{
+  "name": "zimage-foto-normal",
+  "bereich": "foto",
+  "modell": "zimage",
+  "zweck": "foto",
+  "stufe": "normal",
+  "status": "getestet",
+  "standard": true,
+  "aliase": [
+    "z-image",
+    "zimage"
+  ],
+  "alte_namen": [
+    "foto"
+  ],
+  "titel": "Foto mit Z-Image Turbo",
+  "wofuer": "realistische Fotos von erfundenen Menschen, Orten, Dingen; schnell.",
+  "prompt_hinweis": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen."
+}

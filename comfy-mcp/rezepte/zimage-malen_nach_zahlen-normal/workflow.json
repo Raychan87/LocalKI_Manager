@@ -1,0 +1,135 @@
+{
+  "28": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "z_image_turbo_bf16.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "30": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen_3_4b.safetensors",
+      "type": "lumina2",
+      "device": "default"
+    }
+  },
+  "29": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "ae.safetensors"
+    }
+  },
+  "11": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+      "shift": 3,
+      "model": [
+        "40",
+        0
+      ]
+    }
+  },
+  "27": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "flat color, no lineart, negative space. Highly detailed illustration in a flat color comic and storybook style with clearly separated color areas and hard edges, no gradients, no soft shading, no blur, no photographic texture. Intricate decorative patterns such as flowers, leaves, swirls and ornaments fill the picture. Rich but limited color palette, crisp shapes, high contrast. %PROMPT%",
+      "clip": [
+        "30",
+        0
+      ]
+    }
+  },
+  "33": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": [
+        "27",
+        0
+      ]
+    }
+  },
+  "13": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+      "width": 1024,
+      "height": 1344,
+      "batch_size": 1
+    }
+  },
+  "3": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 1,
+      "steps": 8,
+      "cfg": 1,
+      "sampler_name": "res_multistep",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": [
+        "11",
+        0
+      ],
+      "positive": [
+        "27",
+        0
+      ],
+      "negative": [
+        "33",
+        0
+      ],
+      "latent_image": [
+        "13",
+        0
+      ]
+    }
+  },
+  "8": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "3",
+        0
+      ],
+      "vae": [
+        "29",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "zimage-malen_nach_zahlen-normal",
+      "images": [
+        "8",
+        0
+      ]
+    }
+  },
+  "40": {
+    "class_type": "LoraLoaderModelOnly",
+    "inputs": {
+      "lora_name": "zimage_flat_color_v2.1.safetensors",
+      "strength_model": 0.9,
+      "model": [
+        "28",
+        0
+      ]
+    }
+  },
+  "50": {
+    "class_type": "MalenNachZahlen",
+    "inputs": {
+      "image": [
+        "8",
+        0
+      ],
+      "farben": 20,
+      "detail": "fein",
+      "palette": "keine",
+      "filename_prefix": "zimage-malen_nach_zahlen-normal",
+      "titel": ""
+    }
+  }
+}

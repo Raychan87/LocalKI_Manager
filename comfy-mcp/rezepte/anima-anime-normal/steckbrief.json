@@ -1,0 +1,34 @@
+{
+  "name": "anima-anime-normal",
+  "bereich": "anime",
+  "modell": "anima",
+  "zweck": "anime",
+  "stufe": "normal",
+  "status": "getestet",
+  "standard": true,
+  "alte_namen": [
+    "anima"
+  ],
+  "titel": "Anime-Bild mit Anima",
+  "wofuer": "Anime/Illustration allgemein, versteht ganze Saetze gut, schnell.",
+  "nicht_fuer": "sehr bekannte oder neue Nischen-Charaktere (dann illustrious).",
+  "prompt_hinweis": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder.",
+  "stile": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  },
+  "kennt_charaktere": "wenig"
+}

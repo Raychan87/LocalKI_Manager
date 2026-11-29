@@ -1,0 +1,17 @@
+{
+  "name": "krea2-gebaeude_hintergrund-normal",
+  "bereich": "hintergrund",
+  "modell": "krea2",
+  "zweck": "gebaeude_hintergrund",
+  "stufe": "normal",
+  "status": "ungetestet",
+  "megapixel": 2.0,
+  "familie": "krea2",
+  "titel": "Gebaeude/Innenraum mit korrekter Perspektive",
+  "wofuer": "Gebaeude, Strassen, Innenraeume mit korrekter Perspektive, ohne Personen, Standard 16:9.",
+  "prompt_hinweis": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben.",
+  "aliase": [
+    "krea",
+    "krea2"
+  ]
+}

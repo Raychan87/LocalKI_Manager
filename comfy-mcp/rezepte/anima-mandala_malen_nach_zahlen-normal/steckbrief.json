@@ -1,0 +1,15 @@
+{
+  "name": "anima-mandala_malen_nach_zahlen-normal",
+  "bereich": "malen_nach_zahlen",
+  "modell": "anima",
+  "zweck": "mandala_malen_nach_zahlen",
+  "stufe": "normal",
+  "status": "ungetestet",
+  "aliase": [
+    "mandala",
+    "ornament"
+  ],
+  "titel": "Malen nach Zahlen, Mandala/Ornament",
+  "wofuer": "Mandalas, Ornamente, Muster, sehr detailreich (Standard 1024x1024, gut mit farben 30).",
+  "prompt_hinweis": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder."
+}

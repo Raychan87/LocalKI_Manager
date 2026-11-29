@@ -1,0 +1,24 @@
+{
+  "name": "flux2klein-anweisung-high",
+  "bereich": "bearbeiten",
+  "modell": "flux2klein",
+  "zweck": "anweisung",
+  "stufe": "high",
+  "status": "ungetestet",
+  "eingabebild": true,
+  "alte_namen": [
+    "zeichnung-edit"
+  ],
+  "aliase": [
+    "flux",
+    "klein",
+    "anweisung",
+    "edit"
+  ],
+  "titel": "Bild per Anweisung aendern, dann 2K-8K",
+  "wofuer": "wie flux2klein-anweisung-normal, danach Nachschliff auf zielgroesse (Standard Originalgroesse). beschreibung = Anima-Tags des Ergebnisses. art=zeichnung (Standard); art=foto: SeedVR2 statt Anima.",
+  "prompt_hinweis": "Englische Anweisung in ganzen Saetzen, z. B. 'Change the background to a starry night sky, keep the character and line art unchanged.'",
+  "workflow_bei": {
+    "art=foto": "workflow_foto.json"
+  }
+}

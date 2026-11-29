@@ -1,0 +1,19 @@
+{
+  "name": "flux2klein-zeichnung_korrektur-high",
+  "bereich": "bearbeiten",
+  "modell": "flux2klein",
+  "zweck": "zeichnung_korrektur",
+  "stufe": "high",
+  "status": "ungetestet",
+  "eingabebild": true,
+  "aliase": [
+    "flux",
+    "klein",
+    "korrektur",
+    "anatomie",
+    "zeichnung"
+  ],
+  "titel": "Zeichnung korrigieren (Anatomie/Fehler), dann 2K-8K",
+  "wofuer": "Fehler in einer Zeichnung per Anweisung korrigieren: Haende, Proportionen, Gesicht, z. B. 'Fix the left hand so it has five fingers, keep everything else unchanged.'",
+  "prompt_hinweis": "Englische Anweisung in ganzen Saetzen, z. B. 'Change the background to a starry night sky, keep the character and line art unchanged.'"
+}

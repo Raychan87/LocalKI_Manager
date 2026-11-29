@@ -1,0 +1,33 @@
+{
+  "name": "illustrious-anime-high",
+  "bereich": "anime",
+  "modell": "illustrious",
+  "zweck": "anime",
+  "stufe": "high",
+  "status": "ungetestet",
+  "aliase": [
+    "illu",
+    "wai"
+  ],
+  "titel": "Anime-Bild mit Illustrious (WAI) in 2K-8K",
+  "wofuer": "bekannte Anime-/Game-Charaktere, saubere Linien, 2K bis 8K (zielgroesse).",
+  "prompt_hinweis": "Danbooru-Tags kommagetrennt (1girl, solo, long hair, blue eyes, school uniform, outdoors ...). Bekannte Charaktere als Danbooru-Tag, z. B. 'hatsune miku' oder 'character name (series)', dazu die Serie. Qualitaets-Tags NICHT selbst schreiben.",
+  "stile": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  },
+  "kennt_charaktere": "sehr viele"
+}

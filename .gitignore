@@ -1,0 +1,66 @@
+# Local_KI_Manager – nur die selbst erstellten Dateien kommen ins Repo (Ordner auf dem PC: LokalKI).
+# Prinzip: zuerst ALLES ignorieren, dann gezielt freigeben (!).
+# Modelle, Programme (llama-swap.exe, llama.cpp, ComfyUI, ffmpeg), Strata-Daten, Downloads und Bilder bleiben draußen.
+
+/*
+
+# ---- Wurzel
+!/.gitignore
+!/README.md
+!/Readme-install.md
+!/LICENSE
+# privates Handbuch mit allen Rezepten, Figuren und Begriffen – bleibt nur auf dem PC
+/Handbuch.md
+
+# ---- Startmenü, Tray (Quellcode), Hilfsskripte
+!/Local_KI_Manager/
+/Local_KI_Manager/Local_KI_Manager.exe
+/Local_KI_Manager/LokalKI-Tray.exe
+/Local_KI_Manager/Tray/bin/
+/Local_KI_Manager/Tray/obj/
+/Local_KI_Manager/Tray/.vs/
+/Local_KI_Manager/Tray/*.user
+
+# ---- VS Code: eigene Chat-Agenten (z. B. Schnell.agent.md)
+!/vscode/
+
+# ---- llama-swap: nur eigene Dateien. config.yaml enthält den API-Key -> nur die Vorlage
+!/llama-swap/
+/llama-swap/*
+!/llama-swap/config.vorlage.yaml
+!/llama-swap/strata-serve.ps1
+
+# ---- Bild-MCP mit Rezepten, Figuren und eigenen ComfyUI-Knoten
+!/comfy-mcp/
+/comfy-mcp/bilder/
+/comfy-mcp/status.json
+/comfy-mcp/status.json.tmp
+# rechner-eigene Einstellungen und private Bereiche (z. B. einstellungen.lokal.json, bereiche.lokal.json)
+*.lokal.json
+# Figuren (Charakter-LoRAs) sind privat – nur die Vorlage _beispiel kommt ins Repo
+/comfy-mcp/figuren/*/
+!/comfy-mcp/figuren/_beispiel/
+/comfy-mcp/figuren/_beispiel/*
+!/comfy-mcp/figuren/_beispiel/figur.json
+/comfy-mcp/figuren/Quellen.txt
+
+# ---- überall
+__pycache__/
+*.pyc
+*.log
+*.bak
+*.tmp
+*.lnk
+*.safetensors
+*.ckpt
+*.gguf
+*.pt
+*.pth
+.vs/
+.vscode/
+Thumbs.db
+desktop.ini
+
+# ---- NSFW: alles mit "nsfw" im Namen (Ordner und Dateien, auch künftige Rezepte) bleibt privat.
+# Muss ganz unten stehen, damit keine Freigabe (!) darüber es wieder hereinholt.
+*[Nn][Ss][Ff][Ww]*

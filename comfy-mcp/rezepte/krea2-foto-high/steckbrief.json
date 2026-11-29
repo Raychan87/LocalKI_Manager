@@ -1,0 +1,17 @@
+{
+  "name": "krea2-foto-high",
+  "bereich": "foto",
+  "modell": "krea2",
+  "zweck": "foto",
+  "stufe": "high",
+  "status": "ungetestet",
+  "megapixel": 2.0,
+  "familie": "krea2",
+  "titel": "Foto mit Krea 2 in 2K-8K",
+  "wofuer": "anspruchsvolle realistische Fotos (Licht, Details), liefert direkt ca. 2 MP; 2K-8K (zielgroesse).",
+  "prompt_hinweis": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen.",
+  "aliase": [
+    "krea",
+    "krea2"
+  ]
+}

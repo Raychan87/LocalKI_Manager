@@ -1,0 +1,18 @@
+{
+  "name": "krea2-anime_szene-high",
+  "bereich": "szene",
+  "modell": "krea2",
+  "zweck": "anime_szene",
+  "stufe": "high",
+  "status": "ungetestet",
+  "megapixel": 2.0,
+  "familie": "krea2",
+  "titel": "Anime-Szene mit mehreren Figuren in 2K-8K",
+  "wofuer": "mehrere Anime-Figuren mit raeumlicher Logik und Handlung; 2K-8K (zielgroesse).",
+  "prompt_hinweis": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben.",
+  "standard": false,
+  "aliase": [
+    "krea",
+    "krea2"
+  ]
+}

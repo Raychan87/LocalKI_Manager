@@ -1,0 +1,36 @@
+{
+  "name": "anima-sticker-normal",
+  "bereich": "sticker",
+  "modell": "anima",
+  "zweck": "sticker",
+  "stufe": "normal",
+  "status": "ungetestet",
+  "standard": true,
+  "nachbearbeitung": "sticker",
+  "aliase": [
+    "anima",
+    "sticker"
+  ],
+  "titel": "Sticker (Messenger)",
+  "wofuer": "freigestellter Anime-Sticker fuer Telegram/WhatsApp, komplett transparent ohne weissen Rand (PNG + WebP 512 px)",
+  "prompt_hinweis": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, laughing, waving, thumbs up). KEINEN Hintergrund und KEINEN Bildausschnitt in den Prompt schreiben: Ausschnitt ueber den Parameter ausschnitt (z. B. Emoji/bis zur Schulter = schulter). 'Emoji' meint meist einen normalen Sticker (512 px, immer dabei); ausgabe emoji (100x100) nur fuer ein ausdrueckliches Telegram-Emoji-Set.",
+  "stile": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  },
+  "ausschnitt": true,
+  "freistellen": "chroma"
+}
