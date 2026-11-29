@@ -1,0 +1,12 @@
+{
+  "inputs": [
+    { "type": "promptString", "id": "lokalki-key", "description": "API-Key der lokalen KI (LLAMA_SWAP_KEY)", "password": true }
+  ],
+  "servers": {
+    "comfyui": {
+      "type": "http",
+      "url": "http://127.0.0.1:9294/mcp",
+      "headers": { "Authorization": "Bearer ${input:lokalki-key}" }
+    }
+  }
+}

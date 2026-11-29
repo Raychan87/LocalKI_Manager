@@ -17,6 +17,10 @@ internal sealed class Zustand
     public ComfyStand? Comfy;
     public McpStand? Mcp;
 
+    public bool McpDienstLaeuft;        // Bild-MCP als Dauerdienst (Port 9294)
+    public bool McpDienstBereit;
+    public string? McpDienstFehler;
+
     public TextLive? TextLive;          // Anfrage läuft gerade
     public TextLetzte? TextLetzte;      // zuletzt abgeschlossene Anfrage
     public bool TokenNichtVerfuegbar;

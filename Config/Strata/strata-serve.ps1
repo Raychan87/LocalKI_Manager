@@ -15,7 +15,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-Start-Transcript -Path "$PSScriptRoot\strata-serve-$Preset.log" -Append | Out-Null   # ein Protokoll je Preset, wird fortgeschrieben
+# Protokoll je Preset in LokalKI\Data\Logs (Skript liegt in LokalKI\Config\Strata), wird fortgeschrieben
+$logs = Join-Path $PSScriptRoot '..\..\Data\Logs'
+New-Item -ItemType Directory -Force $logs | Out-Null
+Start-Transcript -Path (Join-Path $logs "strata-serve-$Preset.log") -Append | Out-Null
 function Zeit { (Get-Date).ToString("HH:mm:ss") }
 Write-Host "$(Zeit) ===== Start: Port $Port, Preset $Preset, Kontext $Context"
 $url = "http://127.0.0.1:$Port/v1/models"

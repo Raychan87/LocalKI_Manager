@@ -291,6 +291,16 @@ internal sealed class StatusFenster : Form
         }
         else Zeile("ComfyUI bereit", null, Farben.Gruen);
 
+        // Bild-MCP als Dauerdienst (läuft zusammen mit llama-swap)
+        if (z.McpDienstFehler != null)
+            Zeile($"Bild-MCP (Port {BildMcp.Port}):  " + z.McpDienstFehler, null, Farben.Rot, fKlein);
+        else if (z.McpDienstBereit)
+            Zeile($"Bild-MCP bereit  ·  Port {BildMcp.Port}", null, Farben.Gedimmt, fKlein);
+        else if (z.McpDienstLaeuft)
+            Zeile("Bild-MCP startet …", null, Farben.Gelb, fKlein);
+        else
+            Zeile("Bild-MCP aus (startet mit llama-swap)", null, Farben.Gedimmt, fKlein);
+
         // Rezept aus comfy-mcp
         McpStand? r = z.Mcp;
         if (r == null) return;

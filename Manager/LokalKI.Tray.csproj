@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Local KI Manager: Tray-Icon mit Status-LED, Menü und Statusfenster für llama-swap / ComfyUI.
-       Bauen: Bauen.bat (legt Local_KI_Manager.exe in den Ordner Local_KI_Manager). -->
+       Bauen: Bauen.bat (legt Local_KI_Manager.exe in den LokalKI-Ordner, eine Ebene höher). -->
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,7 +11,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Manager</AssemblyName>
     <RootNamespace>LokalKI.Tray</RootNamespace>
-    <ApplicationIcon>..\LokalKI.ico</ApplicationIcon>
+    <ApplicationIcon>LokalKI.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <Version>1.0.0</Version>

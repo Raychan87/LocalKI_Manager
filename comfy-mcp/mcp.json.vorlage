@@ -1,9 +1,0 @@
-{
-  "servers": {
-    "comfyui": {
-      "type": "stdio",
-      "command": "C:\\Windows-Extras\\LokalKI\\ComfyUI\\python_embeded\\python.exe",
-      "args": ["-I", "C:\\Windows-Extras\\LokalKI\\comfy-mcp\\comfy_mcp.py"]
-    }
-  }
-}

@@ -10,6 +10,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly ToolStripMenuItem autostartPunkt;
     private readonly System.Windows.Forms.Timer takt;
     private readonly SwapClient swap = new();
+    private readonly BildMcp bildMcp;
     private readonly ComfyMonitor comfy = new();
     private readonly Updater updater = new();
     private readonly Icon basis;
@@ -33,6 +34,7 @@ internal sealed class TrayApp : ApplicationContext
     public TrayApp(EventWaitHandle zeigen)
     {
         Autostart.Umziehen();
+        bildMcp = new BildMcp(swap.Key);
         basis = Icons.Basis();
         foreach (Led l in Enum.GetValues<Led>())
             ledIcons[l] = Icons.MitLed(basis, Farben.Von(l));
@@ -50,6 +52,7 @@ internal sealed class TrayApp : ApplicationContext
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Alle Modelle entladen (GPU frei)", async (_, _) => await EntladenAsync()));
         menue.Items.Add(Punkt("llama-swap starten", (_, _) => SwapStarten()));
+        menue.Items.Add(Punkt("Bild-MCP neu starten", (_, _) => BildMcpNeuStarten()));
         menue.Items.Add(Punkt("KI stoppen (Programm bleibt offen)", async (_, _) => await AllesBeendenAsync()));
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Nach Updates suchen", async (_, _) => { await updater.PruefenAsync(); FensterZeigen(); }));
@@ -81,7 +84,13 @@ internal sealed class TrayApp : ApplicationContext
 
         Microsoft.Win32.SystemEvents.SessionEnding += SitzungEndet;
 
-        // Wie das Startmenü: llama-swap gleich mitstarten
+        // Eigene ComfyUI-Knoten verknüpfen (auch nach Verschieben/Kopieren des LokalKI-Ordners)
+        _ = Task.Run(Knoten.Pruefen).ContinueWith(t =>
+        {
+            if (t.IsCompletedSuccessfully && t.Result.Count > 0) ui.Post(_ => Hinweis(string.Join("\n", t.Result), ToolTipIcon.Warning), null);
+        }, TaskScheduler.Default);
+
+        // llama-swap gleich mitstarten
         if (!SwapClient.ProzessLaeuft()) SwapStarten();
         _ = AktualisierenAsync();
     }
@@ -129,6 +138,13 @@ internal sealed class TrayApp : ApplicationContext
             comfy.Verbinden(cm is { Bereit: true } ? ComfyAdresse(cm) : null);
             if (cm is { Bereit: true }) z.Comfy = await comfy.StandAsync();
             z.Mcp = McpStatus.Lesen();
+
+            // Bild-MCP läuft zusammen mit llama-swap (Prozess, nicht /health: kurze Hänger sollen ihn nicht beenden).
+            // Während eines ComfyUI-Updates pausiert er, weil pip sonst seine geladenen Pakete nicht ersetzen kann.
+            await bildMcp.AbgleichenAsync(SwapClient.ProzessLaeuft() && updater.Laeuft != Werkzeug.ComfyUI);
+            z.McpDienstLaeuft = bildMcp.Laeuft;
+            z.McpDienstBereit = bildMcp.Bereit;
+            z.McpDienstFehler = bildMcp.Fehler;
 
             bool sichtbar = fenster is { Visible: true };
             (z.RamBelegtGb, z.RamGesamtGb) = SystemInfo.Ram();
@@ -247,7 +263,8 @@ internal sealed class TrayApp : ApplicationContext
             if (SwapClient.ProzessLaeuft()) return;
             if (!SwapClient.Starten())
             {
-                Hinweis("llama-swap.exe nicht gefunden in " + Pfade.SwapOrdner, ToolTipIcon.Error);
+                Hinweis(File.Exists(Pfade.SwapConfig) ? "llama-swap.exe nicht gefunden in " + Pfade.SwapOrdner
+                                                      : "config.yaml fehlt: " + Pfade.SwapConfig, ToolTipIcon.Error);
                 return;
             }
             startetBis = DateTime.Now.AddSeconds(30);
@@ -313,16 +330,25 @@ internal sealed class TrayApp : ApplicationContext
         if (SwapClient.ProzessLaeuft()) await swap.EntladenAsync();
         await Task.Delay(1500);   // Modelle sauber beenden lassen, bevor llama-swap geht
         SwapClient.Beenden();
-        Hinweis("llama-swap und alle Modelle beendet.", ToolTipIcon.Info);
+        bildMcp.Stoppen();
+        Hinweis("llama-swap, Bild-MCP und alle Modelle beendet.", ToolTipIcon.Info);
         await AktualisierenAsync();
     }
 
-    /// <summary>Neue Charakter-LoRA(s) auswählen und mit comfy-mcp\Figur-einrichten.bat als Figur anlegen.</summary>
+    private void BildMcpNeuStarten()
+    {
+        bildMcp.NeuStarten();
+        Hinweis(SwapClient.ProzessLaeuft() ? "Bild-MCP wird neu gestartet …" : "Bild-MCP startet, sobald llama-swap läuft.",
+                ToolTipIcon.Info);
+        _ = AktualisierenAsync();
+    }
+
+    /// <summary>Neue Charakter-LoRA(s) auswählen und mit ComfyUI-MCP\Figur-einrichten.bat als Figur anlegen.</summary>
     private void FigurEinrichten()
     {
-        string bat = Path.Combine(Pfade.Root, "comfy-mcp", "Figur-einrichten.bat");
+        string bat = Path.Combine(Pfade.Mcp, "Figur-einrichten.bat");
         if (!File.Exists(bat)) { Hinweis("Figur-einrichten.bat fehlt.", ToolTipIcon.Error); return; }
-        string downloads = Path.Combine(Pfade.Root, "_download");
+        string downloads = Pfade.Downloads;
         using var dialog = new OpenFileDialog
         {
             Title = "Charakter-LoRA auswählen",
@@ -393,6 +419,7 @@ internal sealed class TrayApp : ApplicationContext
             }
             else
                 await Task.Run(() => SwapClient.Ausfuehren("cmd.exe", "/c strata launch --stop", 20000));
+            bildMcp.Stoppen();
         }
         catch { }
         Beenden();
@@ -404,6 +431,7 @@ internal sealed class TrayApp : ApplicationContext
         try
         {
             SwapClient.Beenden();
+            bildMcp.Stoppen();
             SwapClient.Ausfuehren("cmd.exe", "/c strata launch --stop", 5000);
         }
         catch { }
@@ -415,6 +443,7 @@ internal sealed class TrayApp : ApplicationContext
         takt.Stop();
         warteAufZeigen.Unregister(null);
         comfy.Dispose();
+        bildMcp.Dispose();
         swap.Dispose();
         textMonitor.Dispose();
         updater.Dispose();

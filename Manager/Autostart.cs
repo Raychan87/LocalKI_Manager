@@ -35,7 +35,7 @@ internal static class Autostart
                 k.DeleteValue(AlterName, false);
                 k.SetValue(Name, Befehl, RegistryValueKind.String);
             }
-            // Ordner umgezogen (z. B. _start -> Local_KI_Manager): vorhandenen Eintrag auf den neuen Pfad setzen
+            // Ordner umgezogen oder kopiert: vorhandenen Eintrag auf den neuen Pfad setzen
             else if (k?.GetValue(Name) is string alterBefehl && !string.Equals(alterBefehl, Befehl, StringComparison.OrdinalIgnoreCase))
             {
                 k.SetValue(Name, Befehl, RegistryValueKind.String);
@@ -75,7 +75,7 @@ internal static class Autostart
         dynamic shell = Activator.CreateInstance(t) ?? throw new InvalidOperationException("WScript.Shell fehlt");
         dynamic lnk = shell.CreateShortcut(ziel);
         lnk.TargetPath = Pfade.ExePfad;
-        lnk.WorkingDirectory = Pfade.StartOrdner;
+        lnk.WorkingDirectory = Pfade.Root;
         lnk.IconLocation = Pfade.ExePfad + ",0";
         lnk.Description = "Local KI Manager im Infobereich (Tray)";
         lnk.Save();

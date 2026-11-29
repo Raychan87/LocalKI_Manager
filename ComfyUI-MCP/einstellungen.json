@@ -7,14 +7,14 @@
     "direkt_url": "http://127.0.0.1:8188"
   },
   "ordner": {
-    "comfyui": "..\\ComfyUI\\ComfyUI",
+    "comfyui": "..\\Tools\\ComfyUI\\ComfyUI",
     "rezepte": "rezepte",
-    "bilder": "bilder",
+    "bilder": "..\\Data\\Images",
     "figuren": "figuren"
   },
   "zeitlimit_sek": 900,
   "zeitlimit_high_sek": 2400,
   "max_seite": 8192,
   "edit_megapixel": 2.0,
-  "ffmpeg": "..\\ffmpeg\\bin\\ffmpeg.exe"
+  "ffmpeg": "..\\Tools\\ffmpeg\\bin\\ffmpeg.exe"
 }

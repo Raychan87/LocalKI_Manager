@@ -1,11 +1,11 @@
 # llama-swap config.yaml  (VORLAGE - als config.yaml kopieren und anpassen)
-# Liegt in C:\Windows-Extras\LokalKI\llama-swap
-# Start: Local_KI_Manager\Local_KI_Manager.exe (startet llama-swap.exe --config config.yaml --listen 0.0.0.0:9292)
+# Liegt in LokalKI\Config\llama-swap. Alle Pfade sind relativ zum LokalKI-Ordner (dort startet der Manager llama-swap).
+# Start: Local_KI_Manager.exe (startet Tools\llama-swap\llama-swap.exe --config Config\llama-swap\config.yaml --listen 0.0.0.0:9292)
 #
 # Ordner:
-#   C:\Windows-Extras\LokalKI\llama.cpp\    llama-server.exe (CUDA-13-ZIP + cudart-ZIP)
-#   C:\Windows-Extras\LokalKI\Modelle\      GGUF-Dateien fuer llama.cpp
-#   C:\Windows-Extras\LokalKI\Strata-Daten\ Strata (Presets Q4 und Inkling2Mini)
+#   Tools\llama.cpp\     llama-server.exe (CUDA-13-ZIP + cudart-ZIP)
+#   Data\Models\         GGUF-Dateien fuer llama.cpp
+#   Data\Strata\         Strata-Daten (Presets Q4 und Inkling2Mini; Strata selbst ist fest installiert)
 
 # Pflicht-Key fuer Zugriffe (Notebook, Copilot). Nicht weitergeben!
 apiKeys:
@@ -16,14 +16,14 @@ healthCheckTimeout: 300   # Strata braucht bis zu 3 Minuten zum Laden
 logTimeFormat: "stampmilli"
 
 macros:
-  "llama": C:/Windows-Extras/LokalKI/llama.cpp/llama-server.exe --host 127.0.0.1 --port ${PORT}
-  "modelle": C:/Windows-Extras/LokalKI/Modelle
+  "llama": Tools/llama.cpp/llama-server.exe --host 127.0.0.1 --port ${PORT}
+  "modelle": Data/Models
 
 models:
   # Text/Code: Name = Modell-ID aus Copilot (chatLanguageModels.json)
   unsloth-ud-iq4_xs-v31:
     name: Strata Qwen3.8 Flash Next
-    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File C:/Windows-Extras/LokalKI/llama-swap/strata-serve.ps1 -Port ${PORT} -Preset Q4
+    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${PORT} -Preset Q4
     cmdStop: strata launch --stop
     proxy: http://127.0.0.1:${PORT}
     checkEndpoint: /v1/models
@@ -44,7 +44,7 @@ models:
   # Text/Code mit Bildern: Inkling 2 Mini (Strata-Preset Inkling2Mini, 64K Kontext, passt ganz in die GPU)
   inkling-2-mini:
     name: Strata Inkling 2 Mini
-    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File C:/Windows-Extras/LokalKI/llama-swap/strata-serve.ps1 -Port ${PORT} -Preset Inkling2Mini -Context 64k -Set none -Drafting dflash2
+    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${PORT} -Preset Inkling2Mini -Context 64k -Set none -Drafting dflash2
     cmdStop: strata launch --stop
     proxy: http://127.0.0.1:${PORT}
     checkEndpoint: /v1/models
@@ -60,7 +60,7 @@ models:
   # Bilder: der Name comfyui_auto ist Pflicht fuer den /comfyui/-Endpunkt
   comfyui_auto:
     name: ComfyUI
-    cmd: C:/Windows-Extras/LokalKI/ComfyUI/python_embeded/python.exe -s C:/Windows-Extras/LokalKI/ComfyUI/ComfyUI/main.py --windows-standalone-build --disable-auto-launch --listen 127.0.0.1 --port ${PORT}
+    cmd: Tools/ComfyUI/python_embeded/python.exe -s Tools/ComfyUI/ComfyUI/main.py --windows-standalone-build --disable-auto-launch --listen 127.0.0.1 --port ${PORT}
     proxy: http://127.0.0.1:${PORT}
     checkEndpoint: /system_stats
     ttl: 600              # 10 Minuten ohne Bildauftrag -> Grafikspeicher frei

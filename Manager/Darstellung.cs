@@ -36,7 +36,7 @@ internal static class Icons
     {
         try
         {
-            string p = Path.Combine(Pfade.StartOrdner, "LokalKI.ico");
+            string p = Path.Combine(Pfade.Manager, "LokalKI.ico");
             if (File.Exists(p)) return new Icon(p, 32, 32);
         }
         catch { }

@@ -120,7 +120,7 @@ internal sealed class SwapClient : IDisposable
 
         try
         {
-            string cfg = Path.Combine(Pfade.SwapOrdner, "config.yaml");
+            string cfg = Pfade.SwapConfig;
             if (!File.Exists(cfg)) return "";
             bool drin = false;
             foreach (string zeile in File.ReadLines(cfg))
@@ -242,24 +242,25 @@ internal sealed class SwapClient : IDisposable
     private static StreamWriter? swapLog;
 
     /// <summary>
-    /// llama-swap unsichtbar starten (kein Konsolenfenster). Die Ausgabe landet in llama-swap\llama-swap.log.
+    /// llama-swap unsichtbar starten (kein Konsolenfenster). Die Ausgabe landet in Data\Logs\llama-swap.log.
     /// Was llama-swap startet (Strata, ComfyUI, llama-server), erbt die unsichtbare Konsole.
+    /// Arbeitsordner ist der LokalKI-Ordner: die Pfade in config.yaml (Tools/…, Data/…, Config/…) sind relativ dazu.
     /// </summary>
     public static bool Starten()
     {
         string exe = Path.Combine(Pfade.SwapOrdner, "llama-swap.exe");
-        if (!File.Exists(exe)) return false;
+        if (!File.Exists(exe) || !File.Exists(Pfade.SwapConfig)) return false;
         lock (logSperre)
         {
             swapLog?.Dispose();
-            swapLog = new StreamWriter(Path.Combine(Pfade.SwapOrdner, "llama-swap.log"), false,
+            swapLog = new StreamWriter(Pfade.Log("llama-swap.log"), false,
                                        new System.Text.UTF8Encoding(false)) { AutoFlush = true };
         }
         var p = new Process
         {
-            StartInfo = new ProcessStartInfo(exe, $"--config config.yaml --listen 0.0.0.0:{Port}")
+            StartInfo = new ProcessStartInfo(exe, $"--config \"{Pfade.SwapConfig}\" --listen 0.0.0.0:{Port}")
             {
-                WorkingDirectory = Pfade.SwapOrdner,
+                WorkingDirectory = Pfade.Root,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,

@@ -1,14 +1,24 @@
 """
-comfy_mcp.py 2.0 - MCP-Server (stdio) fuer ComfyUI mit Rezept-Katalog.
+comfy_mcp.py 2.1 - MCP-Server fuer ComfyUI mit Rezept-Katalog.
 
 Nur Python-Standardbibliothek (+ Pillow fuer Eingabebilder). Laeuft mit dem Python aus ComfyUI Portable.
+
+Zwei Betriebsarten:
+  python -I comfy_mcp.py                       stdio (ein Prozess je Programm, nur auf diesem PC)
+  python -I comfy_mcp.py --http [--port 9294]  Dauerdienst ueber HTTP (startet der Local KI Manager mit llama-swap):
+      POST /mcp        MCP "Streamable HTTP" (lange Bildauftraege mit Lebenszeichen als Event-Stream)
+      POST /hochladen  Eingabebild hochladen (roh oder multipart) -> {"bild": "upload:<name>"}
+      GET  /bilder/..  fertige Dateien aus dem Bilder-Ordner herunterladen
+      GET  /gesund     Lebenszeichen ohne Key (fuer den Local KI Manager)
+    Schutz: API-Key aus LLAMA_SWAP_KEY als "Authorization: Bearer <Key>" oder Browser-Anmeldung (Passwort = Key).
+    Ohne Key nur auf 127.0.0.1.
 
 Aufbau neben diesem Skript:
   einstellungen.json   Weg zu ComfyUI (llama-swap oder direkt), Ordner, Zeitlimits
                        (rechner-eigene Werte/Key optional in einstellungen.lokal.json, nicht im Repo)
   bereiche.json        Bereiche = ein MCP-Werkzeug je Bereich (bild_anime, bild_foto, ...)
   rezepte/<name>/      ein Ordner je Rezept: steckbrief.json + workflow.json (ComfyUI-API-Format)
-  bilder/              fertige Bilder
+  ..\Data\Images\      fertige Bilder (Ordner in einstellungen.json, relativ zu diesem Skript)
 
 Rezeptnamen: modell-zweck-stufe (z. B. illustrious-anime-high). Bindestrich trennt die Teile,
 Unterstrich verbindet Woerter im Zweck. Der Parameter "rezept" nimmt den vollen Namen ODER
@@ -29,6 +39,7 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -36,7 +47,7 @@ import urllib.request
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SERVER_INFO = {"name": "comfyui-rezepte", "version": "2.0.0"}
+SERVER_INFO = {"name": "comfyui-rezepte", "version": "2.1.0"}
 
 
 def log(*args):
@@ -48,7 +59,8 @@ STATUS_DATEI = os.path.join(HERE, "status.json")  # liest das Tray-Programm (Rez
 
 def status_schreiben(**werte):
     werte["aktualisiert"] = time.time()
-    tmp = STATUS_DATEI + ".tmp"
+    # im HTTP-Dienst schreiben mehrere Auftraege gleichzeitig: eigene Zwischendatei je Thread
+    tmp =f"{STATUS_DATEI}.{os.getpid()}-{threading.get_ident()}.tmp"
     for versuch in range(3):
         try:
             with open(tmp, "w", encoding="utf-8") as f:
@@ -93,12 +105,15 @@ def _mischen(basis, neu):
 _mischen(S, _load_json(os.path.join(HERE, "einstellungen.lokal.json"), {}) or {})
 _C, _O = S.get("comfyui", {}), S.get("ordner", {})
 
-COMFY_DIR = os.environ.get("COMFY_DIR") or _pfad(_O.get("comfyui"), r"..\ComfyUI\ComfyUI")
+COMFY_DIR = os.environ.get("COMFY_DIR") or _pfad(_O.get("comfyui"), r"..\Tools\ComfyUI\ComfyUI")
 COMFY_INPUT_DIR = os.path.join(COMFY_DIR, "input")
 REZEPT_DIR = _pfad(_O.get("rezepte"), "rezepte")
 FIGUR_DIR = _pfad(_O.get("figuren"), "figuren")
-OUTPUT_DIR = os.environ.get("OUTPUT_DIR") or _pfad(_O.get("bilder"), "bilder")
-MNZ_DIR = os.path.join(COMFY_DIR, "custom_nodes", "comfyui-malen-nach-zahlen")
+OUTPUT_DIR = os.environ.get("OUTPUT_DIR") or _pfad(_O.get("bilder"), r"..\Data\Images")
+# Malen nach Zahlen direkt aus dem eigenen Knoten-Ordner (in ComfyUI steht nur eine Verknuepfung darauf)
+MNZ_DIR = os.path.join(HERE, "custom_nodes", "comfyui-malen-nach-zahlen")
+if not os.path.isdir(MNZ_DIR):
+    MNZ_DIR = os.path.join(COMFY_DIR, "custom_nodes", "comfyui-malen-nach-zahlen")
 
 WEG = (os.environ.get("COMFY_WEG") or _C.get("weg") or "llama-swap").lower()
 if WEG == "direkt":
@@ -110,6 +125,11 @@ else:
     # Key nur aus der Umgebung (setx LLAMA_SWAP_KEY ...) oder aus einstellungen.lokal.json, nie aus einstellungen.json
     KEY = (os.environ.get("SWAP_KEY") or os.environ.get(_C.get("api_key_env") or "LLAMA_SWAP_KEY")
            or _C.get("api_key") or "").strip()
+
+# Key, mit dem sich Programme beim HTTP-Dienst anmelden (derselbe wie bei llama-swap)
+MCP_KEY = (os.environ.get("SWAP_KEY") or os.environ.get(_C.get("api_key_env") or "LLAMA_SWAP_KEY")
+           or _C.get("api_key") or "").strip()
+HTTP_PORT = 9294
 
 TIMEOUT_SEC = int(os.environ.get("TIMEOUT_SEC") or S.get("zeitlimit_sek") or 900)
 HIRES_TIMEOUT = max(TIMEOUT_SEC, int(S.get("zeitlimit_high_sek") or 2400))
@@ -464,6 +484,62 @@ def _parse_size(v):
         raise RuntimeError(f"zielgroesse '{v}' nicht verstanden (z. B. 4096 oder 4k).")
 
 
+UPLOAD_DIR = os.path.join(OUTPUT_DIR, "_hochgeladen")
+MAX_UPLOAD = 50 * 1024 * 1024
+
+
+def upload_speichern(daten, name):
+    """Hochgeladenes/geschicktes Bild in Data\\Images\\_hochgeladen ablegen; gibt den Dateinamen zurueck."""
+    if not daten:
+        raise RuntimeError("Leeres Bild.")
+    if len(daten) > MAX_UPLOAD:
+        raise RuntimeError(f"Bild zu gross (hoechstens {MAX_UPLOAD // 1024 // 1024} MB).")
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(name or ""))[-60:].lstrip("._") or "bild.png"
+    if "." not in base:
+        base += ".png"
+    datei = f"{uuid.uuid4().hex[:8]}_{base}"
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    with open(os.path.join(UPLOAD_DIR, datei), "wb") as f:
+        f.write(daten)
+    return datei
+
+
+def bild_aufloesen(wert):
+    """Eingabebild als Pfad auf diesem PC. Erlaubt: Pfad, 'upload:<name>' (POST /hochladen),
+    http(s)-Link, Data-URL (data:image/png;base64,...) oder reines Base64."""
+    v = str(wert or "").strip().strip('"')
+    if not v:
+        return v
+    if v.lower().startswith("upload:"):
+        p = os.path.join(UPLOAD_DIR, os.path.basename(v[7:].strip()))
+        if not os.path.isfile(p):
+            raise RuntimeError(f"Hochgeladenes Bild nicht gefunden: {v}")
+        return p
+    if re.match(r"(?i)https?://", v):
+        req = urllib.request.Request(v, headers={"User-Agent": "comfy-mcp"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                daten = resp.read(MAX_UPLOAD + 1)
+        except (urllib.error.URLError, OSError) as e:
+            raise RuntimeError(f"Bild-Link nicht geladen ({v}): {e}")
+        name = os.path.basename(urllib.parse.urlparse(v).path) or "link.png"
+        return os.path.join(UPLOAD_DIR, upload_speichern(daten, name))
+    endung, b64 = None, None
+    if v.lower().startswith("data:"):
+        kopf, _, b64 = v.partition(",")
+        m = re.search(r"image/(\w+)", kopf)
+        endung = m.group(1) if m else "png"
+    elif len(v) > 256 and re.fullmatch(r"[A-Za-z0-9+/=\s]+", v):
+        b64, endung = v, "png"
+    if b64 is not None:
+        try:
+            daten = base64.b64decode(re.sub(r"\s+", "", b64), validate=True)
+        except ValueError:
+            raise RuntimeError("Bild als Base64 nicht lesbar.")
+        return os.path.join(UPLOAD_DIR, upload_speichern(daten, "bild." + endung.replace("jpeg", "jpg")))
+    return v
+
+
 def prepare_image(path, quadrat=False):
     """Bild einlesen (Drehung aus EXIF, Transparenz -> weiss), als PNG nach ComfyUI\\input legen.
     quadrat: mit weissem Rand quadratisch machen (z. B. fuer Wan-Animationen)."""
@@ -801,8 +877,8 @@ def animation_bauen(r, args, pngs):
     wunsch = [x.strip().lower() for x in str(args.get("ausgabe") or r.get("standard_ausgabe", "webm,gif,webp")).split(",")]
     pngs = sorted(pngs)
     base = os.path.splitext(os.path.basename(pngs[0]))[0].rstrip("_0123456789") + time.strftime("_%Y%m%d-%H%M%S")
-    erg, hinw = sa.aus_frames(pngs, wunsch, base=base, ffmpeg=_pfad(S.get("ffmpeg"), r"..\ffmpeg\bin\ffmpeg.exe"))
-    ordner = os.path.join(os.path.dirname(pngs[0]), base + "_einzelbilder")
+    erg, hinw = sa.aus_frames(pngs, wunsch, base=base, ffmpeg=_pfad(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
+    ordner =os.path.join(os.path.dirname(pngs[0]), base + "_einzelbilder")
     os.makedirs(ordner, exist_ok=True)
     for p in pngs:
         try:
@@ -840,7 +916,7 @@ def run_recipe(bereich, args):
     if pflicht and not prompt:
         raise RuntimeError(f"Rezept {r['name']} braucht einen Prompt.")
     if r.get("eingabebild") and not args.get("bild"):
-        raise RuntimeError(f"Rezept {r['name']} braucht ein Eingabebild (Parameter bild = absoluter Pfad).")
+        raise RuntimeError(f"Rezept {r['name']} braucht ein Eingabebild (Parameter bild = Pfad oder upload:<name>).")
 
     fname = _wf_file(r, args)
     wf = load_wf(r, fname)
@@ -1023,7 +1099,7 @@ def sticker_animieren(args):
         raise RuntimeError(f"Bild nicht gefunden: {bild}")
     formate = [x.strip().lower() for x in str(args.get("formate") or "webm,gif,webp").split(",") if x.strip()]
     erg, hinw = sa.animieren(bild, (args.get("art") or "huepfen").lower(), args.get("dauer") or 2.0, formate,
-                             args.get("save_to"), ffmpeg=_pfad(S.get("ffmpeg"), r"..\ffmpeg\bin\ffmpeg.exe"))
+                             args.get("save_to"), ffmpeg=_pfad(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
     text = ("Rezept: werkzeug-sticker_animiert\nBewegung: " + (args.get("art") or "huepfen")
             + "\nGespeichert:\n" + "\n".join(erg.values()) + ("\n" + "\n".join(hinw) if hinw else ""))
     content = [{"type": "text", "text": text}]
@@ -1069,14 +1145,19 @@ BASE_PROPS = {
 }
 OPT_PROPS = {
     "zielgroesse": {"type": "integer", "description": "Nur Stufe high: lange Bildseite in Pixeln (2048-8192, Standard 4096)"},
-    "bild": {"type": "string", "description": "Absoluter Pfad zum Eingabebild"},
+    "bild": {"type": "string", "description": "Eingabebild: absoluter Pfad auf dem PC mit ComfyUI, ODER 'upload:<name>' "
+                                              "(vorher per POST /hochladen geschickt, z. B. vom Notebook), ODER "
+                                              "http(s)-Link, ODER Data-URL/Base64. Liegt das Bild auf einem anderen "
+                                              "Rechner, erst hochladen: curl -H \"Authorization: Bearer $env:LLAMA_SWAP_KEY\" "
+                                              "--data-binary \"@datei.png\" \"<MCP-Adresse ohne /mcp>/hochladen?name=datei.png\" "
+                                              "-> Antwort enthaelt den Wert fuer bild"},
     "staerke": {"type": "number", "description": "Wie stark veraendert/nachgeschliffen wird (0.15-0.6)"},
     "beschreibung": {"type": "string", "description": "Anima-Tags des Ergebnisses fuer den Nachschliff"},
     "farben": {"type": "integer", "description": "Malen nach Zahlen: Anzahl Farben (12 einfach, 20 Standard, 30 sehr detailreich)"},
     "detail": {"type": "string", "enum": ["grob", "mittel", "fein", "sehr-fein"], "description": "Malen nach Zahlen: Detailstufe"},
     "palette": {"type": "string", "description": "Malen nach Zahlen: eigene Farbpalette, z. B. acryl-24-beispiel"},
     "titel": {"type": "string", "description": "Malen nach Zahlen: Titel auf den Druckseiten"},
-    "bild2": {"type": "string", "description": "Absoluter Pfad zum zweiten Bild (Mehrfach-Referenz)"},
+    "bild2": {"type": "string", "description": "Zweites Bild (Mehrfach-Referenz), Angabe wie bei bild"},
     "ausgabe": {"type": "string", "description": "Zusatzformate, kommagetrennt: png, webp, ico, emoji. Sticker "
                                                  "haben immer PNG + WebP 512 px (normaler Telegram-Sticker, auch wenn "
                                                  "der Nutzer 'Emoji' sagt). emoji (100x100 px) NUR, wenn ausdruecklich ein "
@@ -1172,7 +1253,7 @@ def build_tools():
                       "description": "\n".join(lines),
                       "inputSchema": {"type": "object", "properties": props, "required": required}})
     tools.append({"name": "malen_nach_zahlen_aus_bild", "_bereich": None,
-                  "description": ("Rezept werkzeug-malen_nach_zahlen: macht aus einem vorhandenen Bild (absoluter Pfad) "
+                  "description": ("Rezept werkzeug-malen_nach_zahlen: macht aus einem vorhandenen Bild (Parameter bild) "
                                   "eine Malen-nach-Zahlen-Vorlage mit Farbpalette, Vorschau und PDF. Ohne ComfyUI, "
                                   "dauert Sekunden."),
                   "inputSchema": {"type": "object", "properties": {
@@ -1182,7 +1263,7 @@ def build_tools():
                       "required": ["bild"]}})
     tools.append({"name": "sticker_animieren", "_bereich": None,
                   "description": ("Rezept werkzeug-sticker_animiert: macht aus einem freigestellten Sticker (PNG mit "
-                                  "Transparenz, absoluter Pfad) einen animierten Sticker als nahtlose Schleife. Ohne KI, "
+                                  "Transparenz, Parameter bild) einen animierten Sticker als nahtlose Schleife. Ohne KI, "
                                   "dauert Sekunden. Ausgabe: webm (Telegram-Videosticker), gif, webp (animiert)."),
                   "inputSchema": {"type": "object", "properties": {
                       "bild": OPT_PROPS["bild"],
@@ -1215,6 +1296,9 @@ def handle(msg):
         params = msg.get("params", {})
         name, args = params.get("name"), dict(params.get("arguments") or {})
         try:
+            for k in ("bild", "bild2"):   # Upload-Name, Link oder Base64 -> Pfad auf diesem PC
+                if args.get(k):
+                    args[k] = bild_aufloesen(args[k])
             if name == "malen_nach_zahlen_aus_bild":
                 return {"content": image_to_mnz(args), "isError": False}
             if name == "rezepte_liste":
@@ -1234,12 +1318,26 @@ def handle(msg):
     raise KeyError(method)
 
 
+def antwort(msg):
+    """Eine JSON-RPC-Nachricht beantworten; None bei Benachrichtigungen und Antworten des Clients."""
+    if not isinstance(msg, dict) or "id" not in msg or "method" not in msg:
+        return None
+    try:
+        return {"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)}
+    except KeyError:
+        return {"jsonrpc": "2.0", "id": msg["id"],
+                "error": {"code": -32601, "message": f"Method not found: {msg.get('method')}"}}
+    except Exception as e:
+        log("Fehler:", e)
+        return {"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32603, "message": str(e)[:500]}}
+
+
 def send(obj):
     sys.stdout.buffer.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
     sys.stdout.buffer.flush()
 
 
-def main():
+def stdio_dienst():
     log(f"bereit. weg={WEG} comfy={COMFY} rezepte={REZEPT_DIR} key={'ja' if KEY else 'nein'}")
     for line in sys.stdin.buffer:
         line = line.strip()
@@ -1250,13 +1348,258 @@ def main():
         except ValueError:
             send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             continue
-        if "id" not in msg:
+        a = antwort(msg)
+        if a:
+            send(a)
+
+
+# ---------------------------------------------------------------- HTTP-Dienst
+
+def download_links(result, basis):
+    """Gespeicherte Dateien im Bilder-Ordner als Download-Adressen anhaengen (fuer das Notebook)."""
+    content = result.get("content") if isinstance(result, dict) else None
+    if not content:
+        return
+    root = os.path.abspath(OUTPUT_DIR)
+    muster = re.compile(re.escape(root) + r"[\\/][^\r\n|]*", re.I)
+    urls = []
+    for c in list(content):
+        if c.get("type") != "text":
             continue
-        try:
-            send({"jsonrpc": "2.0", "id": msg["id"], "result": handle(msg)})
-        except KeyError:
-            send({"jsonrpc": "2.0", "id": msg["id"],
-                  "error": {"code": -32601, "message": f"Method not found: {msg.get('method')}"}})
+        for treffer in muster.findall(c.get("text", "")):
+            p = treffer.strip().rstrip(".,;)")
+            if os.path.isfile(p):
+                url = basis + "/bilder/" + urllib.parse.quote(os.path.relpath(p, root).replace(os.sep, "/"))
+                if url not in urls:
+                    urls.append(url)
+    if urls:
+        content.append({"type": "text", "text": "Download (auch vom Notebook; der Browser fragt nach einer Anmeldung: "
+                                                "Benutzer beliebig, Passwort = API-Key):\n" + "\n".join(urls)})
+
+
+def http_dienst(host, port):
+    import hmac
+    import mimetypes
+    import shutil
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    mimetypes.add_type("image/webp", ".webp")
+    mimetypes.add_type("video/webm", ".webm")
+    if not MCP_KEY and host not in ("127.0.0.1", "localhost"):
+        log("Kein API-Key (LLAMA_SWAP_KEY) gefunden - ohne Key nur auf diesem PC erreichbar (127.0.0.1).")
+        host = "127.0.0.1"
+
+    def key_ok(headers):
+        if not MCP_KEY:
+            return True
+        art, _, wert = (headers.get("Authorization") or "").strip().partition(" ")
+        if art.lower() == "bearer":
+            k = wert.strip()
+        elif art.lower() == "basic":   # Browser-Anmeldung: Benutzer egal, Passwort = Key
+            try:
+                k = base64.b64decode(wert.strip()).decode("utf-8", "replace").partition(":")[2]
+            except ValueError:
+                return False
+        else:
+            return False
+        return hmac.compare_digest(k.encode("utf-8"), MCP_KEY.encode("utf-8"))
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "comfy-mcp/" + SERVER_INFO["version"]
+
+        def log_message(self, fmt, *a):
+            if not self.path.startswith("/gesund"):
+                log(self.address_string(), fmt % a)
+
+        def _senden(self, code, daten=b"", typ="application/json; charset=utf-8", extra=None):
+            self.send_response(code)
+            self.send_header("Content-Type", typ)
+            self.send_header("Content-Length", str(len(daten)))
+            for k, v in (extra or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            if daten:
+                self.wfile.write(daten)
+
+        def _json(self, code, obj, extra=None):
+            self._senden(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), extra=extra)
+
+        def _verweigert(self, browser=False):
+            art = 'Basic realm="LokalKI Bild-MCP", charset="UTF-8"' if browser else "Bearer"
+            self._json(401, {"fehler": "API-Key fehlt oder ist falsch"}, {"WWW-Authenticate": art})
+
+        def _basis(self):
+            return "http://" + (self.headers.get("Host") or f"127.0.0.1:{port}")
+
+        def _origin_ok(self):
+            # Schutz gegen fremde Webseiten (DNS-Rebinding): nur ohne Origin oder vom eigenen Rechner/Host
+            o = self.headers.get("Origin")
+            if not o:
+                return True
+            h = (urllib.parse.urlparse(o).hostname or "").lower()
+            eigen = (urllib.parse.urlparse("http://" + (self.headers.get("Host") or "")).hostname or "").lower()
+            return h in ("127.0.0.1", "localhost", "::1") or (h and h == eigen)
+
+        def do_GET(self):
+            pfad = urllib.parse.urlparse(self.path).path
+            if pfad == "/gesund":
+                return self._json(200, {"ok": True, "name": SERVER_INFO["name"], "version": SERVER_INFO["version"],
+                                        "key": bool(MCP_KEY)})
+            if pfad == "/mcp":   # keine vom Server angestossenen Nachrichten
+                return self._senden(405, extra={"Allow": "POST"})
+            if pfad.startswith("/bilder/"):
+                if not key_ok(self.headers):
+                    return self._verweigert(browser=True)
+                return self._datei(urllib.parse.unquote(pfad[len("/bilder/"):]))
+            self._json(404, {"fehler": "Unbekannte Adresse. Moeglich: POST /mcp, POST /hochladen, GET /bilder/..."})
+
+        def do_DELETE(self):
+            self._senden(405, extra={"Allow": "POST"})
+
+        def _datei(self, rel):
+            root = os.path.realpath(OUTPUT_DIR)
+            p = os.path.realpath(os.path.join(root, rel.replace("/", os.sep)))
+            try:
+                drin = os.path.commonpath([root, p]) == root
+            except ValueError:   # anderes Laufwerk
+                drin = False
+            if not drin or not os.path.isfile(p):
+                return self._json(404, {"fehler": "Datei nicht gefunden"})
+            typ = mimetypes.guess_type(p)[0] or "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", typ)
+            self.send_header("Content-Length", str(os.path.getsize(p)))
+            self.send_header("Content-Disposition",
+                             "inline; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p)))
+            self.end_headers()
+            with open(p, "rb") as f:
+                shutil.copyfileobj(f, self.wfile)
+
+        def do_POST(self):
+            teile = urllib.parse.urlparse(self.path)
+            if teile.path not in ("/mcp", "/hochladen"):
+                return self._json(404, {"fehler": "Unbekannte Adresse"})
+            if not self._origin_ok():
+                return self._json(403, {"fehler": "Fremde Herkunft (Origin) abgelehnt"})
+            if not key_ok(self.headers):
+                return self._verweigert()
+            laenge = int(self.headers.get("Content-Length") or 0)
+            if laenge > MAX_UPLOAD * 2:
+                return self._json(413, {"fehler": "Anfrage zu gross"})
+            body = self.rfile.read(laenge) if laenge else b""
+            if teile.path == "/hochladen":
+                return self._hochladen(body, teile.query)
+            try:
+                msg = json.loads(body.decode("utf-8"))
+            except ValueError:
+                return self._json(400, {"jsonrpc": "2.0", "id": None,
+                                        "error": {"code": -32700, "message": "Parse error"}})
+            if isinstance(msg, list):   # mehrere Nachrichten auf einmal
+                liste = [a for a in (self._antwort(m) for m in msg) if a]
+                return self._json(200, liste) if liste else self._senden(202)
+            if not isinstance(msg, dict) or "id" not in msg or "method" not in msg:
+                return self._senden(202)   # Benachrichtigung (z. B. notifications/initialized)
+            if msg.get("method") == "tools/call" and "text/event-stream" in (self.headers.get("Accept") or ""):
+                return self._stream(msg)
+            self._json(200, self._antwort(msg))
+
+        def _antwort(self, msg):
+            a = antwort(msg)
+            if a and "result" in a and msg.get("method") == "tools/call":
+                try:
+                    download_links(a["result"], self._basis())
+                except Exception as e:
+                    log("Download-Links:", e)
+            return a
+
+        def _sse(self, obj):
+            self.wfile.write(("event: message\ndata: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8"))
+            self.wfile.flush()
+
+        def _stream(self, msg):
+            """Bildauftrag als Event-Stream: alle 15 s ein Lebenszeichen, damit die Verbindung nicht abreisst."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            erg = {}
+            t = threading.Thread(target=lambda: erg.setdefault("a", self._antwort(msg)), daemon=True)
+            t.start()
+            token = ((msg.get("params") or {}).get("_meta") or {}).get("progressToken")
+            start, n = time.time(), 0
+            while True:
+                t.join(15)
+                if not t.is_alive():
+                    break
+                n += 1
+                try:
+                    if token is not None:
+                        self._sse({"jsonrpc": "2.0", "method": "notifications/progress",
+                                   "params": {"progressToken": token, "progress": n,
+                                              "message": f"laeuft seit {int(time.time() - start)} s"}})
+                    else:
+                        self.wfile.write(b": laeuft\n\n")
+                        self.wfile.flush()
+                except OSError:
+                    log("Verbindung abgebrochen - der Auftrag laeuft trotzdem zu Ende")
+                    t.join()
+                    return
+            a = erg.get("a") or {"jsonrpc": "2.0", "id": msg["id"],
+                                 "error": {"code": -32603, "message": "Keine Antwort erzeugt"}}
+            try:
+                self._sse(a)
+            except OSError:
+                log("Ergebnis nicht zugestellt (Verbindung weg)")
+
+        def _hochladen(self, body, query):
+            typ = self.headers.get("Content-Type") or ""
+            name = (urllib.parse.parse_qs(query).get("name") or [self.headers.get("X-Dateiname") or "bild.png"])[0]
+            daten = body
+            if typ.lower().startswith("multipart/form-data"):
+                from email import policy
+                from email.parser import BytesParser
+                teil_msg = BytesParser(policy=policy.HTTP).parsebytes(
+                    b"Content-Type: " + typ.encode("latin-1") + b"\r\n\r\n" + body)
+                daten = None
+                for teil in (teil_msg.iter_parts() if teil_msg.is_multipart() else []):
+                    if teil.get_filename() or teil.get_content_type().startswith("image/"):
+                        daten = teil.get_payload(decode=True)
+                        name = teil.get_filename() or name
+                        break
+                if daten is None:
+                    return self._json(400, {"fehler": "Kein Bild im Formular (Feld mit Datei fehlt)"})
+            try:
+                datei = upload_speichern(daten, name)
+            except RuntimeError as e:
+                return self._json(400, {"fehler": str(e)})
+            log("hochgeladen:", datei, f"{len(daten) // 1024} KB")
+            self._json(200, {"bild": "upload:" + datei, "groesse": len(daten),
+                             "hinweis": "Beim Bild-Werkzeug als Parameter bild angeben."})
+
+    class Server(ThreadingHTTPServer):
+        daemon_threads = True
+        allow_reuse_address = False   # Windows: sonst koennten zwei Dienste denselben Port belegen
+
+    try:
+        srv = Server((host, port), Handler)
+    except OSError as e:
+        log(f"Port {port} nicht verfuegbar ({e}). Laeuft der Dienst schon?")
+        sys.exit(2)
+    log(f"HTTP bereit: http://{host}:{port}/mcp  key={'ja' if MCP_KEY else 'nein'} weg={WEG} comfy={COMFY} "
+        f"rezepte={REZEPT_DIR}")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def main():
+    a = sys.argv[1:]
+    if "--http" in a:
+        def wert(name, standard):
+            return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else standard
+        return http_dienst(wert("--host", "0.0.0.0"), int(wert("--port", HTTP_PORT)))
+    stdio_dienst()
 
 
 if __name__ == "__main__":

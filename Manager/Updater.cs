@@ -92,7 +92,7 @@ internal sealed class Updater : IDisposable
                 return m.Success ? "v" + m.Groups[1].Value : null;
 
             case Werkzeug.LlamaCpp:
-                string srv = Path.Combine(Pfade.Root, "llama.cpp", "llama-server.exe");
+                string srv = Path.Combine(Pfade.LlamaCpp, "llama-server.exe");
                 if (!File.Exists(srv)) return null;
                 string b = await AusgabeAsync(srv, "--version");
                 // neu: "version: 1.0.0 (build 12360, commit abc)"   alt: "version: 7123 (abc123)"
@@ -104,7 +104,7 @@ internal sealed class Updater : IDisposable
                 return m.Success ? "b" + m.Groups[1].Value : null;
 
             case Werkzeug.ComfyUI:
-                string py = Path.Combine(Pfade.Root, "ComfyUI", "ComfyUI", "comfyui_version.py");
+                string py = Path.Combine(Pfade.ComfyUI, "ComfyUI", "comfyui_version.py");
                 if (!File.Exists(py)) return null;
                 m = Regex.Match(await File.ReadAllTextAsync(py), "__version__\\s*=\\s*\"([^\"]+)\"");
                 return m.Success ? "v" + m.Groups[1].Value : null;
@@ -227,7 +227,7 @@ internal sealed class Updater : IDisposable
         foreach (Process p in Process.GetProcessesByName("llama-server")) { try { p.Kill(); } catch { } p.Dispose(); }
         await Task.Delay(1500);
 
-        string ordner = Path.Combine(Pfade.Root, "llama.cpp");
+        string ordner = Pfade.LlamaCpp;
         string alt = ordner + "_alt";
         string neu = ordner + "_neu";
         if (Directory.Exists(neu)) Directory.Delete(neu, true);
@@ -250,7 +250,7 @@ internal sealed class Updater : IDisposable
         Fortschritt = "entlade ComfyUI …";
         if (SwapClient.ProzessLaeuft()) await swap.EntladenAsync("comfyui_auto");
         await Task.Delay(3000);
-        string upd = Path.Combine(Pfade.Root, "ComfyUI", "update");
+        string upd = Path.Combine(Pfade.ComfyUI, "update");
         Fortschritt = "ComfyUI wird aktualisiert (Konsolenfenster) …";
         // Stabile Version (letzter Release-Tag), danach fehlende Python-Pakete nachinstallieren
         int code = await SichtbarAsync("cmd.exe",

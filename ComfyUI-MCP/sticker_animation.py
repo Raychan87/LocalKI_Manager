@@ -65,8 +65,8 @@ def _gif_frame(fr):
 def find_ffmpeg(hinweis=None):
     kandidaten = [hinweis] if hinweis else []
     here = os.path.dirname(os.path.abspath(__file__))
-    kandidaten += [os.path.join(here, "..", "ffmpeg", "bin", "ffmpeg.exe"),
-                   os.path.join(here, "..", "ffmpeg", "ffmpeg.exe"), shutil.which("ffmpeg")]
+    kandidaten += [os.path.join(here, "..", "Tools", "ffmpeg", "bin", "ffmpeg.exe"),
+                   os.path.join(here, "..", "Tools", "ffmpeg", "ffmpeg.exe"), shutil.which("ffmpeg")]
     for k in kandidaten:
         if k and os.path.isfile(k):
             return os.path.normpath(k)
@@ -111,7 +111,7 @@ def animieren(bild, art="huepfen", dauer=2.0, formate=("webm", "gif", "webp"), o
     if "webm" in formate:
         ff = find_ffmpeg(ffmpeg)
         if not ff:
-            hinweise.append("WEBM uebersprungen: ffmpeg fehlt (LokalKI\\ffmpeg\\bin\\ffmpeg.exe).")
+            hinweise.append("WEBM uebersprungen: ffmpeg fehlt (LokalKI\\Tools\\ffmpeg\\bin\\ffmpeg.exe).")
         else:
             ziel = os.path.join(ordner, base + ".webm")
             crf = _webm(frames30, fps30, ziel, ff)
@@ -177,7 +177,7 @@ def aus_frames(pfade, formate=("webm", "gif", "webp"), ordner=None, base=None, g
     if "webm" in formate:
         ff = find_ffmpeg(ffmpeg)
         if not ff:
-            hinweise.append("WEBM uebersprungen: ffmpeg fehlt (LokalKI\\ffmpeg\\bin\\ffmpeg.exe).")
+            hinweise.append("WEBM uebersprungen: ffmpeg fehlt (LokalKI\\Tools\\ffmpeg\\bin\\ffmpeg.exe).")
         else:
             ziel = os.path.join(ordner, base + ".webm")
             crf = _webm(frames, fps30, ziel, ff)

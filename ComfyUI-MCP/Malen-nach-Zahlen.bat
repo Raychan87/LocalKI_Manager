@@ -1,8 +1,8 @@
 @echo off
 chcp 65001 >nul
 setlocal
-set "PY=%~dp0..\ComfyUI\python_embeded\python.exe"
-set "MNZ=%~dp0..\ComfyUI\ComfyUI\custom_nodes\comfyui-malen-nach-zahlen"
+set "PY=%~dp0..\Tools\ComfyUI\python_embeded\python.exe"
+set "MNZ=%~dp0custom_nodes\comfyui-malen-nach-zahlen"
 if "%~1"=="" (
   echo Bilder einfach auf diese Datei ziehen.
   echo.

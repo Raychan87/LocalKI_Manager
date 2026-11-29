@@ -6,7 +6,7 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
   VS Code (Copilot) · Copilot CLI · andere OpenAI-kompatible Clients
                 │  OpenAI-API (/v1)          │  MCP (Bild-Werkzeuge)
                 ▼                            ▼
-  ┌──────────────── llama-swap  :9292 ────────────────┐     comfy-mcp
+  ┌──────────────── llama-swap  :9292 ────────────────┐     ComfyUI-MCP :9294
   │  startet das passende Modell, schaltet die GPU um   │◄────(Rezepte)
   ├──────────────┬────────────────┬─────────────────────┤
   │ Strata       │ llama.cpp      │ ComfyUI             │
@@ -15,27 +15,38 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
         auf der GPU läuft immer nur eins davon
 ```
 
-## Bestandteile
+## Ordner
 
-| Teil | Ordner | Was es macht |
-|---|---|---|
-| **Local KI Manager** | `Local_KI_Manager\Tray\` | Tray-Programm (C#, .NET 10): LED-Status, Statusfenster (geladene Modelle, RAM/VRAM/GPU/CPU, Bild-Fortschritt, Token/s), Modell vorladen, Updates von llama-swap, llama.cpp, ComfyUI und Strata, Autostart. Die KI läuft nur, solange das Programm läuft. |
-| **llama-swap-Konfiguration** | `llama-swap\` | Vorlage `config.vorlage.yaml` mit allen Modellen, `strata-serve.ps1` startet Strata für llama-swap |
-| **comfy-mcp** | `comfy-mcp\` | MCP-Server für VS Code/Copilot: bietet Bild-Werkzeuge an und baut daraus ComfyUI-Aufträge nach **Rezepten** (Modell + Workflow + Einstellungen) |
-| **Eigene ComfyUI-Knoten** | `comfy-mcp\custom_nodes\` | z. B. Malen nach Zahlen (Vorlage, Palette, PDF) |
+```
+LokalKI\
+├─ Local_KI_Manager.exe      Tray-Programm (gebaut aus Manager\)
+├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, Bauen.bat
+├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, eigene ComfyUI-Knoten (custom_nodes)
+├─ Config\
+│  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml mit Key, nicht im Repo)
+│  ├─ Strata\                strata-serve.ps1 (startet Strata für llama-swap)
+│  └─ VSCode\                mcp.json.vorlage, Chat-Agent Schnell.agent.md
+├─ Tools\                    extern, nicht im Repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\
+└─ Data\                     nicht im Repo: Models\, Strata\, Images\, Logs\, Downloads\
+```
 
-Nicht im Repo: die Programme selbst (llama-swap, llama.cpp, ComfyUI Portable, Strata, ffmpeg), alle Modelle, erzeugte Bilder und eigene Charakter-LoRAs.
+Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und kopiert werden. Nur Strata wird fest installiert (Datenordner `Data\Strata`).
+
+| Teil | Was es macht |
+|---|---|
+| **Local KI Manager** | Tray-Programm: LED-Status, Statusfenster (geladene Modelle, RAM/VRAM/GPU/CPU, Bild-Fortschritt, Token/s), Modell vorladen, Updates von llama-swap, llama.cpp, ComfyUI und Strata, Autostart, Bild-MCP als Dienst, verknüpft die eigenen ComfyUI-Knoten. Die KI läuft nur, solange das Programm läuft. |
+| **ComfyUI-MCP** | MCP-Server für VS Code/Copilot (HTTP auf Port 9294 oder stdio): bietet Bild-Werkzeuge an und baut daraus ComfyUI-Aufträge nach **Rezepten** (Modell + Workflow + Einstellungen). Eigene ComfyUI-Knoten in `custom_nodes\`, z. B. Malen nach Zahlen. |
+| **Config** | llama-swap-Vorlage mit allen Modellen, Strata-Startskript, VS-Code-Vorlagen |
 
 ## Einrichten (kurz)
 
 Ausführlich: **[Readme-install.md](Readme-install.md)**.
 
-1. Repo nach `C:\Windows-Extras\LokalKI` klonen (andere Pfade gehen, dann `config.yaml` und die MCP-Konfiguration anpassen).
-2. llama-swap, llama.cpp (CUDA), ComfyUI Portable und Strata dazulegen bzw. installieren.
-3. `llama-swap\config.vorlage.yaml` als `config.yaml` kopieren und anpassen.
+1. Repo in einen beliebigen Ordner klonen (z. B. `LokalKI`).
+2. Nach `Tools\` legen: llama-swap, llama.cpp (CUDA), ComfyUI Portable, ffmpeg. Strata installieren (Datenordner `Data\Strata`).
+3. `Config\llama-swap\config.vorlage.yaml` als `config.yaml` daneben kopieren und anpassen.
 4. API-Key als Umgebungsvariable setzen: `setx LLAMA_SWAP_KEY "sk-…"`.
-5. `Local_KI_Manager\Knoten-verlinken.bat` (verknüpft die eigenen ComfyUI-Knoten).
-6. `Local_KI_Manager\Tray\Bauen.bat` (braucht das .NET 10 SDK) → `Local_KI_Manager\Local_KI_Manager.exe` starten.
+5. `Manager\Bauen.bat` (braucht das .NET 10 SDK) → `Local_KI_Manager.exe` starten.
 
 ## Benutzen
 
@@ -44,6 +55,7 @@ Ausführlich: **[Readme-install.md](Readme-install.md)**.
 | OpenAI-API | `http://127.0.0.1:9292/v1`, Key = `LLAMA_SWAP_KEY`, Modell-IDs aus `config.yaml` |
 | llama-swap-Oberfläche | `http://127.0.0.1:9292/ui` |
 | ComfyUI | `http://127.0.0.1:9292/comfyui/` |
+| Bild-MCP | `http://127.0.0.1:9294/mcp` (läuft zusammen mit llama-swap, startet der Local KI Manager) |
 | Tray | Linksklick = Statusfenster, Rechtsklick = Menü |
 
 | LED | Bedeutung |
@@ -53,34 +65,51 @@ Ausführlich: **[Readme-install.md](Readme-install.md)**.
 | 🟢 | bereit |
 | 🔵 | ComfyUI rechnet ein Bild |
 
-**Bild-MCP in VS Code** (`Strg+Shift+P` → *MCP: Open User Configuration*):
+### Bild-MCP
+
+Der Local KI Manager startet den Bild-MCP als Dienst auf Port **9294**, zusammen mit llama-swap. Alle Programme – auf dem PC und im Netz (z. B. Notebook) – nutzen denselben Dienst. Anmeldung mit dem API-Key (`LLAMA_SWAP_KEY`). Auf einem anderen Rechner `127.0.0.1` durch die IP des PCs ersetzen (Firewall-Regel siehe [Readme-install.md](Readme-install.md)).
+
+**VS Code** (`Strg+Shift+P` → *MCP: Open User Configuration*; VS Code fragt beim ersten Start nach dem Key und speichert ihn sicher):
 
 ```json
 {
+  "inputs": [
+    { "type": "promptString", "id": "lokalki-key", "description": "API-Key der lokalen KI (LLAMA_SWAP_KEY)", "password": true }
+  ],
   "servers": {
     "comfyui": {
-      "type": "stdio",
-      "command": "C:\\Windows-Extras\\LokalKI\\ComfyUI\\python_embeded\\python.exe",
-      "args": ["-I", "C:\\Windows-Extras\\LokalKI\\comfy-mcp\\comfy_mcp.py"]
+      "type": "http",
+      "url": "http://127.0.0.1:9294/mcp",
+      "headers": { "Authorization": "Bearer ${input:lokalki-key}" }
     }
   }
 }
 ```
 
-**Bild-MCP in der Copilot CLI** (`%USERPROFILE%\.copilot\mcp-config.json`):
+**Copilot CLI** (`%USERPROFILE%\.copilot\mcp-config.json`):
 
 ```json
 {
   "mcpServers": {
     "comfyui": {
-      "type": "local",
-      "command": "C:\\Windows-Extras\\LokalKI\\ComfyUI\\python_embeded\\python.exe",
-      "args": ["-I", "C:\\Windows-Extras\\LokalKI\\comfy-mcp\\comfy_mcp.py"],
+      "type": "http",
+      "url": "http://127.0.0.1:9294/mcp",
+      "headers": { "Authorization": "Bearer ${LLAMA_SWAP_KEY}" },
       "tools": ["*"]
     }
   }
 }
 ```
+
+**Eingabebilder von einem anderen Rechner** (Kolorieren, Hochskalieren, Sticker aus Foto …): Der Parameter `bild` nimmt einen Pfad auf dem PC, einen http(s)-Link, Base64 oder `upload:<name>`. Hochladen:
+
+```powershell
+curl.exe -H "Authorization: Bearer $env:LLAMA_SWAP_KEY" --data-binary "@foto.png" "http://<PC-IP>:9294/hochladen?name=foto.png"
+```
+
+Die Antwort enthält den Wert für `bild` (z. B. `upload:3f2a9c1e_foto.png`). Im Agent-Modus erledigt das der Agent selbst. Fertige Bilder kommen als Vorschau in den Chat und als Download-Link `http://<PC-IP>:9294/bilder/…` (Browser-Anmeldung: Benutzer beliebig, Passwort = Key).
+
+Ohne Manager geht weiterhin der alte Weg über stdio (ein Prozess je Programm, nur auf dem PC): `"type": "stdio"`, `"command": "…\\Tools\\ComfyUI\\python_embeded\\python.exe"`, `"args": ["-I", "…\\ComfyUI-MCP\\comfy_mcp.py"]`.
 
 Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen soll. `rezepte_liste` zeigt alle Rezepte und welche Modelle noch fehlen. Rezepte ohne vorhandene Modelle blendet der MCP aus.
 
@@ -88,14 +117,14 @@ Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen so
 
 | Was | Wo |
 |---|---|
-| Einstellungen | `comfy-mcp\einstellungen.json`; rechner-eigene Abweichungen in `einstellungen.lokal.json` (wird nicht eingecheckt) |
-| Rezepte | ein Ordner pro Rezept in `comfy-mcp\rezepte\` (`steckbrief.json` + ComfyUI-Workflow im API-Format) |
-| Bereiche (= MCP-Werkzeuge) | `comfy-mcp\bereiche.json`, private Ergänzungen in `bereiche.lokal.json` |
-| Figuren (Charakter-LoRAs) | LoRA auf `comfy-mcp\Figur-einrichten.bat` ziehen (oder Tray → *Figur (LoRA) einrichten …*); Vorlage: `comfy-mcp\figuren\_beispiel\figur.json` |
+| Einstellungen | `ComfyUI-MCP\einstellungen.json`; rechner-eigene Abweichungen in `einstellungen.lokal.json` (wird nicht eingecheckt) |
+| Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\rezepte\` (`steckbrief.json` + ComfyUI-Workflow im API-Format) |
+| Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\bereiche.json`, private Ergänzungen in `bereiche.lokal.json` |
+| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder Tray → *Figur (LoRA) einrichten …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
 
 ## Hinweise
 
-- Der API-Key steht nur in `llama-swap\config.yaml` bzw. in der Umgebungsvariable – beides nicht einchecken.
+- Der API-Key steht nur in `Config\llama-swap\config.yaml` bzw. in der Umgebungsvariable – beides nicht einchecken.
 - Für Modelle und LoRAs gelten deren eigene Lizenzen.
 
 ## Lizenz

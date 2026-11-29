@@ -40,7 +40,7 @@ def einstellungen():
             s[k] = v
     o = s.get("ordner", {})
     pfad = lambda v, d: os.path.normpath(os.path.join(HERE, (v or d).replace("\\", os.sep)))
-    return pfad(o.get("comfyui"), r"..\ComfyUI\ComfyUI"), pfad(o.get("figuren"), "figuren")
+    return pfad(o.get("comfyui"), r"..\Tools\ComfyUI\ComfyUI"), pfad(o.get("figuren"), "figuren")
 
 
 def frage(text, vorgabe=""):
@@ -203,7 +203,7 @@ def main():
             einrichten(d, comfy_dir, figur_dir)
         except (OSError, ValueError, KeyboardInterrupt) as e:
             print(f"  FEHLER bei {d}: {e}")
-    print("\nDanach den MCP in VS Code einmal neu starten (MCP: List Servers -> comfyui -> Restart).")
+    print("\nDie Figur steht sofort bereit; ggf. im Chat-Programm die Werkzeugliste neu laden (VS Code: MCP: List Servers -> comfyui -> Restart).")
 
 
 if __name__ == "__main__":
