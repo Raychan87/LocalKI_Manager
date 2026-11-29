@@ -31,8 +31,33 @@
 /ComfyUI-MCP/figuren/Quellen.txt
 
 # ---- Konfiguration: config.yaml enthält den API-Key -> nur die Vorlage
+# config.aktiv.yaml erzeugt der Manager (Modelle fehlender Teile ausgeblendet)
 !/Config/
 /Config/llama-swap/config.yaml
+/Config/llama-swap/config.aktiv.yaml
+
+# ---- Leere Ordnerstruktur mit Erklärung (Inhalt bleibt draußen)
+!/Tools/
+/Tools/*
+!/Tools/LIESMICH.txt
+!/Data/
+/Data/*
+!/Data/LIESMICH.txt
+!/Data/Models/
+/Data/Models/*
+!/Data/Models/LIESMICH.txt
+!/Data/Strata/
+/Data/Strata/*
+!/Data/Strata/LIESMICH.txt
+!/Data/Images/
+/Data/Images/*
+!/Data/Images/LIESMICH.txt
+!/Data/Logs/
+/Data/Logs/*
+!/Data/Logs/LIESMICH.txt
+!/Data/Downloads/
+/Data/Downloads/*
+!/Data/Downloads/LIESMICH.txt
 
 # ---- überall
 __pycache__/

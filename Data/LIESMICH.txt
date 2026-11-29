@@ -1,0 +1,6 @@
+Daten dieses PCs (nicht im Repo):
+  Models\     GGUF-Modelle fuer llama.cpp
+  Strata\     Datenordner von Strata (optional)
+  Images\     fertige Bilder des Bild-MCP
+  Logs\       Protokolle (llama-swap, Bild-MCP, Strata)
+  Downloads\  Ablage fuer neue Downloads (z. B. Charakter-LoRAs)

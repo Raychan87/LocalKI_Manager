@@ -1,0 +1,1 @@
+Fertige Bilder des Bild-MCP (ComfyUI-MCP). Unterordner _hochgeladen = Eingabebilder von anderen Rechnern.

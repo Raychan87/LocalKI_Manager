@@ -66,8 +66,8 @@ models:
     ttl: 600              # 10 Minuten ohne Bildauftrag -> Grafikspeicher frei
 
   # Uebersetzung: llama.cpp nur auf der CPU (--device none, -ngl 0), belegt keinen Grafikspeicher.
-  # --chat-template gemma: einfache Gemma-Vorlage, damit normale Chat-Nachrichten funktionieren
-  # (z. B. "Uebersetze ins Deutsche: ...").
+  # --no-jinja --chat-template gemma: eingebaute Gemma-Vorlage, damit normale Chat-Nachrichten funktionieren
+  # (z. B. "Uebersetze ins Deutsche: ..."). Ohne --no-jinja liest llama.cpp ab b12840 "gemma" als Jinja-Text -> Unsinn.
   translategemma:
     name: TranslateGemma 4B (CPU)
     cmd: |
@@ -75,7 +75,7 @@ models:
       -m ${modelle}/translategemma-4b-it.Q4_K_M.gguf
       --device none -ngl 0
       -c 8192 -t 8
-      --chat-template gemma
+      --no-jinja --chat-template gemma
     ttl: 0
 
   # Unzensiert: llama.cpp komplett auf der GPU, wechselt mit Strata/ComfyUI

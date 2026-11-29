@@ -17,6 +17,9 @@ internal sealed class Zustand
     public ComfyStand? Comfy;
     public McpStand? Mcp;
 
+    public bool ComfyFehlt;              // ComfyUI (optional) nicht installiert
+    public List<string> Ausgeblendet = new();   // Modelle, die llama-swap wegen fehlender Teile nicht anbietet
+
     public bool McpDienstLaeuft;        // Bild-MCP als Dauerdienst (Port 9294)
     public bool McpDienstBereit;
     public string? McpDienstFehler;

@@ -1,0 +1,1 @@
+Protokolle: llama-swap.log, comfy-mcp.log, strata-serve-<Preset>.log. Werden vom Local KI Manager geschrieben.

@@ -1,0 +1,7 @@
+Externe Programme (nicht im Repo). Fehlt etwas, bietet der Local KI Manager beim Start die Installation an
+(oder im Statusfenster unter "Versionen" auf "fehlt -> installieren" klicken):
+  llama-swap\   Pflicht   schaltet die Modelle um (Port 9292)
+  llama.cpp\    Pflicht   llama-server.exe (CUDA 13) fuer GGUF-Modelle
+  ComfyUI\      optional  ComfyUI Portable fuer Bilder (ohne: keine Bild-Werkzeuge)
+  ffmpeg\       optional  fuer animierte WEBM-Sticker
+Strata (optional) wird fest installiert, nicht hier.

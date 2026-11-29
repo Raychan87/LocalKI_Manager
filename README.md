@@ -42,11 +42,17 @@ Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und k
 
 Ausführlich: **[Readme-install.md](Readme-install.md)**.
 
-1. Repo in einen beliebigen Ordner klonen (z. B. `LokalKI`).
-2. Nach `Tools\` legen: llama-swap, llama.cpp (CUDA), ComfyUI Portable, ffmpeg. Strata installieren (Datenordner `Data\Strata`).
-3. `Config\llama-swap\config.vorlage.yaml` als `config.yaml` daneben kopieren und anpassen.
-4. API-Key als Umgebungsvariable setzen: `setx LLAMA_SWAP_KEY "sk-…"`.
-5. `Manager\Bauen.bat` (braucht das .NET 10 SDK) → `Local_KI_Manager.exe` starten.
+1. Repo in einen beliebigen Ordner klonen bzw. als ZIP herunterladen und entpacken (z. B. `D:\LokalKI`).
+2. `Local_KI_Manager.exe` aus dem [Release](https://github.com/Raychan87/Local_KI_Manager/releases) in diesen Ordner legen (oder selbst bauen: `Manager\Bauen.bat`, braucht das .NET 10 SDK) und starten.
+3. Der Manager richtet beim ersten Start alles Nötige ein:
+   - legt `Config\llama-swap\config.yaml` aus der Vorlage an,
+   - erzeugt einen API-Key und setzt ihn als Umgebungsvariable `LLAMA_SWAP_KEY`,
+   - bietet fehlende Programme zur Installation an: **llama-swap** und **llama.cpp** (Pflicht), **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** (optional).
+4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `rezepte_liste`, was fehlt), Strata-Modell siehe [Readme-install.md](Readme-install.md).
+
+Neue Strata-Modelle: **Tray → „Strata-Modelle verwalten …“** öffnet den Strata-Launcher; jedes dort gespeicherte Preset trägt der Manager danach automatisch als Modell ein.
+
+Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
 
 ## Benutzen
 

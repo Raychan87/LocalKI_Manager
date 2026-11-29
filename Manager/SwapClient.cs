@@ -110,30 +110,14 @@ internal sealed class SwapClient : IDisposable
         catch (Exception ex) { return ex.Message; }
     }
 
-    // Reihenfolge: Umgebung, Benutzer-Umgebung, erster Eintrag unter apiKeys in config.yaml
+    // Reihenfolge: Umgebung, Benutzer-Umgebung, erster fester Eintrag unter apiKeys in config.yaml
     private static string LeseKey()
     {
         string? k = Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY");
         if (string.IsNullOrWhiteSpace(k))
             k = Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY", EnvironmentVariableTarget.User);
         if (!string.IsNullOrWhiteSpace(k)) return k.Trim();
-
-        try
-        {
-            string cfg = Pfade.SwapConfig;
-            if (!File.Exists(cfg)) return "";
-            bool drin = false;
-            foreach (string zeile in File.ReadLines(cfg))
-            {
-                if (zeile.StartsWith("apiKeys:", StringComparison.Ordinal)) { drin = true; continue; }
-                if (!drin) continue;
-                Match m = Regex.Match(zeile, "^\\s*-\\s*\"?([^\"\\s]+)\"?");
-                if (m.Success) return m.Groups[1].Value;
-                if (zeile.Length > 0 && !char.IsWhiteSpace(zeile[0]) && !zeile.StartsWith('#')) break;
-            }
-        }
-        catch { }
-        return "";
+        return Einrichtung.KeyAusConfig() ?? "";
     }
 
     public async Task<bool> LaeuftAsync()
@@ -238,6 +222,9 @@ internal sealed class SwapClient : IDisposable
 
     public static bool ProzessLaeuft() => Process.GetProcessesByName("llama-swap").Length > 0;
 
+    /// <summary>Beim letzten Start ausgeblendete Modelle mit Grund, z. B. "inkling-2-mini (Strata fehlt)".</summary>
+    public static List<string> Ausgeblendet { get; private set; } = new();
+
     private static readonly object logSperre = new();
     private static StreamWriter? swapLog;
 
@@ -245,11 +232,14 @@ internal sealed class SwapClient : IDisposable
     /// llama-swap unsichtbar starten (kein Konsolenfenster). Die Ausgabe landet in Data\Logs\llama-swap.log.
     /// Was llama-swap startet (Strata, ComfyUI, llama-server), erbt die unsichtbare Konsole.
     /// Arbeitsordner ist der LokalKI-Ordner: die Pfade in config.yaml (Tools/…, Data/…, Config/…) sind relativ dazu.
+    /// Fehlt ein Teil (Strata, ComfyUI …), startet llama-swap mit config.aktiv.yaml, in der dessen Modelle ausgeblendet sind.
     /// </summary>
     public static bool Starten()
     {
         string exe = Path.Combine(Pfade.SwapOrdner, "llama-swap.exe");
         if (!File.Exists(exe) || !File.Exists(Pfade.SwapConfig)) return false;
+        string config = Einrichtung.AktiveConfig(out List<string> aus);
+        Ausgeblendet = aus;
         lock (logSperre)
         {
             swapLog?.Dispose();
@@ -258,7 +248,7 @@ internal sealed class SwapClient : IDisposable
         }
         var p = new Process
         {
-            StartInfo = new ProcessStartInfo(exe, $"--config \"{Pfade.SwapConfig}\" --listen 0.0.0.0:{Port}")
+            StartInfo = new ProcessStartInfo(exe, $"--config \"{config}\" --listen 0.0.0.0:{Port}")
             {
                 WorkingDirectory = Pfade.Root,
                 UseShellExecute = false,

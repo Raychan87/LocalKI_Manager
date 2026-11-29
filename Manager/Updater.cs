@@ -6,12 +6,13 @@ using System.Text.RegularExpressions;
 
 namespace LokalKI.Tray;
 
-internal enum Werkzeug { LlamaSwap, LlamaCpp, ComfyUI, Strata }
+internal enum Werkzeug { LlamaSwap, LlamaCpp, ComfyUI, Ffmpeg, Strata }
 
 internal sealed record VersionsZeile(Werkzeug Werkzeug, string Name, string? Installiert, string? Neu, string? Fehler);
 
 /// <summary>
-/// Versionen von llama-swap, llama.cpp, ComfyUI und Strata ermitteln, mit GitHub vergleichen und aktualisieren.
+/// Versionen von llama-swap, llama.cpp, ComfyUI, ffmpeg und Strata ermitteln, mit GitHub vergleichen, aktualisieren –
+/// und fehlende Teile neu installieren. Pflicht sind llama-swap und llama.cpp, der Rest ist optional.
 /// Vor jedem Update werden die betroffenen Modelle entladen bzw. llama-swap beendet.
 /// </summary>
 internal sealed class Updater : IDisposable
@@ -30,7 +31,35 @@ internal sealed class Updater : IDisposable
         (Werkzeug.LlamaSwap, "llama-swap", "mostlygeek/llama-swap"),
         (Werkzeug.LlamaCpp, "llama.cpp", "ggml-org/llama.cpp"),
         (Werkzeug.ComfyUI, "ComfyUI", "comfyanonymous/ComfyUI"),
+        (Werkzeug.Ffmpeg, "ffmpeg", "GyanD/codexffmpeg"),
         (Werkzeug.Strata, "Strata", "Niko1221/Strata"),
+    };
+
+    public static IEnumerable<Werkzeug> Alle => Liste.Select(x => x.W);
+    public static bool Pflicht(Werkzeug w) => w is Werkzeug.LlamaSwap or Werkzeug.LlamaCpp;
+    private static string FfmpegExe => Path.Combine(Pfade.Root, "Tools", "ffmpeg", "bin", "ffmpeg.exe");
+    private static string Arbeitsordner => Path.Combine(Pfade.Root, "Tools", "_installation");   // gleiche Platte wie Tools\: Verschieben statt Kopieren
+
+    /// <summary>Schnelle Prüfung ohne Programmstart: ist das Teil installiert?</summary>
+    public static bool Vorhanden(Werkzeug w) => w switch
+    {
+        Werkzeug.LlamaSwap => File.Exists(Path.Combine(Pfade.SwapOrdner, "llama-swap.exe")),
+        Werkzeug.LlamaCpp => Einrichtung.LlamaCppDa(),
+        Werkzeug.ComfyUI => Einrichtung.ComfyDa(),
+        Werkzeug.Ffmpeg => File.Exists(FfmpegExe),
+        Werkzeug.Strata => Einrichtung.StrataDa(),
+        _ => false,
+    };
+
+    /// <summary>Kurzbeschreibung für den Einrichtungsdialog.</summary>
+    public static string Beschreibung(Werkzeug w) => w switch
+    {
+        Werkzeug.LlamaSwap => "schaltet die Modelle um (Port 9292) – Pflicht, ca. 20 MB",
+        Werkzeug.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – Pflicht, ca. 600 MB",
+        Werkzeug.ComfyUI => "Bilder erzeugen, für den Bild-MCP – ca. 2 GB Download, entpackt ca. 6 GB",
+        Werkzeug.Ffmpeg => "für animierte WEBM-Sticker – ca. 115 MB",
+        Werkzeug.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (Readme-install, Schritt 3)",
+        _ => "",
     };
 
     public Updater()
@@ -109,7 +138,13 @@ internal sealed class Updater : IDisposable
                 m = Regex.Match(await File.ReadAllTextAsync(py), "__version__\\s*=\\s*\"([^\"]+)\"");
                 return m.Success ? "v" + m.Groups[1].Value : null;
 
+            case Werkzeug.Ffmpeg:
+                if (!File.Exists(FfmpegExe)) return null;
+                m = Regex.Match(await AusgabeAsync(FfmpegExe, "-version"), @"ffmpeg version (\d+(?:\.\d+)*)");
+                return m.Success ? m.Groups[1].Value : null;
+
             case Werkzeug.Strata:
+                if (!Einrichtung.StrataDa()) return null;
                 string c = await AusgabeAsync("cmd.exe", "/c strata --version");
                 m = Regex.Match(c, @"(\d+\.\d+\.\d+)");
                 return m.Success ? "v" + m.Groups[1].Value : null;
@@ -151,19 +186,31 @@ internal sealed class Updater : IDisposable
 
     // ------------------------------------------------------------------ Aktualisieren
 
-    /// <summary>Aktualisiert ein Werkzeug. null = erfolgreich, sonst Fehlertext.</summary>
-    public async Task<string?> AktualisierenAsync(Werkzeug w, SwapClient swap)
+    /// <summary>
+    /// Aktualisiert ein Werkzeug bzw. installiert es, wenn es fehlt. null = erfolgreich, sonst Fehlertext.
+    /// swapStarten: danach llama-swap (neu) starten. Der Einrichtungsdialog installiert mehrere Teile und startet erst am Ende.
+    /// </summary>
+    public async Task<string?> AktualisierenAsync(Werkzeug w, SwapClient swap, bool swapStarten = true)
     {
         if (Laeuft != null) return "Es läuft schon ein Update.";
         Laeuft = w;
+        bool neu = !Vorhanden(w);
         try
         {
             switch (w)
             {
-                case Werkzeug.LlamaSwap: await LlamaSwapAsync(swap); break;
-                case Werkzeug.LlamaCpp: await LlamaCppAsync(swap); break;
-                case Werkzeug.ComfyUI: await ComfyAsync(swap); break;
-                case Werkzeug.Strata: await StrataAsync(swap); break;
+                case Werkzeug.LlamaSwap: await LlamaSwapAsync(swap, swapStarten); break;
+                case Werkzeug.LlamaCpp: await LlamaCppAsync(swap, swapStarten); break;
+                case Werkzeug.ComfyUI: if (neu) await ComfyInstallierenAsync(); else await ComfyAsync(swap); break;
+                case Werkzeug.Ffmpeg: await FfmpegAsync(); break;
+                case Werkzeug.Strata: if (neu) await StrataInstallierenAsync(); else await StrataAsync(swap); break;
+            }
+            // Neu installiertes ComfyUI/Strata: llama-swap neu starten, damit deren Modelle nicht mehr ausgeblendet sind
+            if (neu && swapStarten && (w is Werkzeug.ComfyUI or Werkzeug.Strata) && File.Exists(Path.Combine(Pfade.SwapOrdner, "llama-swap.exe")))
+            {
+                Fortschritt = "starte llama-swap neu …";
+                await AllesStoppenAsync(swap);
+                SwapClient.Starten();
             }
             return null;
         }
@@ -176,7 +223,7 @@ internal sealed class Updater : IDisposable
         }
     }
 
-    private async Task LlamaSwapAsync(SwapClient swap)
+    private async Task LlamaSwapAsync(SwapClient swap, bool starten)
     {
         Release rel = await ReleaseAsync("mostlygeek/llama-swap") ?? throw new Exception("kein Release gefunden");
         var datei = rel.Dateien.FirstOrDefault(d => d.Name.Contains("windows_amd64") && d.Name.EndsWith(".zip"));
@@ -189,14 +236,19 @@ internal sealed class Updater : IDisposable
         Fortschritt = "beende llama-swap …";
         await AllesStoppenAsync(swap);
         string ziel = Path.Combine(Pfade.SwapOrdner, "llama-swap.exe");
-        File.Copy(ziel, ziel + ".alt", true);          // Sicherung der alten Version
+        Directory.CreateDirectory(Pfade.SwapOrdner);
+        if (File.Exists(ziel)) File.Copy(ziel, ziel + ".alt", true);          // Sicherung der alten Version
         File.Copy(neu, ziel, true);
+        foreach (string f in Directory.GetFiles(Path.GetDirectoryName(neu)!))   // Lizenz und Hinweise mitnehmen
+            if (!f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                File.Copy(f, Path.Combine(Pfade.SwapOrdner, Path.GetFileName(f)), true);
         Directory.Delete(tmp, true);
+        if (!starten) return;
         Fortschritt = "starte llama-swap …";
         SwapClient.Starten();
     }
 
-    private async Task LlamaCppAsync(SwapClient swap)
+    private async Task LlamaCppAsync(SwapClient swap, bool starten)
     {
         Release rel = await ReleaseAsync("ggml-org/llama.cpp") ?? throw new Exception("kein Release gefunden");
         // Stabile Releases (v1.x) haben oft keine fertigen Programme, sondern verweisen auf den passenden
@@ -236,11 +288,15 @@ internal sealed class Updater : IDisposable
         if (zip2 != null) ZipFile.ExtractToDirectory(zip2, neu, true);
         if (!File.Exists(Path.Combine(neu, "llama-server.exe")))
             throw new Exception("llama-server.exe fehlt im neuen Build, alte Version bleibt");
-        if (Directory.Exists(alt)) Directory.Delete(alt, true);
-        Directory.Move(ordner, alt);                    // Sicherung: llama.cpp_alt
+        if (Directory.Exists(ordner))
+        {
+            if (Directory.Exists(alt)) Directory.Delete(alt, true);
+            Directory.Move(ordner, alt);                // Sicherung: llama.cpp_alt
+        }
         Directory.Move(neu, ordner);
         File.Delete(zip1);
         if (zip2 != null) File.Delete(zip2);
+        if (!starten) return;
         Fortschritt = "starte llama-swap …";
         SwapClient.Starten();
     }
@@ -269,6 +325,83 @@ internal sealed class Updater : IDisposable
         if (code != 0) throw new Exception($"strata update endete mit Code {code}");
     }
 
+    // ------------------------------------------------------------------ Neu installieren
+
+    /// <summary>ComfyUI Portable (NVIDIA) aus dem GitHub-Release nach Tools\ComfyUI, dazu der Zusatzknoten der Rezepte.</summary>
+    private async Task ComfyInstallierenAsync()
+    {
+        const string name = "ComfyUI_windows_portable_nvidia.7z";
+        Release rel = await ReleaseAsync("comfyanonymous/ComfyUI") ?? throw new Exception("kein Release gefunden");
+        var datei = rel.Dateien.FirstOrDefault(d => d.Name == name);
+        if (datei.Url == null) throw new Exception($"{name} fehlt im Release {rel.Tag}");
+        string archiv = await LadenAsync(datei.Url, datei.Name, datei.Groesse);
+
+        string aus = Path.Combine(Arbeitsordner, "ComfyUI_entpackt");
+        if (Directory.Exists(aus)) Directory.Delete(aus, true);
+        Directory.CreateDirectory(aus);
+        Fortschritt = "entpacke ComfyUI … (einige Minuten)";
+        // Windows-eigenes tar (bsdtar) kann 7z – kein 7-Zip nötig
+        int code = await ProzessAsync(Path.Combine(Environment.SystemDirectory, "tar.exe"), $"-xf \"{archiv}\" -C \"{aus}\"");
+        if (code != 0) throw new Exception($"Entpacken fehlgeschlagen (tar Code {code}). Windows 10 kann evtl. kein 7z – dann {name} von Hand nach Tools\\ComfyUI entpacken.");
+        string quelle = Directory.GetDirectories(aus).FirstOrDefault(d => Directory.Exists(Path.Combine(d, "python_embeded")))
+                        ?? throw new Exception("python_embeded nicht im Archiv gefunden");
+        if (Directory.Exists(Pfade.ComfyUI)) Directory.Move(Pfade.ComfyUI, Pfade.ComfyUI + "_alt_" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        Directory.Move(quelle, Pfade.ComfyUI);
+        Directory.Delete(aus, true);
+        File.Delete(archiv);
+
+        // Zusatzknoten, den Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft Knoten.Pruefen
+        await KnotenVonGitHubAsync("Mooshieblob1/ComfyUI-MooshieTiledDiffusion", "ComfyUI-MooshieTiledDiffusion");
+        Knoten.Pruefen();
+    }
+
+    /// <summary>ComfyUI-Knoten als ZIP vom GitHub-Repo (Standardzweig) nach custom_nodes\name.</summary>
+    private async Task KnotenVonGitHubAsync(string repo, string name)
+    {
+        string ziel = Path.Combine(Pfade.ComfyUI, "ComfyUI", "custom_nodes", name);
+        if (Directory.Exists(ziel)) return;
+        Fortschritt = $"lade Knoten {name} …";
+        string zip = await LadenAsync($"https://api.github.com/repos/{repo}/zipball", name + ".zip", 0);
+        string tmp = Entpacken(zip);
+        string inhalt = Directory.GetDirectories(tmp).FirstOrDefault() ?? tmp;   // GitHub packt alles in <repo>-<commit>\
+        Directory.Move(inhalt, ziel);
+        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+    }
+
+    /// <summary>ffmpeg (essentials, gyan.dev) nach Tools\ffmpeg – neu oder als Update (alte Version: ffmpeg_alt).</summary>
+    private async Task FfmpegAsync()
+    {
+        Release rel = await ReleaseAsync("GyanD/codexffmpeg") ?? throw new Exception("kein Release gefunden");
+        var datei = rel.Dateien.FirstOrDefault(d => Regex.IsMatch(d.Name, @"^ffmpeg-.*-essentials_build\.zip$"));
+        if (datei.Url == null) throw new Exception("keine essentials-ZIP im Release " + rel.Tag);
+        string zip = await LadenAsync(datei.Url, datei.Name, datei.Groesse);
+        Fortschritt = "entpacke ffmpeg …";
+        string tmp = Entpacken(zip);
+        string quelle = Directory.GetDirectories(tmp).FirstOrDefault(d => File.Exists(Path.Combine(d, "bin", "ffmpeg.exe")))
+                        ?? throw new Exception("bin\\ffmpeg.exe nicht im ZIP");
+        string ziel = Path.GetDirectoryName(Path.GetDirectoryName(FfmpegExe))!;
+        if (Directory.Exists(ziel))
+        {
+            string alt = ziel + "_alt";
+            if (Directory.Exists(alt)) Directory.Delete(alt, true);
+            Directory.Move(ziel, alt);
+        }
+        Directory.Move(quelle, ziel);
+        Directory.Delete(tmp, true);
+    }
+
+    /// <summary>Strata mit dem offiziellen Installationsskript (sichtbares Fenster). Modelle richtet der Nutzer danach ein.</summary>
+    private async Task StrataInstallierenAsync()
+    {
+        Fortschritt = "Strata wird installiert (Konsolenfenster) …";
+        int code = await SichtbarAsync("powershell.exe",
+            "-NoProfile -ExecutionPolicy Bypass -Command \"irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex; " +
+            "Write-Host ''; Write-Host 'Fertig. Modell einrichten: siehe Readme-install.md, Schritt 3 (Datenordner Data\\Strata).'; Read-Host 'Enter schliesst das Fenster'\"",
+            Pfade.Root);
+        Einrichtung.PfadAuffrischen();
+        if (!Einrichtung.StrataDa()) throw new Exception($"Strata ist nach der Installation nicht zu finden (Code {code}).");
+    }
+
     private static async Task AllesStoppenAsync(SwapClient swap)
     {
         if (SwapClient.ProzessLaeuft())
@@ -284,7 +417,7 @@ internal sealed class Updater : IDisposable
 
     private async Task<string> LadenAsync(string url, string name, long groesse)
     {
-        string ordner = Path.Combine(Path.GetTempPath(), "Local_KI_Manager-Update");
+        string ordner = Arbeitsordner;
         Directory.CreateDirectory(ordner);
         string ziel = Path.Combine(ordner, name);
         using HttpResponseMessage r = await dl.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
@@ -306,7 +439,7 @@ internal sealed class Updater : IDisposable
 
     private static string Entpacken(string zip)
     {
-        string ziel = Path.Combine(Path.GetTempPath(), "Local_KI_Manager-Update", Path.GetFileNameWithoutExtension(zip));
+        string ziel = Path.Combine(Arbeitsordner, Path.GetFileNameWithoutExtension(zip));
         if (Directory.Exists(ziel)) Directory.Delete(ziel, true);
         ZipFile.ExtractToDirectory(zip, ziel, true);
         File.Delete(zip);
@@ -327,6 +460,18 @@ internal sealed class Updater : IDisposable
         try { await p.WaitForExitAsync(cts.Token); }
         catch (OperationCanceledException) { try { p.Kill(true); } catch { } }
         return await o + "\n" + await e;
+    }
+
+    /// <summary>Programm unsichtbar ausführen und auf das Ende warten (ohne Zeitlimit, z. B. Entpacken).</summary>
+    private static async Task<int> ProzessAsync(string datei, string argumente)
+    {
+        using Process p = Process.Start(new ProcessStartInfo(datei, argumente)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        }) ?? throw new Exception(datei + " startet nicht");
+        await p.WaitForExitAsync();
+        return p.ExitCode;
     }
 
     /// <summary>Konsolenfenster sichtbar starten (Fortschritt fuer den Nutzer) und auf das Ende warten.</summary>

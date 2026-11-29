@@ -15,7 +15,12 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApp(zeigen));
+        // Erste Einrichtung: Ordner, config.yaml aus der Vorlage, API-Key (vor dem Tray, der den Key liest)
+        Einrichtung.OrdnerAnlegen();
+        Einrichtung.PfadAuffrischen();
+        Einrichtung.ConfigAnlegen();
+        string? neuerKey = Einrichtung.KeySicherstellen();
+        Application.Run(new TrayApp(zeigen, neuerKey));
         GC.KeepAlive(mutex);
     }
 }

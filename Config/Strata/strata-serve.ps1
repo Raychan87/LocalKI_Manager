@@ -4,6 +4,7 @@
 param(
     [int]$Port = 8081,
     [string]$Preset = "Q4",
+    # Kontext (z. B. 64k, 128k oder Token-Zahl); "preset" = so wie im Strata-Preset gespeichert
     [string]$Context = "128k",
     # Zusatzeinstellungen fuer strata launch (--set), kommagetrennt; "none" = keine (nur das Preset)
     [string]$Set = "conversation-cache-mib=2048,resident-budget-gib=38",
@@ -25,7 +26,8 @@ $url = "http://127.0.0.1:$Port/v1/models"
 
 # Strata starten (--no-tui kehrt sofort zurueck, der Server laeuft weiter).
 # --restart ersetzt einen Strata-Server, der noch mit anderen Einstellungen laeuft.
-$strataArgs = @('launch', '--preset', $Preset, '--port', $Port, '--context', $Context)
+$strataArgs = @('launch', '--preset', $Preset, '--port', $Port)
+if ($Context -and $Context -ne 'preset') { $strataArgs += @('--context', $Context) }
 if ($Set -and $Set -ne 'none') {
     foreach ($s in ($Set -split ',')) { if ($s.Trim()) { $strataArgs += @('--set', $s.Trim()) } }
 }

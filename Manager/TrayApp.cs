@@ -31,7 +31,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly DateTime gestartet = DateTime.Now;
     private DateTime naechsteModellliste = DateTime.MinValue;
 
-    public TrayApp(EventWaitHandle zeigen)
+    public TrayApp(EventWaitHandle zeigen, string? neuerKey = null)
     {
         Autostart.Umziehen();
         bildMcp = new BildMcp(swap.Key);
@@ -56,6 +56,7 @@ internal sealed class TrayApp : ApplicationContext
         menue.Items.Add(Punkt("KI stoppen (Programm bleibt offen)", async (_, _) => await AllesBeendenAsync()));
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Nach Updates suchen", async (_, _) => { await updater.PruefenAsync(); FensterZeigen(); }));
+        menue.Items.Add(Punkt("Strata-Modelle verwalten …", async (_, _) => await StrataVerwaltenAsync()));
         menue.Items.Add(Punkt("Figur (LoRA) einrichten …", (_, _) => FigurEinrichten()));
         menue.Items.Add(Punkt("Verknüpfung auf den Desktop", (_, _) => Desktop()));
         autostartPunkt = Punkt("Mit Windows starten", (_, _) => AutostartUmschalten());
@@ -90,9 +91,100 @@ internal sealed class TrayApp : ApplicationContext
             if (t.IsCompletedSuccessfully && t.Result.Count > 0) ui.Post(_ => Hinweis(string.Join("\n", t.Result), ToolTipIcon.Warning), null);
         }, TaskScheduler.Default);
 
-        // llama-swap gleich mitstarten
-        if (!SwapClient.ProzessLaeuft()) SwapStarten();
+        // Fehlende Teile anbieten, dann llama-swap starten (erst nach dem Aufbau der Nachrichtenschleife)
+        ui.Post(_ => StartAblauf(neuerKey), null);
         _ = AktualisierenAsync();
+    }
+
+    /// <summary>Beim Start: neuen Key zeigen, fehlende Teile anbieten, neue Strata-Presets übernehmen, llama-swap starten.</summary>
+    private async void StartAblauf(string? neuerKey)
+    {
+        if (neuerKey != null)
+        {
+            try { Clipboard.SetText(neuerKey); } catch { }
+            MessageBox.Show("Für den Zugriff auf die lokale KI wurde ein API-Key erzeugt und als Benutzer-Umgebungsvariable " +
+                            "LLAMA_SWAP_KEY gesetzt:\n\n" + neuerKey + "\n\nEr ist in der Zwischenablage. Andere Rechner (z. B. das Notebook) " +
+                            "brauchen denselben Key. Laufende Programme wie VS Code sehen ihn erst nach einem Neustart.",
+                            "Local KI Manager – API-Key", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        HashSet<string> nichtFragen = Einrichtung.NichtFragen;
+        List<Werkzeug> fehlend = Updater.Alle.Where(w => !Updater.Vorhanden(w)).ToList();
+        if (fehlend.Any(Updater.Pflicht) || fehlend.Any(w => !nichtFragen.Contains(w.ToString())))
+        {
+            using var dialog = new EinrichtungsDialog(updater, swap, fehlend, basis);
+            dialog.ShowDialog();   // installierte Teile prüft der Updater danach selbst neu
+        }
+
+        // In Strata (Launcher oder App) neu angelegte Presets gleich als Modell übernehmen
+        bool lief = SwapClient.ProzessLaeuft();
+        List<string> neu = await StrataAbgleichenAsync();
+        if (neu.Count > 0 && lief) await SwapNeuStartenAsync();
+        if (!SwapClient.ProzessLaeuft()) SwapStarten();
+    }
+
+    private async Task<List<string>> StrataAbgleichenAsync()
+    {
+        try
+        {
+            List<StrataPreset>? presets = await Strata.LesenAsync();
+            List<string> neu = presets == null ? new() : Strata.Uebernehmen(presets);
+            if (neu.Count > 0)
+                Hinweis("Neue Strata-Modelle übernommen: " + string.Join(", ", neu), ToolTipIcon.Info);
+            return neu;
+        }
+        catch (Exception ex)
+        {
+            Hinweis("Strata-Presets nicht übernommen: " + ex.Message, ToolTipIcon.Warning);
+            return new();
+        }
+    }
+
+    /// <summary>
+    /// Strata-Launcher öffnen: dort ein Modell einrichten (inkl. Download) und als Preset speichern.
+    /// Vorher wird die Grafikkarte frei gemacht, danach werden neue Presets übernommen und llama-swap neu gestartet.
+    /// </summary>
+    private async Task StrataVerwaltenAsync()
+    {
+        if (!Einrichtung.StrataDa())
+        {
+            if (MessageBox.Show("Strata ist nicht installiert (optional). Jetzt installieren?", "Local KI Manager",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                await UpdateAsync(Werkzeug.Strata);
+            return;
+        }
+        if (MessageBox.Show("Der Strata-Launcher öffnet sich in einem Konsolenfenster.\n\n" +
+                            "• Neues Modell: „von vorne einrichten“ wählen, Modell aussuchen (lädt es herunter) und am Ende als Preset speichern.\n" +
+                            "• Vorhandene Presets lassen sich dort auch ändern oder löschen.\n\n" +
+                            "Vorher werden alle Modelle entladen (Grafikkarte frei). Nach dem Schließen des Fensters übernimmt der Manager " +
+                            "neue Presets automatisch als Modell und startet llama-swap neu.",
+                            "Local KI Manager – Strata-Modelle", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+            return;
+
+        Hinweis("Entlade alle Modelle und öffne den Strata-Launcher …", ToolTipIcon.Info);
+        if (SwapClient.ProzessLaeuft()) await swap.EntladenAsync();
+        try { await Strata.LauncherAsync(); }
+        catch (Exception ex) { Hinweis(ex.Message, ToolTipIcon.Error); return; }
+        // Was der Launcher selbst gestartet hat, beenden – sonst belegt es die Grafikkarte neben llama-swap
+        await Task.Run(() => SwapClient.Ausfuehren("cmd.exe", "/c strata launch --stop", 30000));
+
+        List<string> neu = await StrataAbgleichenAsync();
+        if (neu.Count == 0) Hinweis("Keine neuen Strata-Presets. Geänderte oder gelöschte Presets gelten nach dem Neustart von llama-swap.", ToolTipIcon.Info);
+        await SwapNeuStartenAsync();   // auch ohne neue: gelöschte Presets werden ausgeblendet
+    }
+
+    /// <summary>llama-swap mit frisch erzeugter Konfiguration neu starten (Bild-MCP folgt von selbst).</summary>
+    private async Task SwapNeuStartenAsync()
+    {
+        if (SwapClient.ProzessLaeuft())
+        {
+            await swap.EntladenAsync();
+            await Task.Delay(1500);
+            SwapClient.Beenden();
+            for (int i = 0; i < 20 && SwapClient.ProzessLaeuft(); i++) await Task.Delay(250);   // wirklich beendet?
+        }
+        SwapStarten();
+        await AktualisierenAsync();
     }
 
     private ToolStripMenuItem Punkt(string text, EventHandler klick)
@@ -141,10 +233,13 @@ internal sealed class TrayApp : ApplicationContext
 
             // Bild-MCP läuft zusammen mit llama-swap (Prozess, nicht /health: kurze Hänger sollen ihn nicht beenden).
             // Während eines ComfyUI-Updates pausiert er, weil pip sonst seine geladenen Pakete nicht ersetzen kann.
-            await bildMcp.AbgleichenAsync(SwapClient.ProzessLaeuft() && updater.Laeuft != Werkzeug.ComfyUI);
+            // Ohne ComfyUI (optional) gibt es kein Python dafür und keine Bilder: dann bleibt er aus.
+            z.ComfyFehlt = !Einrichtung.ComfyDa();
+            await bildMcp.AbgleichenAsync(SwapClient.ProzessLaeuft() && !z.ComfyFehlt && updater.Laeuft != Werkzeug.ComfyUI);
             z.McpDienstLaeuft = bildMcp.Laeuft;
             z.McpDienstBereit = bildMcp.Bereit;
             z.McpDienstFehler = bildMcp.Fehler;
+            z.Ausgeblendet = SwapClient.Ausgeblendet;
 
             bool sichtbar = fenster is { Visible: true };
             (z.RamBelegtGb, z.RamGesamtGb) = SystemInfo.Ram();
@@ -304,23 +399,36 @@ internal sealed class TrayApp : ApplicationContext
     {
         VersionsZeile? v = updater.Zeilen.FirstOrDefault(x => x.Werkzeug == w);
         string name = updater.NameVon(w);
-        string text = $"{name} von {v?.Installiert ?? "?"} auf {v?.Neu ?? "die neueste Version"} aktualisieren?\n\n"
-                      + (w == Werkzeug.ComfyUI ? "ComfyUI wird dafür entladen."
-                         : w == Werkzeug.Strata ? "Strata wird dafür beendet."
-                         : "Alle Modelle werden entladen und llama-swap kurz beendet.")
-                      + (w == Werkzeug.LlamaCpp ? "\nDie alte Version bleibt als llama.cpp_alt erhalten." : "")
-                      + (w == Werkzeug.LlamaSwap ? "\nDie alte Version bleibt als llama-swap.exe.alt erhalten." : "");
-        if (MessageBox.Show(text, "Local KI Manager – Update", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        bool neu = !Updater.Vorhanden(w);
+        string text = neu
+            ? $"{name} {v?.Neu ?? ""} installieren?\n\n{Updater.Beschreibung(w)}"
+              + (w is Werkzeug.ComfyUI or Werkzeug.Strata ? "\n\nllama-swap wird danach neu gestartet." : "")
+            : $"{name} von {v?.Installiert ?? "?"} auf {v?.Neu ?? "die neueste Version"} aktualisieren?\n\n"
+              + (w == Werkzeug.ComfyUI ? "ComfyUI wird dafür entladen."
+                 : w == Werkzeug.Strata ? "Strata wird dafür beendet."
+                 : w == Werkzeug.Ffmpeg ? "Die alte Version bleibt als ffmpeg_alt erhalten."
+                 : "Alle Modelle werden entladen und llama-swap kurz beendet.")
+              + (w == Werkzeug.LlamaCpp ? "\nDie alte Version bleibt als llama.cpp_alt erhalten." : "")
+              + (w == Werkzeug.LlamaSwap ? "\nDie alte Version bleibt als llama-swap.exe.alt erhalten." : "");
+        if (MessageBox.Show(text, neu ? "Local KI Manager – Installation" : "Local KI Manager – Update",
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
-        Hinweis($"{name} wird aktualisiert … (Fortschritt im Statusfenster)", ToolTipIcon.Info);
+        if (neu && !Updater.Pflicht(w))   // ab jetzt gewollt: wieder im Startdialog anbieten
+        {
+            HashSet<string> liste = Einrichtung.NichtFragen;
+            if (liste.Remove(w.ToString())) Einrichtung.NichtFragen = liste;
+        }
+        Hinweis($"{name} wird {(neu ? "installiert" : "aktualisiert")} … (Fortschritt im Statusfenster)", ToolTipIcon.Info);
         FensterZeigen();
         string? fehler = await updater.AktualisierenAsync(w, swap);
-        if (w is Werkzeug.LlamaSwap or Werkzeug.LlamaCpp) startetBis = DateTime.Now.AddSeconds(30);
+        if (w is Werkzeug.LlamaSwap or Werkzeug.LlamaCpp || (neu && w is Werkzeug.ComfyUI or Werkzeug.Strata))
+            startetBis = DateTime.Now.AddSeconds(30);
         if (fehler == null)
-            Hinweis($"{name} ist aktualisiert.", ToolTipIcon.Info);
+            Hinweis($"{name} ist {(neu ? "installiert" : "aktualisiert")}."
+                    + (neu && w == Werkzeug.Strata ? " Modell einrichten: Readme-install, Schritt 3." : ""), ToolTipIcon.Info);
         else
-            MessageBox.Show($"{name}: Das Update hat nicht geklappt.\n\n{fehler}", "Local KI Manager – Update",
-                            MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show($"{name}: {(neu ? "Die Installation" : "Das Update")} hat nicht geklappt.\n\n{fehler}",
+                            "Local KI Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);
         await updater.PruefenAsync();
         await AktualisierenAsync();
     }

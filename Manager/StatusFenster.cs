@@ -236,15 +236,16 @@ internal sealed class StatusFenster : Form
             return;
         }
         if (z.Modelle.Count == 0)
-        {
             Zeile("kein Modell geladen – Grafikkarte frei", null, Farben.Gedimmt);
-            return;
-        }
         foreach (LaufendesModell m in z.Modelle)
         {
             Color c = m.Bereit ? Farben.Gruen : m.Wechselt ? Farben.Gelb : Farben.Gedimmt;
             Zeile("●  " + m.Anzeigename, m.StatusText, Farben.Text, fText, c);
         }
+        // Modelle fehlender Teile bietet llama-swap nicht an (config.aktiv.yaml) – nach Grund zusammengefasst
+        foreach (var gruppe in z.Ausgeblendet.Select(a => (Id: a[..Math.Max(0, a.IndexOf(" ("))], Grund: a[(a.IndexOf(" (") + 2)..].TrimEnd(')')))
+                                            .GroupBy(a => a.Grund))
+            Zeile($"ausgeblendet ({gruppe.Key}): " + string.Join(", ", gruppe.Select(a => a.Id)), null, Farben.Gedimmt, fKlein);
     }
 
     private void Auslastung()
@@ -273,7 +274,9 @@ internal sealed class StatusFenster : Form
     {
         Abschnitt("Bilder (ComfyUI)");
         LaufendesModell? cm = z.ComfyModell;
-        if (cm == null && z.Mcp is { Laeuft: true })
+        if (z.ComfyFehlt)
+            Zeile("ComfyUI nicht installiert (optional)", null, Farben.Gedimmt);
+        else if (cm == null && z.Mcp is { Laeuft: true })
             Zeile("ComfyUI wird gleich gestartet (GPU wird frei gemacht) …", null, Farben.Gelb);
         else if (cm == null)
             Zeile("ComfyUI aus – startet automatisch beim nächsten Bild", null, Farben.Gedimmt);
@@ -292,7 +295,9 @@ internal sealed class StatusFenster : Form
         else Zeile("ComfyUI bereit", null, Farben.Gruen);
 
         // Bild-MCP als Dauerdienst (läuft zusammen mit llama-swap)
-        if (z.McpDienstFehler != null)
+        if (z.ComfyFehlt)
+            Zeile("Bild-MCP aus – ComfyUI ist nicht installiert (optional, siehe Versionen)", null, Farben.Gedimmt, fKlein);
+        else if (z.McpDienstFehler != null)
             Zeile($"Bild-MCP (Port {BildMcp.Port}):  " + z.McpDienstFehler, null, Farben.Rot, fKlein);
         else if (z.McpDienstBereit)
             Zeile($"Bild-MCP bereit  ·  Port {BildMcp.Port}", null, Farben.Gedimmt, fKlein);
@@ -399,7 +404,8 @@ internal sealed class StatusFenster : Form
         foreach (VersionsZeile v in z.Versionen)
         {
             int h = TextRenderer.MeasureText("Ag", fText).Height + S(2);
-            string inst = v.Installiert ?? "?";
+            bool fehlt = !Updater.Vorhanden(v.Werkzeug);
+            string inst = fehlt ? (Updater.Pflicht(v.Werkzeug) ? "fehlt" : "fehlt (optional)") : v.Installiert ?? "?";
             int rechtsX = breite - S(16);
             if (z.UpdateLaeuft == v.Werkzeug)
             {
@@ -408,9 +414,9 @@ internal sealed class StatusFenster : Form
                 TextRenderer.DrawText(g!, t, fKlein, new Rectangle(rechtsX - tw, y, tw, h), Farben.Gelb, Rechts | TextFormatFlags.EndEllipsis);
                 rechtsX -= tw + S(10);
             }
-            else if (v.Neu != null)
+            else if (v.Neu != null || fehlt)
             {
-                string t = "→ " + v.Neu + " (Update)";
+                string t = fehlt ? "→ installieren" : "→ " + v.Neu + " (Update)";
                 Size gr = TextRenderer.MeasureText(t, fText);
                 var feld = new Rectangle(rechtsX - gr.Width, y, gr.Width, h);
                 TextRenderer.DrawText(g!, t, fText, feld, Farben.Rot, Rechts);
@@ -421,10 +427,11 @@ internal sealed class StatusFenster : Form
             }
             Size gi = TextRenderer.MeasureText(inst, fText);
             TextRenderer.DrawText(g!, inst, fText, new Rectangle(rechtsX - gi.Width, y, gi.Width, h),
-                                  v.Neu == null ? Farben.Gruen : Farben.Text, Rechts);
+                                  fehlt ? (Updater.Pflicht(v.Werkzeug) ? Farben.Rot : Farben.Gedimmt)
+                                        : v.Neu == null ? Farben.Gruen : Farben.Text, Rechts);
             TextRenderer.DrawText(g!, v.Name, fText, new Rectangle(S(16), y, S(110), h), Farben.Text, Links);
             y += h;
-            if (v.Fehler != null && v.Installiert == null)
+            if (v.Fehler != null && v.Installiert == null && !fehlt)
                 Zeile(v.Fehler, null, Farben.Gedimmt, fKlein);
         }
     }
