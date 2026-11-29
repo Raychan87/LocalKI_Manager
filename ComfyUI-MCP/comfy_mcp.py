@@ -1584,7 +1584,7 @@ def http_dienst(host, port):
                     if token is not None:
                         self._sse({"jsonrpc": "2.0", "method": "notifications/progress",
                                    "params": {"progressToken": token, "progress": n,
-                                              "message": f"laeuft seit {int(time.time() - start)} s"}})
+                                              "message": f"läuft seit {int(time.time() - start)} s"}})
                     else:
                         self.wfile.write(b": laeuft\n\n")
                         self.wfile.flush()

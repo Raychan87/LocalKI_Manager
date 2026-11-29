@@ -169,6 +169,7 @@ internal static class LlamaModelle
         }
         z.Add("      --jinja");
         z.Add(gpu ? "    ttl: 1800              # 30 Minuten ohne Anfrage -> GPU frei" : "    ttl: 0                 # CPU-Modell bleibt geladen");
+        if (mmproj != null) z.AddRange(new[] { "    metadata:              # für den Local KI Chat: versteht Bilder", "      bilder: true" });
         ConfigDatei.Einfuegen(Markierung, new[] { (id, z) }, gpu ? "gpu" : "cpu");
         return id;
     }

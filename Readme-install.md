@@ -21,7 +21,7 @@ Grundidee: Ordner anlegen (aus GitHub oder als Kopie eines bestehenden PCs), `Lo
 **Neu aus GitHub:** Repo klonen oder als ZIP herunterladen und entpacken – an einen beliebigen Ort, z. B.:
 
 ```powershell
-git clone https://github.com/Raychan87/Local_KI_Manager.git D:\LokalKI
+git clone https://github.com/Raychan87/LocalKI_Manager.git D:\LokalKI
 ```
 
 Das Repo enthält die eigenen Dateien und die leere Ordnerstruktur (`Tools\`, `Data\…` mit je einer `LIESMICH.txt`). `Local_KI_Manager.exe` aus dem Release in den Ordner legen (oder `Manager\Bauen.bat`, braucht das .NET 10 SDK).
@@ -53,7 +53,7 @@ Später nachinstallieren oder aktualisieren: Statusfenster → **Versionen** →
 | `Tools\ComfyUI\ComfyUI\models\…` | Bildmodelle – am einfachsten **Tray → „Bildmodelle laden …“** (Rezepte anhaken, der Manager lädt die fehlenden Dateien in den richtigen Ordner und prüft sie per SHA256). Rezepte ohne ihre Modelle blendet der Bild-MCP aus; im Chat zeigt `rezepte_liste`, was fehlt. Quellen: `ComfyUI-MCP\modelle.json` (Lizenzen der Modelle beachten). Für Downloads mit Anmeldung: `HF_TOKEN` bzw. `CIVITAI_TOKEN` setzen |
 | `Data\Strata\` | Strata-Modelle (nur mit Strata) |
 
-**Strata (optional):** installiert der Manager (offizielles Installationsskript im Konsolenfenster). Modelle danach am einfachsten über **Tray → „Strata-Modelle verwalten …“**: Das öffnet den Strata-Launcher; dort ein Modell aussuchen (wird geladen) und als Preset speichern. Nach dem Schließen trägt der Manager jedes neue Preset automatisch als Modell in `config.yaml` ein (markierter Abschnitt am Ende von `models:` plus GPU-Gruppe, vorher Sicherung `config.yaml.bak-…`) und startet llama-swap neu. Gelöschte Presets werden ausgeblendet.
+**Strata (optional):** installiert der Manager (offizielles Installationsskript im Konsolenfenster). Modelle danach am einfachsten über **Tray → „Strata-Modelle verwalten …“**: Das öffnet den Strata-Launcher; dort ein Modell aussuchen (wird geladen) und als Preset speichern. Nach dem Schließen trägt der Manager jedes neue Preset automatisch als Modell in `config.yaml` ein (markierter Abschnitt am Ende von `models:` plus GPU-Gruppe, vorher Sicherung in `Data\Backup\config`) und startet llama-swap neu. Gelöschte Presets werden ausgeblendet.
 
 Von Hand geht es so, z. B. für das Preset `Q4` (`<LokalKI>` = dein Ordner; vorhandene Dateien werden nicht neu geladen):
 
@@ -86,6 +86,7 @@ Im Tray: Rechtsklick → **Mit Windows starten** und **Verknüpfung auf den Desk
 | VS Code – Bild-MCP | `mcp.json`-Eintrag aus `README.md` (Vorlage: `Config\VSCode\mcp.json.vorlage`) |
 | Copilot CLI – Bild-MCP | `%USERPROFILE%\.copilot\mcp-config.json`, Eintrag aus `README.md` |
 | Notebook | wie VS Code, aber `http://<PC-IP>:9292/v1` bzw. `http://<PC-IP>:9294/mcp`; `LLAMA_SWAP_KEY` auch dort setzen (derselbe Key wie auf dem PC) |
+| Local KI Chat | `Local_KI_Chat.exe` starten (auf dem PC auch Tray → „Chat öffnen“); beim ersten Start ⚙ Einstellungen: Server (`127.0.0.1` bzw. IP des PCs) und Key (oder `LLAMA_SWAP_KEY` gesetzt lassen). Auf dem Notebook genügt die exe allein |
 
 ## 7. Test
 

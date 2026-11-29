@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Local KI Chat: Chat-Programm für den Local KI Manager (llama-swap + Bild-MCP), auch übers Netz (Notebook).
+       Oberfläche: HTML/JS in WebView2 (ui\), Netzwerk und Werkzeuge in C#.
+       Bauen: Bauen.bat (legt Local_KI_Chat.exe in den LokalKI-Ordner, eine Ebene höher). -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Local_KI_Chat</AssemblyName>
+    <RootNamespace>LokalKI.Chat</RootNamespace>
+    <ApplicationIcon>..\Manager\LokalKI.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <Version>1.0.0</Version>
+    <Product>Local KI Chat</Product>
+    <AssemblyTitle>Local KI Chat</AssemblyTitle>
+    <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
+    <!-- Das WebView2-Paket bringt auch seine WPF-Variante mit (hier ungenutzt) – deren WindowsBase-Hinweis ist harmlos -->
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <!-- ProtectedData (Key verschlüsselt speichern) ist bei net10.0-windows schon enthalten -->
+
+  </ItemGroup>
+
+  <!-- Oberfläche als eingebettete Dateien (werden beim Start nach %LOCALAPPDATA%\Local_KI_Chat\ui entpackt) -->
+  <ItemGroup>
+    <EmbeddedResource Include="ui\**\*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

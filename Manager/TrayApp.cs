@@ -46,6 +46,7 @@ internal sealed class TrayApp : ApplicationContext
         ToolStripMenuItem status = Punkt("Statusfenster öffnen", (_, _) => FensterZeigen());
         status.Font = new Font(menue.Font, FontStyle.Bold);
         menue.Items.Add(status);
+        menue.Items.Add(Punkt("Chat öffnen", (_, _) => ChatOeffnen()));
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Oberfläche öffnen (/ui)", (_, _) => Oeffnen(MitKey("/ui/"))));
         menue.Items.Add(Punkt("ComfyUI öffnen", (_, _) => Oeffnen(MitKey("/comfyui/"))));
@@ -204,6 +205,15 @@ internal sealed class TrayApp : ApplicationContext
         if (weg.Count == 0) return;
         Hinweis("Entfernt: " + string.Join(", ", weg) + " – llama-swap startet neu.", ToolTipIcon.Info);
         await SwapNeuStartenAsync();
+    }
+
+    /// <summary>Local KI Chat starten (liegt neben dem Manager; bauen mit Chat\Bauen.bat).</summary>
+    private void ChatOeffnen()
+    {
+        string exe = Path.Combine(Pfade.Root, "Local_KI_Chat.exe");
+        if (!File.Exists(exe)) { Hinweis("Local_KI_Chat.exe fehlt – bauen mit Chat\\Bauen.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
+        try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Pfade.Root }); }
+        catch (Exception ex) { Hinweis("Chat startet nicht: " + ex.Message, ToolTipIcon.Error); }
     }
 
     /// <summary>Fehlende Modelldateien der Bild-Rezepte laden (Quellen: ComfyUI-MCP\modelle.json), danach Bild-MCP neu.</summary>

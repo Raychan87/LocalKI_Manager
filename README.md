@@ -20,7 +20,9 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
 ```
 LokalKI\
 ├─ Local_KI_Manager.exe      Tray-Programm (gebaut aus Manager\)
+├─ Local_KI_Chat.exe         Chat-Programm (gebaut aus Chat\, läuft auch allein auf dem Notebook)
 ├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, Bauen.bat
+├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), Bauen.bat
 ├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, eigene ComfyUI-Knoten (custom_nodes)
 ├─ Config\
 │  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml mit Key, nicht im Repo)
@@ -36,6 +38,7 @@ Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und k
 |---|---|
 | **Local KI Manager** | Tray-Programm: LED-Status, Statusfenster (geladene Modelle, RAM/VRAM/GPU/CPU, Bild-Fortschritt, Token/s), Modell vorladen, Updates von llama-swap, llama.cpp, ComfyUI und Strata, Autostart, Bild-MCP als Dienst, verknüpft die eigenen ComfyUI-Knoten. Die KI läuft nur, solange das Programm läuft. |
 | **ComfyUI-MCP** | MCP-Server für VS Code/Copilot (HTTP auf Port 9294 oder stdio): bietet Bild-Werkzeuge an und baut daraus ComfyUI-Aufträge nach **Rezepten** (Modell + Workflow + Einstellungen). Eigene ComfyUI-Knoten in `custom_nodes\`, z. B. Malen nach Zahlen. |
+| **Local KI Chat** | Eigenes Chat-Programm für llama-swap und den Bild-MCP – auf dem PC oder im Netz (siehe unten). |
 | **Config** | llama-swap-Vorlage mit allen Modellen, Strata-Startskript, VS-Code-Vorlagen |
 
 ## Einrichten (kurz)
@@ -43,7 +46,7 @@ Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und k
 Ausführlich: **[Readme-install.md](Readme-install.md)**.
 
 1. Repo in einen beliebigen Ordner klonen bzw. als ZIP herunterladen und entpacken (z. B. `D:\LokalKI`).
-2. `Local_KI_Manager.exe` aus dem [Release](https://github.com/Raychan87/Local_KI_Manager/releases) in diesen Ordner legen (oder selbst bauen: `Manager\Bauen.bat`, braucht das .NET 10 SDK) und starten.
+2. `Local_KI_Manager.exe` aus dem [Release](https://github.com/Raychan87/LocalKI_Manager/releases) in diesen Ordner legen (oder selbst bauen: `Manager\Bauen.bat`, braucht das .NET 10 SDK) und starten.
 3. Der Manager richtet beim ersten Start alles Nötige ein:
    - legt `Config\llama-swap\config.yaml` aus der Vorlage an,
    - erzeugt einen API-Key und setzt ihn als Umgebungsvariable `LLAMA_SWAP_KEY`,
@@ -56,7 +59,7 @@ Neue Modelle über das Tray-Menü:
 - **„Bildmodelle laden …“** – zeigt die Bild-Rezepte, denen Modelle fehlen, mit Download-Größe; angehakte werden geladen (Quellen und Prüfsummen in `ComfyUI-MCP\modelle.json`, 27 Dateien, zusammen ca. 127 GB für alle Rezepte).
 - **„Modell entfernen …“** – nimmt ein Modell aus `config.yaml`; bei llama.cpp wahlweise mit Modelldatei (Papierkorb), bei Strata wird das Preset mit gelöscht (die Strata-Modelldateien bleiben).
 
-Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung `config.yaml.bak-…`) und dürfen danach angepasst werden.
+Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung in `Data\Backup\config`) und dürfen danach angepasst werden.
 
 Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
 
@@ -68,7 +71,19 @@ Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroff
 | llama-swap-Oberfläche | `http://127.0.0.1:9292/ui` |
 | ComfyUI | `http://127.0.0.1:9292/comfyui/` |
 | Bild-MCP | `http://127.0.0.1:9294/mcp` (läuft zusammen mit llama-swap, startet der Local KI Manager) |
-| Tray | Linksklick = Statusfenster, Rechtsklick = Menü |
+| Tray | Linksklick = Statusfenster, Rechtsklick = Menü (darin auch „Chat öffnen“) |
+
+### Local KI Chat
+
+`Local_KI_Chat.exe` – ein schlichter Chat wie bei den großen KI-Diensten, nur lokal. Läuft auf dem PC (Server `127.0.0.1`) oder auf jedem anderen Windows-Rechner im Netz (Server = IP des PCs, Firewall siehe Readme-install); dort reicht die eine exe.
+
+- **Eingabeleiste:** Modell wählen (👁 = versteht Bilder), Dateien und Bilder anhängen (📎, Ziehen oder **Strg+V**), Schalter für **Web** und **Bilder**. Enter sendet, Umschalt+Enter = neue Zeile, Esc stoppt.
+- **Werkzeuge:** Das Modell kann im Web suchen (DuckDuckGo, ohne Key) und Seiten lesen, und mit dem Bild-MCP Bilder erzeugen oder bearbeiten – Bilder erscheinen im Chat; Rechtsklick: speichern (volle Größe), kopieren, anhängen.
+- **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer; oben, welches Modell gerade geladen ist.
+- **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {bilder: true}` in `config.yaml`).
+- **Reiter „Bilder“:** Bild-Werkzeuge direkt, ohne Sprachmodell – Rezept, Prompt, Format, Figur, Stil, Eingabebild; Galerie der Ergebnisse.
+- **Verlauf:** Seitenleiste mit allen Unterhaltungen (umbenennen, löschen). Gespeichert auf dem Rechner, auf dem der Chat läuft: `%APPDATA%\Local_KI_Chat` (der API-Key dort nur verschlüsselt; ohne Eintrag gilt `LLAMA_SWAP_KEY`).
+- Braucht die Microsoft Edge WebView2-Laufzeit (bei Windows 10/11 normalerweise vorhanden). Bauen: `Chat\Bauen.bat`.
 
 | LED | Bedeutung |
 |---|---|

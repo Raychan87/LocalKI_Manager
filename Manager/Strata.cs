@@ -116,6 +116,9 @@ internal static class Strata
                 "    checkEndpoint: /v1/models",
                 "    ttl: 0                # bleibt geladen, bis etwas anderes die GPU braucht",
             }));
+            // Bildverständnis (vision on/cpu/gpu) für den Local KI Chat kenntlich machen
+            if (p.Bilder is string v && v != "off")
+                bloecke[^1].Item2.AddRange(new[] { "    metadata:", "      bilder: true" });
             neu.Add(id);
         }
         // GPU-Gruppe: löst andere GPU-Modelle ab statt daneben zu laden

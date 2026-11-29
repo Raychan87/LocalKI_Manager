@@ -137,15 +137,19 @@ internal static class ConfigDatei
         return j;
     }
 
+/// <summary>Sicherungen von config.yaml – in Data\Backup\config (nie im Repo: config.yaml kann den API-Key enthalten).</summary>
+    public static string SicherungsOrdner => Path.Combine(Pfade.Root, "Data", "Backup", "config");
+
     /// <summary>Sicherung anlegen, schreiben, nur die letzten 10 Sicherungen behalten.</summary>
     private static void Speichern(List<string> zeilen)
     {
         string datei = Pfade.SwapConfig;
-        File.Copy(datei, datei + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), true);
+        Directory.CreateDirectory(SicherungsOrdner);
+        File.Copy(datei, Path.Combine(SicherungsOrdner, "config.yaml.bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")), true);
         File.WriteAllLines(datei, zeilen, new UTF8Encoding(false));
         try
         {
-            foreach (string alt in Directory.GetFiles(Path.GetDirectoryName(datei)!, "config.yaml.bak-*").OrderByDescending(f => f).Skip(10))
+            foreach (string alt in Directory.GetFiles(SicherungsOrdner, "config.yaml.bak-*").OrderByDescending(f => f).Skip(10))
                 File.Delete(alt);
         }
         catch { }

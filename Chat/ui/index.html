@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' https://daten.local data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'">
+  <title>Local KI Chat</title>
+  <link rel="stylesheet" href="lib/cdn-assets/github-dark.min.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="seite">
+    <button id="neuerChat" class="knopf breit" title="Neuer Chat (Strg+N)">＋ Neuer Chat</button>
+    <div id="chatListe"></div>
+    <div id="seiteUnten">
+      <div id="verbindung" class="gedimmt"><span class="punkt"></span><span id="verbindungText">verbinde …</span></div>
+      <button id="einstellungenKnopf" class="knopf flach breit">⚙ Einstellungen</button>
+    </div>
+  </aside>
+
+  <main>
+    <header>
+      <nav id="reiter">
+        <button class="reiter aktiv" data-ziel="chatAnsicht">Chat</button>
+        <button class="reiter" data-ziel="bildAnsicht">Bilder</button>
+      </nav>
+      <div id="modellStatus" class="gedimmt"></div>
+    </header>
+
+    <section id="chatAnsicht" class="ansicht">
+      <div id="verlauf">
+        <div id="willkommen">
+          <h1>Local KI Chat</h1>
+          <p class="gedimmt">Frag etwas, häng Dateien oder Bilder an (📎, Ziehen oder Strg+V) – das Modell kann im Web suchen und Bilder erzeugen.</p>
+        </div>
+      </div>
+      <div id="eingabe">
+        <div id="anhaenge"></div>
+        <textarea id="text" rows="1" placeholder="Nachricht … (Enter senden · Umschalt+Enter neue Zeile)"></textarea>
+        <div class="leiste">
+          <label class="knopf flach symbol" title="Datei oder Bild anhängen">📎<input id="dateiWahl" type="file" multiple hidden></label>
+          <select id="modell" title="Modell"></select>
+          <button id="schalterWeb" class="schalter an" title="Websuche erlauben">🌐 Web</button>
+          <button id="schalterBilder" class="schalter an" title="Bild-Werkzeuge erlauben">🖼 Bilder</button>
+          <span class="platz"></span>
+          <button id="senden" class="knopf akzent" title="Senden (Enter)">Senden</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="bildAnsicht" class="ansicht" hidden>
+      <div id="bildFormular">
+        <label>Werkzeug<select id="bildWerkzeug"></select></label>
+        <p id="bildBeschreibung" class="gedimmt klein"></p>
+        <div id="bildFelder"></div>
+        <div class="leiste">
+          <span id="bildStatus" class="gedimmt klein"></span>
+          <span class="platz"></span>
+          <button id="bildLos" class="knopf akzent">Erzeugen</button>
+        </div>
+        <details id="bildText" hidden><summary class="gedimmt klein">Details zum letzten Bild</summary><pre></pre></details>
+      </div>
+      <div id="galerie"></div>
+    </section>
+  </main>
+</div>
+
+<div id="kontextmenue" hidden></div>
+<div id="leuchtkasten" hidden><img alt=""></div>
+<div id="toast" hidden></div>
+
+<div id="einstellungen" class="modal" hidden>
+  <div class="modalInhalt">
+    <h2>Einstellungen</h2>
+    <p class="gedimmt klein">Auf dem PC mit dem Local KI Manager: 127.0.0.1. Auf einem anderen Rechner (Notebook): die IP-Adresse des PCs.</p>
+    <div class="zeile">
+      <label class="wachsen">Server (PC)<input id="eServer" placeholder="127.0.0.1"></label>
+      <label>Port Modelle<input id="eSwapPort" type="number" min="1" max="65535"></label>
+      <label>Port Bild-MCP<input id="eMcpPort" type="number" min="1" max="65535"></label>
+    </div>
+    <label>API-Key (LLAMA_SWAP_KEY)<input id="eKey" type="password" autocomplete="off"></label>
+    <label class="klein"><input id="eKeyLoeschen" type="checkbox"> gespeicherten Key löschen (dann gilt die Umgebungsvariable LLAMA_SWAP_KEY)</label>
+    <label>Systemanweisung<textarea id="eSystem" rows="7"></textarea></label>
+    <div class="leiste">
+      <button id="eStandard" class="knopf flach">Standard-Anweisung</button>
+      <span class="platz"></span>
+      <button id="eAbbrechen" class="knopf flach">Abbrechen</button>
+      <button id="eSpeichern" class="knopf akzent">Speichern &amp; verbinden</button>
+    </div>
+  </div>
+</div>
+
+<script src="lib/marked/marked.umd.js"></script>
+<script src="lib/dompurify/purify.min.js"></script>
+<script src="lib/cdn-assets/highlight.min.js"></script>
+<script src="lib/mermaid/mermaid.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

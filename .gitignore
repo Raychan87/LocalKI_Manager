@@ -18,6 +18,13 @@
 /Manager/.vs/
 /Manager/*.user
 
+# ---- Chat (Quellcode + Oberfläche; die exe kommt ins Release, Verläufe liegen in %APPDATA%\Local_KI_Chat)
+!/Chat/
+/Chat/bin/
+/Chat/obj/
+/Chat/.vs/
+/Chat/*.user
+
 # ---- Bild-MCP mit Rezepten, Figuren und eigenen ComfyUI-Knoten
 !/ComfyUI-MCP/
 /ComfyUI-MCP/status.json
@@ -33,8 +40,9 @@
 # ---- Konfiguration: config.yaml enthält den API-Key -> nur die Vorlage
 # config.aktiv.yaml erzeugt der Manager (Modelle fehlender Teile ausgeblendet)
 !/Config/
-/Config/llama-swap/config.yaml
-/Config/llama-swap/config.aktiv.yaml
+# in Config\llama-swap nur die Vorlage – config.yaml, config.aktiv.yaml und alle Sicherungen enthalten ggf. den Key
+/Config/llama-swap/*
+!/Config/llama-swap/config.vorlage.yaml
 
 # ---- Leere Ordnerstruktur mit Erklärung (Inhalt bleibt draußen)
 !/Tools/
@@ -64,6 +72,7 @@ __pycache__/
 *.pyc
 *.log
 *.bak
+*.bak-*
 *.tmp
 *.lnk
 *.exe
