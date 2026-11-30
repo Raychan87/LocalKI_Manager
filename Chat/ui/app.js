@@ -356,7 +356,25 @@ $("#modell").onchange = () => statusZeigen();
 // ------------------------------------------------------------------ Anhänge (Datei-Auswahl, Ziehen, Strg+V)
 
 const MAX = 25 * 1024 * 1024;
-function dateiLesen(datei) {
+// llama.cpp liest nur PNG, JPEG, GIF und BMP – andere Bildformate (WebP, AVIF, …) vorher in PNG umwandeln
+const BILD_OK = ["image/png", "image/jpeg", "image/gif", "image/bmp"];
+async function alsPng(datei) {
+  const bmp = await createImageBitmap(datei);
+  const c = document.createElement("canvas");
+  c.width = bmp.width; c.height = bmp.height;
+  c.getContext("2d").drawImage(bmp, 0, 0);
+  bmp.close();
+  const blob = await new Promise((ok) => c.toBlob(ok, "image/png"));
+  const name = (datei.name || "bild").replace(/\.[^.]+$/, "") + ".png";
+  return new File([blob], name, { type: "image/png" });
+}
+async function dateiLesen(datei) {
+  if (datei.type.startsWith("image/") && !BILD_OK.includes(datei.type)) {
+    try { datei = await alsPng(datei); } catch { /* nicht lesbar: wie es ist anhängen */ }
+  }
+  return dateiLesenRoh(datei);
+}
+function dateiLesenRoh(datei) {
   return new Promise((ok, fehler) => {
     if (datei.size > MAX) { fehler(new Error(`${datei.name} ist zu groß (max. 25 MB).`)); return; }
     const r = new FileReader();
@@ -726,6 +744,17 @@ window.chrome.webview.addEventListener("message", (e) => {
       document.querySelector(`.werkzeugFortschritt[data-id="${CSS.escape(m.nachricht.aufrufId || "")}"]`)?.remove();
       werkzeugErgebnis(m.nachricht); nachUnten(); break;
     case "fertig":
+      // Gestoppt mitten in der Antwort: kein antwortEnde → Cursor weg; leere Antwort ganz entfernen, sonst als abgebrochen kennzeichnen
+      if (aktuell) {
+        const a = aktuell;
+        if (!a.text.trim() && !a.denkText.trim()) a.wurzel.remove();
+        else {
+          a.inhalt.classList.remove("cursor");
+          if (a.text) markdown(a.inhalt, a.text, true);
+          if (a.denken) { a.denken.classList.remove("denktGerade"); a.denken.querySelector("summary").textContent = "Gedanken"; }
+          a.wurzel.append(el("div", "gedimmt klein", "⏹ abgebrochen – nicht im Verlauf gespeichert"));
+        }
+      }
       aktuell = null; laufendSetzen(false);
       document.querySelectorAll(".werkzeugFortschritt").forEach((x) => x.remove());
       liveFertig();

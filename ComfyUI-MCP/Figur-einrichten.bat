@@ -5,7 +5,7 @@ rem Sucht die Angaben auf Civitai, verschiebt die Datei nach models\loras\figure
 set "PY=%~dp0..\Tools\ComfyUI\python_embeded\python.exe"
 if "%~1"=="" (
   echo Charakter-LoRA ^(.safetensors^) einfach auf diese Datei ziehen.
-  echo Oder im Local KI Manager: Rechtsklick - Figur ^(LoRA^) einrichten ...
+  echo Oder im Local KI Manager: Bilder ^& Rezepte - Figuren - + LoRA einrichten
   pause
   exit /b
 )

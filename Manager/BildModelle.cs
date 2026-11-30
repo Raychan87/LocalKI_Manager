@@ -8,12 +8,9 @@ namespace LokalKI.Tray;
 
 internal sealed record BildDatei(string Name, string Ordner, string? Url, long Groesse, string? Sha256, string? Seite, string? Lizenz, bool Vorhanden);
 
-internal sealed record BildRezept(string Name, string? Bereich, string Titel, bool Nsfw, List<string> Fehlt);
-
 /// <summary>
-/// Bildmodelle für die Rezepte: Welche Dateien fehlen, sagt der Bild-MCP (comfy_mcp.py --fehlende-modelle, eine Quelle
-/// für die Regeln). Quellen stehen in ComfyUI-MCP\modelle.json. Geladen wird nach Tools\ComfyUI\ComfyUI\models\&lt;Ordner&gt;,
-/// erst als .part, mit SHA256-Prüfung.
+/// Bildmodelle für die Rezepte laden (Quellen: ComfyUI-MCP\modelle.json; welche fehlen, sagt BildVerwaltung).
+/// Geladen wird nach Tools\ComfyUI\ComfyUI\models\&lt;Ordner&gt;, erst als .part, mit SHA256-Prüfung.
 /// </summary>
 internal static class BildModelle
 {
@@ -24,39 +21,6 @@ internal static class BildModelle
         var h = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
         h.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Local_KI_Manager", "1.0"));
         return h;
-    }
-
-    public static async Task<(string ModelsOrdner, List<BildRezept> Rezepte, Dictionary<string, BildDatei> Dateien)> LesenAsync()
-    {
-        var psi = new ProcessStartInfo(Pfade.Python)
-        {
-            WorkingDirectory = Pfade.Mcp, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
-        };
-        foreach (string a in new[] { "-I", "-X", "utf8", Path.Combine(Pfade.Mcp, "comfy_mcp.py"), "--fehlende-modelle" }) psi.ArgumentList.Add(a);
-        using Process p = Process.Start(psi) ?? throw new Exception("Python von ComfyUI startet nicht");
-        Task<string> aus = p.StandardOutput.ReadToEndAsync();
-        Task<string> err = p.StandardError.ReadToEndAsync();
-        using var cts = new CancellationTokenSource(60000);
-        await p.WaitForExitAsync(cts.Token);
-        string text = await aus;
-        if (p.ExitCode != 0 || !text.TrimStart().StartsWith('{'))
-            throw new Exception("Bild-MCP meldet einen Fehler: " + (await err).Trim().Split('\n').LastOrDefault());
-
-        using JsonDocument doc = JsonDocument.Parse(text);
-        JsonElement w = doc.RootElement;
-        var dateien = new Dictionary<string, BildDatei>(StringComparer.OrdinalIgnoreCase);
-        if (Json.Feld(w, "dateien") is JsonElement d && d.ValueKind == JsonValueKind.Object)
-            foreach (JsonProperty x in d.EnumerateObject())
-                dateien[x.Name] = new BildDatei(x.Name, Json.Text(x.Value, "ordner") ?? "", Json.Text(x.Value, "url"),
-                    (long)(Json.Zahl(x.Value, "groesse") ?? 0), Json.Text(x.Value, "sha256"), Json.Text(x.Value, "seite"),
-                    Json.Text(x.Value, "lizenz"), Json.Feld(x.Value, "vorhanden") is JsonElement v && v.ValueKind == JsonValueKind.True);
-        var rezepte = new List<BildRezept>();
-        if (Json.Feld(w, "rezepte") is JsonElement r && r.ValueKind == JsonValueKind.Array)
-            foreach (JsonElement x in r.EnumerateArray())
-                rezepte.Add(new BildRezept(Json.Text(x, "name") ?? "?", Json.Text(x, "bereich"), Json.Text(x, "titel") ?? "",
-                    Json.Feld(x, "nsfw") is JsonElement n && n.ValueKind == JsonValueKind.True, Json.Liste(x, "fehlt").ToList()));
-        return (Json.Text(w, "models_ordner") ?? Path.Combine(Pfade.ComfyUI, "ComfyUI", "models"), rezepte, dateien);
     }
 
     /// <summary>Eine Datei laden und prüfen. Anmeldung: HF_TOKEN (huggingface.co) bzw. CIVITAI_TOKEN (civitai.com).</summary>

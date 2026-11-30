@@ -242,6 +242,14 @@ internal sealed class ChatAblauf
         return liste;
     }
 
+    /// <summary>PNG, JPEG, GIF oder BMP (das, was llama.cpp/stb_image sicher liest) – erkannt an den ersten Bytes.</summary>
+    private static bool BildFormatLesbar(byte[] d) =>
+        d.Length > 8 && (
+            (d[0] == 0x89 && d[1] == (byte)'P' && d[2] == (byte)'N' && d[3] == (byte)'G') ||
+            (d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF) ||
+            (d[0] == (byte)'G' && d[1] == (byte)'I' && d[2] == (byte)'F' && d[3] == (byte)'8') ||
+            (d[0] == (byte)'B' && d[1] == (byte)'M'));
+
     private static JsonObject NutzerApi(Nachricht n, ModellInfo modell)
     {
         var text = new StringBuilder(n.Text);
@@ -253,7 +261,15 @@ internal sealed class ChatAblauf
             {
                 text.Append($"\n\n[Bild angehängt: {a.Name}" + (a.Upload != null ? $" – für Bild-Werkzeuge: bild=\"{a.Upload}\"" : "") + "]");
                 if (modell.Bilder && File.Exists(pfad))
-                    bilder.Add($"data:{a.Mime ?? "image/png"};base64,{Convert.ToBase64String(File.ReadAllBytes(pfad))}");
+                {
+                    byte[] daten = File.ReadAllBytes(pfad);
+                    // Ein einziges unlesbares Bild (z. B. WebP aus einem älteren Verlauf) lässt bei llama.cpp die ganze
+                    // Anfrage scheitern ("Failed to load image") – solche Bilder nur als Hinweis mitschicken.
+                    if (BildFormatLesbar(daten))
+                        bilder.Add($"data:{a.Mime ?? "image/png"};base64,{Convert.ToBase64String(daten)}");
+                    else
+                        text.Append(" [Format nicht unterstützt – das Modell sieht dieses Bild nicht]");
+                }
             }
             else if (a.Art == "text" && File.Exists(pfad))
             {

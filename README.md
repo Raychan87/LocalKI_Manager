@@ -78,10 +78,17 @@ Ausführlich: **[Readme-install.md](Readme-install.md)**.
 4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `rezepte_liste`, was fehlt), Strata-Modell siehe [Readme-install.md](Readme-install.md).
 
 Neue Modelle über das Tray-Menü:
-- **„llama.cpp-Modell hinzufügen …“** – Hugging-Face-Repo eingeben (z. B. `unsloth/Qwen3-8B-GGUF`), Variante wählen, GPU oder CPU, Kontext; der Manager lädt die Datei nach `Data\Models` und trägt das Modell ein. Oder eine vorhandene GGUF-Datei wählen.
+- **„llama.cpp-Modelle verwalten …“** – ein Fenster für alles: links alle Modelle (GPU, CPU, Strata, noch nicht eingetragene GGUF-Dateien), rechts
+  - **Fähigkeiten**: Text, **Bild** (nur mit mmproj-Datei – fehlt sie oder passt die Markierung `metadata.bilder` nicht, warnt das Fenster), Werkzeuge, Denken, MoE, Parameter, Quantisierung, max. Kontext; bei Modellen von Hugging Face auch Lizenz, Basismodell und Downloads,
+  - **Einstellungen**: GPU / Gemischt (GPU-Schichten) / CPU, MoE-Experten im RAM, Kontext, KV-Cache, Flash Attention, Threads, mmproj, Entladezeit, weitere Parameter – „Speichern“ schreibt `config.yaml` und startet llama-swap neu,
+  - **Speicherbedarf**: Schätzung aus dem GGUF-Kopf (Gewichte, Kontext, Puffer, Bild) gegen den VRAM der Grafikkarte, „passt bis ca. … Kontext“, „Passend einstellen“ und **„Laden & VRAM messen“** für den echten Wert (gespeichert in `Dataram-messungen.json`),
+  - **„+ Von Hugging Face …“**: GGUF-Repos suchen (Downloads, Likes, Bild/Text), Infos ansehen und je Variante „passt / knapp / zu groß“ – ohne Download (nur der Kopf der Datei wird gelesen); dann laden und eintragen,
+  - **Entfernen** – nimmt ein Modell aus `config.yaml`; bei llama.cpp wahlweise mit Modelldatei (Papierkorb), bei Strata wird das Preset mit gelöscht (die Strata-Modelldateien bleiben).
 - **„Strata-Modelle verwalten …“** – öffnet den Strata-Launcher; jedes dort gespeicherte Preset trägt der Manager danach automatisch als Modell ein.
-- **„Bildmodelle laden …“** – zeigt die Bild-Rezepte, denen Modelle fehlen, mit Download-Größe; angehakte werden geladen (Quellen und Prüfsummen in `ComfyUI-MCP\modelle.json`, 27 Dateien, zusammen ca. 127 GB für alle Rezepte).
-- **„Modell entfernen …“** – nimmt ein Modell aus `config.yaml`; bei llama.cpp wahlweise mit Modelldatei (Papierkorb), bei Strata wird das Preset mit gelöscht (die Strata-Modelldateien bleiben).
+- **„Bilder & Rezepte verwalten …“** (auch Knopf **Bilder** im Statusfenster) – ein Fenster mit drei Reitern:
+  - **Rezepte**: je Rezept die Modelldateien (✓/✗, Größe, fehlende laden), ein-/ausschalten, Standard im Bereich, Sampler-Werte (Schritte, CFG, Sampler, Scheduler, Denoise) je Knoten anpassen. Eigene Werte stehen in `ComfyUI-MCPezepte.lokal.json` (nicht im Repo) – die Rezepte selbst bleiben unverändert,
+  - **Modelle**: alle Dateien unter `ComfyUI\models` mit Größe, wer sie nutzt (Rezepte, Figuren, „ungenutzt“), Quelle und Lizenz; fehlende laden, Prüfsumme prüfen, in den Papierkorb; neue Modelle per Adresse (Hugging Face, Civitai) oder Datei hinzufügen (Quellen und Prüfsummen in `ComfyUI-MCP\modelle.json`),
+  - **Figuren**: Charakter-LoRAs mit Anzeigename, Aliasen, Beschreibung, Outfits, Stärke und Auslösewörtern je Modell-Familie; neue LoRA einrichten, Figur entfernen.
 
 Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung in `Data\Backup\config`) und dürfen danach angepasst werden.
 
@@ -173,7 +180,7 @@ Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen so
 | Einstellungen | `ComfyUI-MCP\einstellungen.json`; rechner-eigene Abweichungen in `einstellungen.lokal.json` (wird nicht eingecheckt) |
 | Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\rezepte\` (`steckbrief.json` + ComfyUI-Workflow im API-Format) |
 | Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\bereiche.json`, private Ergänzungen in `bereiche.lokal.json` |
-| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder Tray → *Figur (LoRA) einrichten …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
+| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA einrichten …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
 
 ## Hinweise
 

@@ -182,10 +182,20 @@ def load_bereiche():
     return b
 
 
+REZEPT_LOKAL = os.path.join(HERE, "rezepte.lokal.json")
+
+
+def load_rezept_lokal():
+    """Eigene Anpassungen aus dem Local KI Manager (nicht im Repo):
+    {"<rezept>": {"aus": true, "standard": false, "knoten": {"workflow.json": {"19": {"steps": 30, "cfg": 4.0}}}}}"""
+    return _load_json(REZEPT_LOKAL, {}) or {}
+
+
 def load_rezepte():
     rez = {}
     if not os.path.isdir(REZEPT_DIR):
         return rez
+    lokal = load_rezept_lokal()
     for d in sorted(os.listdir(REZEPT_DIR)):
         sb_path = os.path.join(REZEPT_DIR, d, "steckbrief.json")
         if not os.path.isfile(sb_path):
@@ -197,6 +207,13 @@ def load_rezepte():
             continue
         sb.setdefault("name", d)
         sb["_ordner"] = os.path.join(REZEPT_DIR, d)
+        anpassung = lokal.get(sb["name"]) or {}
+        sb["_knoten"] = anpassung.get("knoten") or {}
+        if "standard" in anpassung:
+            sb["standard"] = bool(anpassung["standard"])
+        if anpassung.get("aus"):   # ausgeschaltet = wie "geplant": nicht anbieten, nicht auswaehlen
+            sb["_aus"] = True
+            sb["status"] = "geplant"
         rez[sb["name"]] = sb
     return rez
 
@@ -727,7 +744,7 @@ def missing_files(wf):
     missing = []
     for fname, ordner, dirs in benoetigte_dateien(wf):
         if not _vorhanden(fname, dirs):
-            hinweis = "; laden: Local KI Manager -> Bildmodelle laden" if os.path.basename(fname) in quellen else ""
+            hinweis = "; laden: Local KI Manager -> Bilder & Rezepte" if os.path.basename(fname) in quellen else ""
             missing.append(f"{fname} (gehoert nach models\\{ordner}{hinweis})")
     for n in wf.values():
         ct = n.get("class_type")
@@ -779,7 +796,114 @@ def load_wf(r, fname):
         raise RuntimeError(f"Workflow {path} fehlt.")
     if "nodes" in wf and "links" in wf:
         raise RuntimeError(f"{path} ist im normalen Format. In ComfyUI mit 'Export (API)' speichern.")
+    # eigene Sampler-Werte aus rezepte.lokal.json (nur vorhandene, feste Werte - keine Platzhalter)
+    for kid, werte in ((r.get("_knoten") or {}).get(fname) or {}).items():
+        knoten = wf.get(kid)
+        if not isinstance(knoten, dict):
+            continue
+        for k, v in werte.items():
+            alt = knoten.get("inputs", {}).get(k)
+            if k in SAMPLER_FELDER and alt is not None and not (isinstance(alt, str) and alt.startswith("%")):
+                knoten["inputs"][k] = v
     return wf
+
+
+SAMPLER_FELDER = ("steps", "cfg", "sampler_name", "scheduler", "denoise")
+MODELL_ENDUNGEN = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft", ".onnx")
+
+
+def verwaltung():
+    """Fuer den Local KI Manager (Aufruf --verwaltung): Rezepte samt Modelldateien und Sampler-Werten,
+    alle Modelldateien unter models (mit Nutzung und Quelle) und die Figuren."""
+    models = os.path.join(COMFY_DIR, "models")
+    quellen = load_modellliste()
+    lokal = load_rezept_lokal()
+    dateien = {}
+
+    def eintrag(ordner, rel):
+        rel = rel.replace("\\", "/")
+        key = ordner + "/" + rel
+        e = dateien.get(key)
+        if e is None:
+            pfad = os.path.join(models, ordner, rel.replace("/", os.sep))
+            q = quellen.get(os.path.basename(rel), {})
+            e = dateien[key] = {"ordner": ordner, "datei": rel, "pfad": pfad, "vorhanden": os.path.isfile(pfad),
+                                "groesse": os.path.getsize(pfad) if os.path.isfile(pfad) else q.get("groesse", 0),
+                                "url": q.get("url"), "seite": q.get("seite"), "lizenz": q.get("lizenz"),
+                                "sha256": q.get("sha256"), "rezepte": [], "figuren": []}
+        return e
+
+    # alles, was auf der Platte liegt
+    if os.path.isdir(models):
+        for wurzel, _, namen in os.walk(models):
+            rel_ordner = os.path.relpath(wurzel, models)
+            if rel_ordner == ".":
+                continue
+            teile = rel_ordner.replace("\\", "/").split("/")
+            for n in namen:
+                if n.lower().endswith(MODELL_ENDUNGEN):
+                    eintrag(teile[0], "/".join(teile[1:] + [n]))
+
+    rezepte = []
+    for r in sorted(load_rezepte().values(), key=lambda x: (x.get("bereich", ""), x["name"])):
+        if r.get("status") == "geplant" and not r.get("_aus"):
+            continue
+        roh = _load_json(os.path.join(r["_ordner"], "steckbrief.json"), {}) or {}
+        wfs = [r.get("workflow", "workflow.json")] + [w for w in (r.get("workflow_bei") or {}).values() if not w.startswith("!")]
+        benoetigt, sampler, zusatz = [], [], []
+        for w in dict.fromkeys(wfs):
+            try:
+                wf = _load_json(os.path.join(r["_ordner"], w))
+            except RuntimeError:
+                continue
+            if not isinstance(wf, dict):
+                continue
+            for fname, ordner, dirs in benoetigte_dateien(wf):
+                rel = fname.replace("\\", "/")
+                da = next((d for d in dirs if os.path.isfile(os.path.join(models, d, rel.replace("/", os.sep)))), dirs[0])
+                e = eintrag(da, rel)
+                if r["name"] not in e["rezepte"]:
+                    e["rezepte"].append(r["name"])
+                k = da + "/" + rel
+                if k not in benoetigt:
+                    benoetigt.append(k)
+            for ct, ordner in CUSTOM_NODES.items():
+                if any(n.get("class_type") == ct for n in wf.values()) and not os.path.isdir(os.path.join(COMFY_DIR, "custom_nodes", ordner)):
+                    zusatz.append(ordner)
+            for kid, n in sorted(wf.items(), key=lambda x: str(x[0])):
+                inp = n.get("inputs", {}) if isinstance(n, dict) else {}
+                werte = {k: inp[k] for k in SAMPLER_FELDER
+                         if k in inp and isinstance(inp[k], (int, float, str)) and not (isinstance(inp[k], str) and inp[k].startswith("%"))}
+                if werte:
+                    titel = (n.get("_meta") or {}).get("title") or n.get("class_type")
+                    sampler.append({"workflow": w, "id": str(kid), "typ": n.get("class_type"), "titel": titel, "werte": werte,
+                                    "lokal": ((lokal.get(r["name"]) or {}).get("knoten") or {}).get(w, {}).get(str(kid), {})})
+        rezepte.append({
+            "name": r["name"], "ordner": r["_ordner"], "bereich": r.get("bereich"), "titel": r.get("titel", ""),
+            "wofuer": r.get("wofuer", ""), "prompt_hinweis": r.get("prompt_hinweis", ""), "modell": r.get("modell"),
+            "familie": familie(r), "stufe": r.get("stufe"), "status": roh.get("status", ""), "nsfw": bool(r.get("nsfw")),
+            "standard_rezept": bool(roh.get("standard")), "standard": bool(r.get("standard")), "aus": bool(r.get("_aus")),
+            "eingabebild": bool(r.get("eingabebild")), "stile": sorted((r.get("stile") or {}).keys()),
+            "dateien": benoetigt, "zusatz_fehlt": sorted(set(zusatz)), "sampler": sampler})
+
+    figuren = []
+    for f in sorted(load_figuren().values(), key=lambda x: x["name"]):
+        loras = {}
+        for fam, l in (f.get("loras") or {}).items():
+            if not isinstance(l, dict) or not l.get("datei"):
+                continue
+            e = eintrag("loras", l["datei"])
+            if f["name"] not in e["figuren"]:
+                e["figuren"].append(f["name"])
+            loras[fam] = dict(l, vorhanden=e["vorhanden"], schluessel="loras/" + e["datei"])
+        ref = next((os.path.join(f["_ordner"], n) for n in ("referenz.png", "referenz.jpg", "referenz.webp")
+                    if os.path.isfile(os.path.join(f["_ordner"], n))), None)
+        figuren.append({"name": f["name"], "ordner": f["_ordner"], "anzeige": f.get("anzeige", f["name"]),
+                        "loras": loras, "referenz": ref})
+
+    bereiche = {k: (v.get("beschreibung") or "") for k, v in load_bereiche().items()}
+    return {"models_ordner": models, "comfy_da": os.path.isdir(models), "bereiche": bereiche,
+            "rezepte": rezepte, "dateien": dateien, "figuren": figuren}
 
 
 # ---------------------------------------------------------------- Erzeugen
@@ -1217,7 +1341,9 @@ def rezepte_liste(args):
         except RuntimeError as e:
             fehlt = [str(e)]
         status = "bereit" if not fehlt else "fehlt: " + "; ".join(fehlt)
-        if r.get("status") == "geplant":
+        if r.get("_aus"):
+            status = "ausgeschaltet (Local KI Manager)"
+        elif r.get("status") == "geplant":
             status = "geplant"
         zeilen.append(f"- {r['name']} [{r.get('bereich')}] {r.get('titel', '')} -> {status}")
     return [{"type": "text", "text": "\n".join(zeilen) or "Keine Rezepte gefunden."}]
@@ -1727,7 +1853,10 @@ def http_dienst(host, port):
 
 def main():
     a = sys.argv[1:]
-    if "--fehlende-modelle" in a:   # fuer den Local KI Manager ("Bildmodelle laden …")
+    if "--verwaltung" in a:   # fuer den Local KI Manager (Fenster "Bilder & Rezepte")
+        sys.stdout.buffer.write(json.dumps(verwaltung(), ensure_ascii=False).encode("utf-8"))
+        return
+    if "--fehlende-modelle" in a:   # aeltere Manager-Versionen ("Bildmodelle laden …")
         sys.stdout.buffer.write(json.dumps(fehlende_modelle(), ensure_ascii=False).encode("utf-8"))
         return
     if "--http" in a:

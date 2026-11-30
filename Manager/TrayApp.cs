@@ -58,10 +58,8 @@ internal sealed class TrayApp : ApplicationContext
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Nach Updates suchen", async (_, _) => { await updater.PruefenAsync(); FensterZeigen(); }));
         menue.Items.Add(Punkt("Strata-Modelle verwalten …", async (_, _) => await StrataVerwaltenAsync()));
-        menue.Items.Add(Punkt("llama.cpp-Modell hinzufügen …", async (_, _) => await LlamaModellAsync()));
-        menue.Items.Add(Punkt("Modell entfernen …", async (_, _) => await ModellEntfernenAsync()));
-        menue.Items.Add(Punkt("Bildmodelle laden …", async (_, _) => await BildModelleAsync()));
-        menue.Items.Add(Punkt("Figur (LoRA) einrichten …", (_, _) => FigurEinrichten()));
+        menue.Items.Add(Punkt("llama.cpp-Modelle verwalten …", (_, _) => LlamaModelleVerwalten()));
+        menue.Items.Add(Punkt("Bilder & Rezepte verwalten …", async (_, _) => await BilderVerwaltenAsync()));
         menue.Items.Add(Punkt("Verknüpfung auf den Desktop", (_, _) => Desktop()));
         autostartPunkt = Punkt("Mit Windows starten", (_, _) => AutostartUmschalten());
         autostartPunkt.Checked = Autostart.Aktiv;
@@ -177,34 +175,24 @@ internal sealed class TrayApp : ApplicationContext
         await SwapNeuStartenAsync();   // auch ohne neue: gelöschte Presets werden ausgeblendet
     }
 
-    /// <summary>GGUF-Modell von Hugging Face oder aus Data\Models als llama.cpp-Modell eintragen, danach llama-swap neu starten.</summary>
-    private async Task LlamaModellAsync()
-    {
-        if (!File.Exists(Pfade.SwapConfig)) { Hinweis("config.yaml fehlt: " + Pfade.SwapConfig, ToolTipIcon.Error); return; }
-        string? id;
-        using (var dialog = new LlamaModellDialog(basis))
-        {
-            dialog.ShowDialog();
-            id = dialog.NeueId;
-        }
-        if (id == null) return;
-        Hinweis($"Modell „{id}“ eingetragen – llama-swap startet neu.", ToolTipIcon.Info);
-        await SwapNeuStartenAsync();
-    }
+    private LlamaManagerFenster? llamaFenster;
 
-    /// <summary>Modelle aus config.yaml entfernen (llama.cpp: Datei wahlweise in den Papierkorb, Strata: Preset mit), danach llama-swap neu.</summary>
-    private async Task ModellEntfernenAsync()
+    /// <summary>
+    /// llama.cpp-Modelle verwalten (hinzufügen, einstellen, VRAM, entfernen – auch Strata-Einträge). Das Fenster startet
+    /// llama-swap nach jeder Änderung selbst neu; es bleibt offen, ohne das Tray-Menü zu blockieren.
+    /// </summary>
+    private void LlamaModelleVerwalten()
     {
         if (!File.Exists(Pfade.SwapConfig)) { Hinweis("config.yaml fehlt: " + Pfade.SwapConfig, ToolTipIcon.Error); return; }
-        List<string> weg;
-        using (var dialog = new ModellEntfernenDialog(basis))
+        if (llamaFenster is { IsDisposed: false })
         {
-            dialog.ShowDialog();
-            weg = dialog.Entfernt;
+            if (llamaFenster.WindowState == FormWindowState.Minimized) llamaFenster.WindowState = FormWindowState.Normal;
+            llamaFenster.Activate();
+            return;
         }
-        if (weg.Count == 0) return;
-        Hinweis("Entfernt: " + string.Join(", ", weg) + " – llama-swap startet neu.", ToolTipIcon.Info);
-        await SwapNeuStartenAsync();
+        llamaFenster = new LlamaManagerFenster(basis, swap, SwapNeuStartenAsync);
+        llamaFenster.FormClosed += (_, _) => { llamaFenster = null; _ = AktualisierenAsync(); };
+        llamaFenster.Show();
     }
 
     /// <summary>Local KI Chat starten (liegt neben dem Manager; bauen mit Chat\Bauen.bat).</summary>
@@ -216,8 +204,13 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception ex) { Hinweis("Chat startet nicht: " + ex.Message, ToolTipIcon.Error); }
     }
 
-    /// <summary>Fehlende Modelldateien der Bild-Rezepte laden (Quellen: ComfyUI-MCP\modelle.json), danach Bild-MCP neu.</summary>
-    private async Task BildModelleAsync()
+    private BilderFenster? bilderFenster;
+
+    /// <summary>
+    /// Bilder &amp; Rezepte (ComfyUI): Rezepte ein-/ausschalten und einstellen, Modelldateien laden/prüfen/löschen, Figuren (LoRAs).
+    /// Das Fenster startet den Bild-MCP nach Änderungen selbst neu und blockiert das Tray-Menü nicht.
+    /// </summary>
+    private async Task BilderVerwaltenAsync()
     {
         if (!Einrichtung.ComfyDa())
         {
@@ -226,16 +219,15 @@ internal sealed class TrayApp : ApplicationContext
                 await UpdateAsync(Werkzeug.ComfyUI);
             return;
         }
-        int geladen;
-        using (var dialog = new BildModelleDialog(basis))
+        if (bilderFenster is { IsDisposed: false })
         {
-            dialog.ShowDialog();
-            geladen = dialog.Geladen;
+            if (bilderFenster.WindowState == FormWindowState.Minimized) bilderFenster.WindowState = FormWindowState.Normal;
+            bilderFenster.Activate();
+            return;
         }
-        if (geladen == 0) return;
-        bildMcp.NeuStarten();   // neue Rezepte erscheinen in der Werkzeugliste
-        Hinweis($"{geladen} Bildmodell(e) geladen – Bild-MCP startet neu (im Chat ggf. die Werkzeugliste neu laden).", ToolTipIcon.Info);
-        await AktualisierenAsync();
+        bilderFenster = new BilderFenster(basis, () => bildMcp.NeuStarten());
+        bilderFenster.FormClosed += (_, _) => { bilderFenster = null; _ = AktualisierenAsync(); };
+        bilderFenster.Show();
     }
 
     /// <summary>llama-swap mit frisch erzeugter Konfiguration neu starten (Bild-MCP folgt von selbst).</summary>
@@ -427,6 +419,8 @@ internal sealed class TrayApp : ApplicationContext
             fenster = new StatusFenster(menue, basis);
             fenster.LadenGeklickt += id => _ = ModellLadenAsync(id);
             fenster.ChatGeklickt += ChatOeffnen;
+            fenster.ModelleGeklickt += LlamaModelleVerwalten;
+            fenster.BilderGeklickt += async () => await BilderVerwaltenAsync();
             fenster.EntladenGeklickt += id => _ = ModellEntladenAsync(id);
             fenster.UpdateGeklickt += w => _ = UpdateAsync(w);
             naechsteModellliste = DateTime.MinValue;
@@ -548,25 +542,6 @@ internal sealed class TrayApp : ApplicationContext
         Hinweis(SwapClient.ProzessLaeuft() ? "Bild-MCP wird neu gestartet …" : "Bild-MCP startet, sobald llama-swap läuft.",
                 ToolTipIcon.Info);
         _ = AktualisierenAsync();
-    }
-
-    /// <summary>Neue Charakter-LoRA(s) auswählen und mit ComfyUI-MCP\Figur-einrichten.bat als Figur anlegen.</summary>
-    private void FigurEinrichten()
-    {
-        string bat = Path.Combine(Pfade.Mcp, "Figur-einrichten.bat");
-        if (!File.Exists(bat)) { Hinweis("Figur-einrichten.bat fehlt.", ToolTipIcon.Error); return; }
-        string downloads = Pfade.Downloads;
-        using var dialog = new OpenFileDialog
-        {
-            Title = "Charakter-LoRA auswählen",
-            Filter = "LoRA (*.safetensors)|*.safetensors",
-            Multiselect = true,
-            InitialDirectory = Directory.Exists(downloads) ? downloads : Pfade.Root,
-        };
-        if (dialog.ShowDialog() != DialogResult.OK) return;
-        string dateien = string.Join(" ", dialog.FileNames.Select(f => $"\"{f}\""));
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"\"{bat}\" {dateien}\"")
-        { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(bat)! });
     }
 
     private void Desktop()

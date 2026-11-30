@@ -53,16 +53,85 @@ internal static class ConfigDatei
         foreach (var (_, z) in modelle) { block.Add(""); block.AddRange(z); }
         zeilen.InsertRange(einfuegen, block);
 
+        InGruppe(zeilen, modelle.Select(m => m.Id), gruppe);
+        Speichern(zeilen);
+    }
+
+    /// <summary>IDs in groups → gruppe → members anhängen.</summary>
+    private static void InGruppe(List<string> zeilen, IEnumerable<string> ids, string gruppe)
+    {
         int gruppen = zeilen.FindIndex(z => z.StartsWith("groups:", StringComparison.Ordinal));
         int g = gruppen < 0 ? -1 : zeilen.FindIndex(gruppen + 1, z => Regex.IsMatch(z, $@"^  {Regex.Escape(gruppe)}:\s*(#.*)?$"));
         int mitglieder = g < 0 ? -1 : zeilen.FindIndex(g + 1, z => Regex.IsMatch(z, @"^    members:\s*(#.*)?$"));
-        if (mitglieder >= 0)
-        {
-            int letzte = mitglieder;
-            for (int i = mitglieder + 1; i < zeilen.Count && Regex.IsMatch(zeilen[i], @"^\s{6,}-\s"); i++) letzte = i;
-            zeilen.InsertRange(letzte + 1, modelle.Select(m => $"      - {m.Id}   # vom Local KI Manager"));
-        }
+        if (mitglieder < 0) return;
+        int letzte = mitglieder;
+        for (int i = mitglieder + 1; i < zeilen.Count && Regex.IsMatch(zeilen[i], @"^\s{6,}-\s"); i++) letzte = i;
+        zeilen.InsertRange(letzte + 1, ids.Select(id => $"      - {id}   # vom Local KI Manager"));
+    }
 
+    /// <summary>Bereich des Abschnitts groups: (Start, Ende exklusiv) oder (-1, -1).</summary>
+    private static (int Von, int Bis) GruppenBereich(IReadOnlyList<string> zeilen)
+    {
+        int von = -1;
+        for (int i = 0; i < zeilen.Count; i++) if (zeilen[i].StartsWith("groups:", StringComparison.Ordinal)) { von = i; break; }
+        if (von < 0) return (-1, -1);
+        int bis = von + 1;
+        while (bis < zeilen.Count && (zeilen[bis].Length == 0 || char.IsWhiteSpace(zeilen[bis][0]) || zeilen[bis].StartsWith('#'))) bis++;
+        return (von, bis);
+    }
+
+    /// <summary>Gruppe (gpu, cpu, …), in der das Modell steht, oder null.</summary>
+    public static string? GruppeVon(string id)
+    {
+        string[] zeilen = File.ReadAllLines(Pfade.SwapConfig);
+        var (von, bis) = GruppenBereich(zeilen);
+        string? aktuell = null;
+        for (int i = von + 1; von >= 0 && i < bis; i++)
+        {
+            Match g = Regex.Match(zeilen[i], @"^  ([^\s#][^:]*):");
+            if (g.Success) { aktuell = g.Groups[1].Value.Trim(); continue; }
+            if (Regex.IsMatch(zeilen[i], $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$")) return aktuell;
+        }
+        return null;
+    }
+
+    /// <summary>Zeilen des Modell-Blocks (ab "  id:"), oder null.</summary>
+    public static List<string>? Block(string id)
+    {
+        string[] zeilen = File.ReadAllLines(Pfade.SwapConfig);
+        int i = KopfZeile(zeilen, id);
+        return i < 0 ? null : zeilen[i..BlockEnde(zeilen, i)].ToList();
+    }
+
+    private static int KopfZeile(IReadOnlyList<string> zeilen, string id)
+    {
+        int models = -1;
+        for (int k = 0; k < zeilen.Count; k++) if (zeilen[k].StartsWith("models:", StringComparison.Ordinal)) { models = k; break; }
+        for (int k = models + 1; models >= 0 && k < zeilen.Count; k++)
+        {
+            if (zeilen[k].Length > 0 && !char.IsWhiteSpace(zeilen[k][0]) && !zeilen[k].StartsWith('#')) break;
+            if (Regex.IsMatch(zeilen[k], $@"^  ""?{Regex.Escape(id)}""?:\s*(#.*)?$")) return k;
+        }
+        return -1;
+    }
+
+    /// <summary>Block eines Modells ersetzen und es (falls gruppe != null) in genau diese Gruppe verschieben.</summary>
+    public static void BlockErsetzen(string id, List<string> neu, string? gruppe)
+    {
+        var zeilen = File.ReadAllLines(Pfade.SwapConfig).ToList();
+        int i = KopfZeile(zeilen, id);
+        if (i < 0) throw new Exception($"Modell {id} steht nicht in config.yaml.");
+        int j = BlockEnde(zeilen.ToArray(), i);
+        zeilen.RemoveRange(i, j - i);
+        zeilen.InsertRange(i, neu);
+        if (gruppe != null && GruppeVon(id) != gruppe)
+        {
+            var (von, bis) = GruppenBereich(zeilen);
+            if (von >= 0)
+                for (int k = bis - 1; k > von; k--)
+                    if (Regex.IsMatch(zeilen[k], $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$")) zeilen.RemoveAt(k);
+            InGruppe(zeilen, new[] { id }, gruppe);
+        }
         Speichern(zeilen);
     }
 

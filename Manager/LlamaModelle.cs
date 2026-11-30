@@ -5,9 +5,11 @@ using System.Text.RegularExpressions;
 namespace LokalKI.Tray;
 
 /// <summary>Eine wählbare GGUF-Variante (bei großen Modellen mehrere Teile "-00001-of-00003").</summary>
-internal sealed record GgufVariante(string Anzeige, List<string> Pfade, long Groesse)
+internal sealed record GgufVariante(string Anzeige, List<string> Pfade, long Groesse, long ErsteGroesse)
 {
     public string ErsteDatei => Path.GetFileName(Pfade[0]);
+    /// <summary>Kurzname der Quantisierung, z. B. "Q4_K_M" oder "UD-IQ3_XXS".</summary>
+    public string Quant => System.Text.RegularExpressions.Regex.Match(Anzeige, @"(?i)(UD-)?(I?Q\d[\w]*|BF16|F16|F32|MXFP4\w*)$") is { Success: true } m ? m.Value : Anzeige;
     public override string ToString() => $"{Anzeige}   ({Groesse / 1e9:0.0} GB{(Pfade.Count > 1 ? $", {Pfade.Count} Teile" : "")})";
 }
 
@@ -21,6 +23,7 @@ internal static class LlamaModelle
     public static string ModellOrdner => Path.Combine(Pfade.Root, "Data", "Models");
 
     private static readonly HttpClient http = Erzeugen();
+    public static HttpClient Http => http;
 
     private static HttpClient Erzeugen()
     {
@@ -66,7 +69,7 @@ internal static class LlamaModelle
             var teile = gruppe.OrderBy(d => d.Pfad).ToList();
             string anzeige = Path.GetFileNameWithoutExtension(gruppe.Key);
             if (gruppe.Key.Contains('/')) anzeige = gruppe.Key[..gruppe.Key.LastIndexOf('/')] + "/" + anzeige;
-            var v = new GgufVariante(anzeige, teile.Select(t => t.Pfad).ToList(), teile.Sum(t => t.Groesse));
+            var v = new GgufVariante(anzeige, teile.Select(t => t.Pfad).ToList(), teile.Sum(t => t.Groesse), teile[0].Groesse);
             (Path.GetFileName(gruppe.Key).Contains("mmproj", StringComparison.OrdinalIgnoreCase) ? mmproj : modelle).Add(v);
         }
         return (modelle.OrderBy(v => v.Groesse).ToList(), mmproj.OrderBy(v => v.Groesse).ToList());
@@ -74,7 +77,7 @@ internal static class LlamaModelle
 
     /// <summary>Dateien nach Data\Models laden (erst als .part). Vorhandene Datei gleicher Größe wird übersprungen.</summary>
     public static async Task LadenAsync(string repo, IReadOnlyList<string> pfade, Func<string, string> zielName,
-                                        IProgress<string> fortschritt, CancellationToken ct)
+                                        IProgress<(string Text, double Anteil)> fortschritt, CancellationToken ct)
     {
         Directory.CreateDirectory(ModellOrdner);
         for (int i = 0; i < pfade.Count; i++)
@@ -103,9 +106,11 @@ internal static class LlamaModelle
                         letzte = gelesen;
                         double mbs = gelesen / 1e6 / Math.Max(1, uhr.Elapsed.TotalSeconds);
                         string teilText = pfade.Count > 1 ? $"Teil {i + 1}/{pfade.Count}: " : "";
-                        fortschritt.Report(gesamt > 0
-                            ? $"lade {teilText}{gelesen / 1e9:0.00} / {gesamt / 1e9:0.00} GB ({100 * gelesen / gesamt} %, {mbs:0} MB/s)"
-                            : $"lade {teilText}{gelesen / 1e9:0.00} GB ({mbs:0} MB/s)");
+                        double rest = mbs > 0 && gesamt > 0 ? (gesamt - gelesen) / 1e6 / mbs : 0;
+                        fortschritt.Report((gesamt > 0
+                            ? $"lade {teilText}{gelesen / 1e9:0.00} / {gesamt / 1e9:0.00} GB ({100 * gelesen / gesamt} %, {mbs:0} MB/s, noch {TimeSpan.FromSeconds(rest):h\\:mm\\:ss})"
+                            : $"lade {teilText}{gelesen / 1e9:0.00} GB ({mbs:0} MB/s)",
+                            gesamt > 0 ? (i + (double)gelesen / gesamt) / pfade.Count : -1));
                     }
                 }
             }
@@ -142,36 +147,36 @@ internal static class LlamaModelle
     public static string IdVorschlag(string datei) =>
         Regex.Replace(Path.GetFileNameWithoutExtension(datei), @"-\d{5}-of-\d{5}$", "", RegexOptions.IgnoreCase);
 
-    /// <summary>Eintrag schreiben. kontext in Token, gpu = Grafikkarte (Gruppe gpu) sonst Prozessor (Gruppe cpu).</summary>
-    public static string Eintragen(string idVorschlag, string anzeigename, string datei, string? mmproj, bool gpu, int kontext, string? herkunft)
+    /// <summary>Neues Modell mit diesen Einstellungen eintragen (Gruppe gpu bzw. cpu). Gibt die ID zurück.</summary>
+    public static string Eintragen(string idVorschlag, LlamaEinstellungen e, string datei, string? herkunft)
     {
         HashSet<string> ids = ConfigDatei.ModellIds(File.ReadAllLines(Pfade.SwapConfig));
         string id = ConfigDatei.FreieId(idVorschlag, ids);
-        int threads = Math.Clamp(Environment.ProcessorCount / 2, 2, 16);
-        var z = new List<string>
-        {
-            $"  {id}:   # GGUF {datei}" + (herkunft != null ? $" von {herkunft}" : "") + $", hinzugefügt am {DateTime.Now:dd.MM.yyyy}",
-            $"    name: {anzeigename}",
-            "    cmd: |",
-            "      ${llama}",
-            "      -m ${modelle}/" + datei,
-        };
-        // Achtung: in "cmd: |" ist "#" KEIN Kommentar – alles geht wörtlich an llama-server. Also keine Kommentare hier.
-        if (mmproj != null) z.Add("      --mmproj ${modelle}/" + mmproj);
-        if (gpu)
-        {
-            z.Add("      -ngl 99 -fa on");
-            z.Add($"      -c {kontext} -ctk q8_0 -ctv q8_0");
-        }
-        else
-        {
-            z.Add("      --device none -ngl 0");
-            z.Add($"      -c {kontext} -t {threads}");
-        }
-        z.Add("      --jinja");
-        z.Add(gpu ? "    ttl: 1800              # 30 Minuten ohne Anfrage -> GPU frei" : "    ttl: 0                 # CPU-Modell bleibt geladen");
-        if (mmproj != null) z.AddRange(new[] { "    metadata:              # für den Local KI Chat: versteht Bilder", "      bilder: true" });
-        ConfigDatei.Einfuegen(Markierung, new[] { (id, z) }, gpu ? "gpu" : "cpu");
+        ConfigDatei.Einfuegen(Markierung, new[] { (id, e.NeuerBlock(id, herkunft, datei)) }, e.Ort == Ort.Cpu ? "cpu" : "gpu");
         return id;
     }
+
+    /// <summary>Vorgaben für ein neues Modell.</summary>
+    public static LlamaEinstellungen Vorgabe(string datei, string? mmproj, bool gpu, int kontext) => new()
+    {
+        ModellPfad = "${modelle}/" + datei,
+        MmprojPfad = mmproj == null ? null : "${modelle}/" + mmproj,
+        BilderMeta = mmproj != null,
+        Ort = gpu ? Ort.Gpu : Ort.Cpu,
+        Kontext = kontext,
+        CacheK = gpu ? "q8_0" : "f16",
+        CacheV = gpu ? "q8_0" : "f16",
+        FlashAttn = gpu ? "on" : "auto",
+        Threads = gpu ? 0 : Math.Clamp(Environment.ProcessorCount / 2, 2, 16),
+        Ttl = gpu ? 1800 : 0,
+        Weitere = new List<string> { "--jinja" },
+        Name = IdVorschlag(datei).Replace('-', ' ').Replace('_', ' '),
+    };
+
+    /// <summary>mmproj-Dateien in Data\Models (für die Auswahl „Bildverständnis“).</summary>
+    public static List<string> MmprojDateien() =>
+        Directory.Exists(ModellOrdner)
+            ? Directory.GetFiles(ModellOrdner, "*.gguf").Select(Path.GetFileName).OfType<string>()
+                       .Where(f => f.Contains("mmproj", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f).ToList()
+            : new();
 }

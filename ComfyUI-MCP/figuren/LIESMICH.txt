@@ -2,7 +2,8 @@ Figuren = Charakter-LoRAs. Ein Ordner pro Figur mit figur.json (optional referen
 Die LoRA-Dateien selbst liegen in ComfyUI\ComfyUI\models\loras\figuren\.
 
 Am einfachsten: neue LoRA auf comfy-mcp\Figur-einrichten.bat ziehen
-(oder im Local KI Manager: Rechtsklick - Figur (LoRA) einrichten ...).
+(oder im Local KI Manager: Bilder & Rezepte -> Reiter Figuren -> "+ LoRA einrichten ...").
+Dort lassen sich Anzeigename, Aliase, Ausloesewoerter, Staerke und Outfits auch spaeter aendern.
 Das Skript holt Name, Basismodell und Ausloesewoerter von Civitai, verschiebt die Datei
 und legt die figur.json an. Danach den MCP in VS Code neu starten.
 

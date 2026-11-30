@@ -31,11 +31,19 @@ internal sealed class StatusFenster : Form
     private readonly Button laden = new() { Text = "Laden" };
     private readonly Button entladen = new() { Text = "Entladen" };
 
-    // Kopfzeile: Chat starten (rechts neben dem Titel)
-    private readonly Button chat = new() { Text = "Chat öffnen" };
+    // Kopfzeile: Chat starten und Modelle verwalten (rechts neben dem Titel)
+    private readonly Button chat = new() { Text = "Chat" };
+    private readonly Button modelle = new() { Text = "Modelle" };
+    private readonly Button bilder = new() { Text = "Bilder" };
 
-    /// <summary>Klick auf "Chat öffnen".</summary>
+    /// <summary>Klick auf "Chat".</summary>
     public event Action? ChatGeklickt;
+
+    /// <summary>Klick auf "Modelle" (llama.cpp-Modelle verwalten).</summary>
+    public event Action? ModelleGeklickt;
+
+    /// <summary>Klick auf "Bilder" (Bilder &amp; Rezepte verwalten).</summary>
+    public event Action? BilderGeklickt;
 
     /// <summary>Klick auf eine rote neue Version: Werkzeug aktualisieren.</summary>
     public event Action<Werkzeug>? UpdateGeklickt;
@@ -57,21 +65,27 @@ internal sealed class StatusFenster : Form
         DoubleBuffered = true;
         ContextMenuStrip = menue;
         AutoScaleMode = AutoScaleMode.None;   // skaliert wird beim Zeichnen über DeviceDpi
-        ClientSize = new Size(S(400), S(420));
+        ClientSize = new Size(S(520), S(420));
         SetStyle(ControlStyles.ResizeRedraw, true);
 
-        foreach (Button b in new[] { laden, entladen, chat })
+        foreach (Button b in new[] { laden, entladen, chat, modelle, bilder })
         {
             b.FlatStyle = FlatStyle.Flat;
+            b.Padding = Padding.Empty;
+            b.TextAlign = ContentAlignment.MiddleCenter;
             b.BackColor = Farben.AkzentDunkel;
             b.ForeColor = Farben.Text;
             b.FlatAppearance.BorderColor = Farben.Akzent;
             b.Cursor = Cursors.Hand;
         }
-        entladen.BackColor = chat.BackColor = Farben.Flaeche;
-        entladen.FlatAppearance.BorderColor = chat.FlatAppearance.BorderColor = Farben.Linie;
+        entladen.BackColor = chat.BackColor = modelle.BackColor = bilder.BackColor = Farben.Flaeche;
+        entladen.FlatAppearance.BorderColor = chat.FlatAppearance.BorderColor = modelle.FlatAppearance.BorderColor = bilder.FlatAppearance.BorderColor = Farben.Linie;
         chat.Click += (_, _) => ChatGeklickt?.Invoke();
+        modelle.Click += (_, _) => ModelleGeklickt?.Invoke();
+        bilder.Click += (_, _) => BilderGeklickt?.Invoke();
         Controls.Add(chat);
+        Controls.Add(modelle);
+        Controls.Add(bilder);
         auswahl.DrawItem += AuswahlZeichnen;
         laden.Click += (_, _) => { if (auswahl.SelectedItem is ModellEintrag m) LadenGeklickt?.Invoke(m.Id); };
         entladen.Click += (_, _) => { if (auswahl.SelectedItem is ModellEintrag m) EntladenGeklickt?.Invoke(m.Id); };
@@ -93,11 +107,15 @@ internal sealed class StatusFenster : Form
         laden.SetBounds(w - rand - 2 * bb - luecke, S(8), bb, h);
         auswahl.SetBounds(rand, S(9), Math.Max(S(80), laden.Left - luecke - rand), h);
 
-        // "Chat öffnen" in der Kopfzeile direkt hinter dem Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)
-        chat.Font = fKlein;
+        // "Chat" und "Modelle" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
+        // senkrecht mittig zum Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)
+        chat.Font = modelle.Font = bilder.Font = fText;
         Size titel = TextRenderer.MeasureText("Local KI Manager", fKopf);
-        int ch = S(24), cb = TextRenderer.MeasureText(chat.Text, fKlein).Width + S(18);
-        chat.SetBounds(rand + titel.Width + S(6), S(12) + (titel.Height - ch) / 2, cb, ch);
+        int kb = new[] { chat, modelle, bilder }.Max(b => TextRenderer.MeasureText(b.Text, fText).Width) + S(20);
+        int ky = S(12) + (titel.Height - h) / 2;
+        chat.SetBounds(rand + titel.Width + S(4), ky, kb, h);
+        modelle.SetBounds(chat.Right + S(6), ky, kb, h);
+        bilder.SetBounds(modelle.Right + S(6), ky, kb, h);
     }
 
     /// <summary>Modellliste für die Auswahl aktualisieren (Auswahl bleibt erhalten).</summary>
