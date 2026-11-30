@@ -24,7 +24,7 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
 </tr>
 <tr>
 <td><b>Local KI Chat</b> – eigener Chat für alle Modelle von llama-swap: Markdown, Tabellen, Code und Mermaid-Diagramme, oben live Token/s und Prompt-Fortschritt, rechts oben die Modellliste.</td>
-<td><b>Manager</b> – Statusfenster im Tray: geladene Modelle, RAM/VRAM/GPU, Bildfortschritt mit Rezept und Seed, Token/s der letzten Anfrage, Versionen, Modell vorladen/entladen und Knopf zum Chat.</td>
+<td><b>Manager</b> – Statusfenster im Tray: geladene Modelle, RAM/VRAM/GPU, Bildfortschritt mit Rezept und Seed, Token/s der letzten Anfrage, Versionen, Modell vorladen/entladen; Knöpfe für Chat, Modelle und Bilder.</td>
 </tr>
 </table>
 
@@ -35,7 +35,7 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
 </tr>
 <tr>
 <td><b>Bilder im Chat</b> – das Modell ruft die Bild-Werkzeuge des ComfyUI-MCP auf; der Fortschritt (Schritt x/y) läuft live mit.</td>
-<td>Das fertige Bild erscheint direkt in der Antwort, mit Rezept, Modell und Seed; alle Bilder sammelt der Reiter <i>Bilder</i>.</td>
+<td>Das fertige Bild erscheint direkt in der Antwort, darunter Rezept, Modell, LoRA und Seed; alle Bilder sammelt der Reiter <i>Bilder</i>.</td>
 </tr>
 </table>
 
@@ -47,7 +47,7 @@ LokalKI\
 ├─ Local_KI_Chat.exe         Chat-Programm (gebaut aus Chat\, läuft auch allein auf dem Notebook)
 ├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, Bauen.bat
 ├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), Bauen.bat
-├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, eigene ComfyUI-Knoten (custom_nodes)
+├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, Extras, eigene ComfyUI-Knoten (custom_nodes)
 ├─ Config\
 │  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml mit Key, nicht im Repo)
 │  ├─ Strata\                strata-serve.ps1 (startet Strata für llama-swap)
@@ -77,21 +77,36 @@ Ausführlich: **[Readme-install.md](Readme-install.md)**.
    - bietet fehlende Programme zur Installation an: **llama-swap** und **llama.cpp** (Pflicht), **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** (optional).
 4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `rezepte_liste`, was fehlt), Strata-Modell siehe [Readme-install.md](Readme-install.md).
 
-Neue Modelle über das Tray-Menü:
-- **„llama.cpp-Modelle verwalten …“** – ein Fenster für alles: links alle Modelle (GPU, CPU, Strata, noch nicht eingetragene GGUF-Dateien), rechts
-  - **Fähigkeiten**: Text, **Bild** (nur mit mmproj-Datei – fehlt sie oder passt die Markierung `metadata.bilder` nicht, warnt das Fenster), Werkzeuge, Denken, MoE, Parameter, Quantisierung, max. Kontext; bei Modellen von Hugging Face auch Lizenz, Basismodell und Downloads,
-  - **Einstellungen**: GPU / Gemischt (GPU-Schichten) / CPU, MoE-Experten im RAM, Kontext, KV-Cache, Flash Attention, Threads, mmproj, Entladezeit, weitere Parameter – „Speichern“ schreibt `config.yaml` und startet llama-swap neu,
-  - **Speicherbedarf**: Schätzung aus dem GGUF-Kopf (Gewichte, Kontext, Puffer, Bild) gegen den VRAM der Grafikkarte, „passt bis ca. … Kontext“, „Passend einstellen“ und **„Laden & VRAM messen“** für den echten Wert (gespeichert in `Dataram-messungen.json`),
-  - **„+ Von Hugging Face …“**: GGUF-Repos suchen (Downloads, Likes, Bild/Text), Infos ansehen und je Variante „passt / knapp / zu groß“ – ohne Download (nur der Kopf der Datei wird gelesen); dann laden und eintragen,
-  - **Entfernen** – nimmt ein Modell aus `config.yaml`; bei llama.cpp wahlweise mit Modelldatei (Papierkorb), bei Strata wird das Preset mit gelöscht (die Strata-Modelldateien bleiben).
-- **„Strata-Modelle verwalten …“** – öffnet den Strata-Launcher; jedes dort gespeicherte Preset trägt der Manager danach automatisch als Modell ein.
-- **„Bilder & Rezepte verwalten …“** (auch Knopf **Bilder** im Statusfenster) – ein Fenster mit drei Reitern:
-  - **Rezepte**: je Rezept die Modelldateien (✓/✗, Größe, fehlende laden), ein-/ausschalten, Standard im Bereich, Sampler-Werte (Schritte, CFG, Sampler, Scheduler, Denoise) je Knoten anpassen. Eigene Werte stehen in `ComfyUI-MCPezepte.lokal.json` (nicht im Repo) – die Rezepte selbst bleiben unverändert,
-  - **Modelle**: alle Dateien unter `ComfyUI\models` mit Größe, wer sie nutzt (Rezepte, Figuren, „ungenutzt“), Quelle und Lizenz; fehlende laden, Prüfsumme prüfen, in den Papierkorb; neue Modelle per Adresse (Hugging Face, Civitai) oder Datei hinzufügen (Quellen und Prüfsummen in `ComfyUI-MCP\modelle.json`),
-  - **Figuren**: Charakter-LoRAs mit Anzeigename, Aliasen, Beschreibung, Outfits, Stärke, Auslösewörtern und Quelle (Link zur Civitai-Seite) je Modell-Familie; neue Figur von Civitai oder aus einer LoRA-Datei, Figur entfernen.
-  - **Extras**: Stil-, Kleidungs-, Pose-, Gebäude-, Hintergrund-, Konzept-LoRAs … (`ComfyUI-MCP\extras\<name>\extra.json`, privat wie die Figuren). Im Chat über den Parameter `extras`, bei Figuren auch als Outfit (`maid: extra:french_maid_dress, white thighhighs`). Eine LoRA wirkt nur in Rezepten ihrer Modell-Familie – der Bild-MCP nimmt automatisch die passende Datei.
-  - **Von Civitai** (Figuren und Extras): Suche nach Art (Stil, Kleidung, Pose …) nur in den Modell-Familien, für die Rezepte eingerichtet sind; Vorschau, Auslöser, je Familie eine Version; Download mit SHA256-Prüfung, die Adresse der Version wird als Quelle gemerkt. Suchen geht ohne Konto; manche Ersteller erlauben den Download nur angemeldet – dafür ein **kostenloses** Civitai-Konto, dort *Einstellungen → API Keys* einen Key erzeugen und im Manager unter **Zugangsschlüssel** (Tray-Menü oder „API-Key …“ im Civitai-Fenster) eintragen; dort auch das Hugging-Face-Token.
-  - **Stile je Rezept**: Stil-Extras per Auswahl an ein Rezept hängen, optional als Standard-Stil. **Rezept kopieren** legt ein eigenes Rezept an (z. B. mit festem Stil oder anderen Sampler-Werten); eigene Rezepte lassen sich wieder entfernen.
+## Verwalten
+
+Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-Symbol).
+
+### llama.cpp-Modelle
+
+<img src="docs/bilder/llama_manager.png" alt="Fenster llama.cpp-Modelle" width="800">
+
+- Modelle von **Hugging Face** suchen (Fähigkeiten und „passt in die Grafikkarte?“ schon vor dem Download) oder eine GGUF-Datei wählen.
+- Einstellen: GPU/CPU, Kontext, KV-Cache, Bildverständnis (mmproj) u. a.
+- Speicherbedarf als Schätzung, mit **„Laden & VRAM messen“** auch der echte Wert.
+- **ID** = Name des Modells in der API (`model`); der angezeigte Name ist frei wählbar.
+- Entfernen, auch Strata-Einträge. Neue Strata-Presets: Tray → *Strata-Modelle verwalten …*.
+
+### Bilder & Rezepte (ComfyUI)
+
+<img src="docs/bilder/bilder_rezepte.png" alt="Fenster Bilder und Rezepte" width="800">
+
+| Reiter | Inhalt |
+|---|---|
+| **Rezepte** | Modelldateien laden, ein/aus, Standard, Sampler-Werte, Stile, Prompt-Hinweis; Rezept kopieren |
+| **Modelle** | alle Dateien mit Größe, Nutzung und Quelle; laden, prüfen, löschen, per Adresse hinzufügen |
+| **Figuren** | Charakter-LoRAs: Auslösewörter, Stärke, Outfits, Link zur Quelle |
+| **Extras** | Stil-, Kleidungs-, Pose-, Gebäude-LoRAs … im Chat über `extras` |
+
+**LoRAs von Civitai** holst du in den Reitern Figuren und Extras mit *+ Von Civitai …*; gezeigt wird nur, was zu deinen Modellen passt. Eine LoRA wirkt nur mit Rezepten ihrer Modell-Familie. Eigene Anpassungen bleiben privat (`ComfyUI-MCP\rezepte.lokal.json`, `figuren\`, `extras\`).
+
+### Zugangsschlüssel
+
+Tray → *Zugangsschlüssel (Civitai, Hugging Face) …*. Beide sind kostenlos und nur für Downloads nötig, die eine Anmeldung verlangen. Den API-Key der lokalen KI kopierst du mit Tray → *API-Key in die Zwischenablage*.
 
 Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung in `Data\Backup\config`) und dürfen danach angepasst werden.
 
@@ -183,7 +198,7 @@ Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen so
 | Einstellungen | `ComfyUI-MCP\einstellungen.json`; rechner-eigene Abweichungen in `einstellungen.lokal.json` (wird nicht eingecheckt) |
 | Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\rezepte\` (`steckbrief.json` + ComfyUI-Workflow im API-Format) |
 | Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\bereiche.json`, private Ergänzungen in `bereiche.lokal.json` |
-| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA einrichten …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
+| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA-Datei …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
 
 ## Hinweise
 
