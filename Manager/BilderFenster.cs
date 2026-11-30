@@ -40,7 +40,7 @@ internal sealed class BilderFenster : FensterBasis
     private readonly TableLayoutPanel rezeptPanel;
     private readonly Label rTitel, rUnter, rWofuer, rDateienInfo, rStatus, rFehltZusatz;
     private readonly FlowLayoutPanel rChips;
-    private readonly LinkLabel rHinweis;
+    private readonly TextBox rHinweis;
     private readonly ListBox rDateien;
     private readonly Button rFehlendeLaden, rSpeichern, rVerwerfen, rOrdner, rRezeptwerte;
     private readonly CheckBox rAn, rStandard;
@@ -63,7 +63,7 @@ internal sealed class BilderFenster : FensterBasis
     private readonly FlowLayoutPanel fLoras;
     private readonly PictureBox fBild;
     private readonly Button fSpeichern, fVerwerfen, fOrdner, fEntfernen;
-    private readonly List<(BvLora L, NumericUpDown Staerke, TextBox Trigger)> loraFelder = new();
+    private readonly List<(BvLora L, NumericUpDown Staerke, TextBox Trigger, TextBox Quelle)> loraFelder = new();
 
     // Lade-Leiste
     private readonly Panel ladeLeiste;
@@ -138,10 +138,9 @@ internal sealed class BilderFenster : FensterBasis
         rUnter = Gedimmt("");
         rChips = Chips();
         rWofuer = new Label { AutoSize = true, ForeColor = Farben.Text, Margin = new Padding(0, S(2), 0, 0) };
-        rHinweis = Link("Prompt-Hinweis für die KI anzeigen");
         rFehltZusatz = new Label { AutoSize = true, ForeColor = Farben.Rot, Margin = new Padding(0, S(4), 0, 0), Visible = false };
         var rKopf = Spalte();
-        rKopf.Controls.AddRange(new Control[] { rTitel, rUnter, rChips, rWofuer, rHinweis, rFehltZusatz });
+        rKopf.Controls.AddRange(new Control[] { rTitel, rUnter, rChips, rWofuer, rFehltZusatz });
 
         rDateien = new ListBox
         {
@@ -151,7 +150,7 @@ internal sealed class BilderFenster : FensterBasis
         tipps.SetToolTip(rDateien, "Doppelklick: Datei im Reiter „Modelle“ zeigen");
         rDateienInfo = Gedimmt("");
         rFehlendeLaden = Knopf("Fehlende laden", Farben.AkzentDunkel);
-        var rLinks = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, S(24), 0) };
+        var rLinks = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, S(18), 0) };
         rLinks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rLinks.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         rLinks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -166,17 +165,30 @@ internal sealed class BilderFenster : FensterBasis
         for (int c = 0; c < 6; c++) rSampler.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         rRezeptwerte = Knopf("Werte aus dem Rezept", Farben.Flaeche);
         tipps.SetToolTip(rRezeptwerte, "Eigene Sampler-Werte verwerfen (gilt nach dem Speichern)");
-        var rRechts = Spalte();
-        rRechts.Controls.AddRange(new Control[]
+        var rOben = Spalte();
+        rOben.Controls.AddRange(new Control[]
         {
             Abschnitt("Einstellungen"), rAn, rStandard,
             Abschnitt("Sampler"), Gedimmt("Gelb = eigener Wert statt Rezeptwert. Mehr Schritte = genauer, aber langsamer."),
             rSampler, Zeile(rRezeptwerte),
         });
+        rHinweis = new TextBox
+        {
+            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
+            BackColor = Farben.Flaeche, ForeColor = Farben.Text, Margin = new Padding(0, S(4), 0, 0), MinimumSize = new Size(0, S(60)),
+        };
+        tipps.SetToolTip(rHinweis, "So schreibt die KI im Chat den Prompt für dieses Rezept (steht in steckbrief.json, Feld prompt_hinweis)");
+        var rRechts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
+        rRechts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rRechts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rRechts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rRechts.Controls.Add(rOben, 0, 0);
+        rRechts.Controls.Add(Abschnitt("Prompt-Hinweis für die KI"), 0, 1);
+        rRechts.Controls.Add(rHinweis, 0, 2);
 
         var rMitte = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        rMitte.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        rMitte.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        rMitte.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
+        rMitte.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
         rMitte.Controls.Add(rLinks, 0, 0);
         rMitte.Controls.Add(rRechts, 1, 0);
 
@@ -294,7 +306,6 @@ internal sealed class BilderFenster : FensterBasis
         rDateien.DrawItem += RezeptDateiZeichnen;
         rDateien.DoubleClick += (_, _) => { if (rDateien.SelectedItem is BvDatei d) Springen(Ansicht.Modelle, d.Schluessel); };
         rFehlendeLaden.Click += (_, _) => { if (aktuell is RezeptPunkt rp) FehlendeLaden(daten.DateienVon(rp.R).Where(d => !d.Vorhanden)); };
-        rHinweis.LinkClicked += (_, _) => { if (aktuell is RezeptPunkt rp) MessageBox.Show(this, rp.R.PromptHinweis, "Prompt-Hinweis – " + rp.R.Name); };
         rAn.CheckedChanged += (_, _) => Geaendert();
         rStandard.CheckedChanged += (_, _) => Geaendert();
         rRezeptwerte.Click += (_, _) => SamplerRezeptwerte();
@@ -368,6 +379,13 @@ internal sealed class BilderFenster : FensterBasis
         t.Controls.Add(mitte, 0, 1);
         t.Controls.Add(unten, 0, 2);
         return t;
+    }
+
+    /// <summary>"civitai.com/models/123 (…), Stärke …" → "https://civitai.com/models/123"; null, wenn keine Adresse drinsteht.</summary>
+    private static string? CivitaiAdresse(string text)
+    {
+        var m = System.Text.RegularExpressions.Regex.Match(text, @"(?:https?://)?(?:www\.)?(civitai\.(?:com|green)/[^\s,;)]+|huggingface\.co/[^\s,;)]+)");
+        return m.Success ? "https://" + m.Groups[1].Value : null;
     }
 
     private void BreitenAnpassen()
@@ -584,7 +602,7 @@ internal sealed class BilderFenster : FensterBasis
         if (r.Aus) rChips.Controls.Add(Chip("ausgeschaltet", Farben.Gedimmt));
         if (r.Stile.Count > 0) rChips.Controls.Add(Chip("Stile: " + string.Join(", ", r.Stile), Farben.Gedimmt));
         rWofuer.Text = r.Wofuer;
-        rHinweis.Visible = r.PromptHinweis.Length > 0;
+        rHinweis.Text = r.PromptHinweis.Length > 0 ? r.PromptHinweis.Replace("\n", "\r\n") : "– kein Hinweis im Steckbrief –";
         rFehltZusatz.Visible = r.ZusatzFehlt.Count > 0;
         rFehltZusatz.Text = "Es fehlen ComfyUI-Zusatzknoten: " + string.Join(", ", r.ZusatzFehlt) + " (Local KI Manager verknüpft eigene Knoten beim Start; andere über den ComfyUI-Manager installieren).";
 
@@ -617,7 +635,8 @@ internal sealed class BilderFenster : FensterBasis
         int zeile = 1;
         foreach (BvSampler s in r.Sampler)
         {
-            string name = (mehrereWf ? Path.GetFileNameWithoutExtension(s.Workflow).Replace("workflow_", "").Replace("workflow", "Standard") + ": " : "") + Kurz(s.Typ) + " " + s.Id;
+            // Haupt-Workflow ohne Vorsilbe, Varianten (workflow_foto.json) mit "foto: "
+            string name = (mehrereWf && s.Workflow != "workflow.json" ? Path.GetFileNameWithoutExtension(s.Workflow).Replace("workflow_", "") + ": " : "") + Kurz(s.Typ) + " " + s.Id;
             var l = new Label { Text = name, AutoSize = true, ForeColor = Farben.Text, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(3), S(10), S(3)) };
             new ToolTip().SetToolTip(l, $"{s.Typ} (Knoten {s.Id} in {s.Workflow})");
             rSampler.Controls.Add(l, 0, zeile);
@@ -675,7 +694,7 @@ internal sealed class BilderFenster : FensterBasis
             }
             default:
             {
-                var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(feld == "sampler_name" ? 130 : 110), BackColor = Farben.Flaeche, ForeColor = Farben.Text, FlatStyle = FlatStyle.Flat };
+                var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(feld == "sampler_name" ? 120 : 100), BackColor = Farben.Flaeche, ForeColor = Farben.Text, FlatStyle = FlatStyle.Flat };
                 c.Items.AddRange(feld == "sampler_name" ? BildVerwaltung.Sampler : BildVerwaltung.Scheduler);
                 c.Text = wert.ToString();
                 return c;
@@ -846,12 +865,26 @@ internal sealed class BilderFenster : FensterBasis
             st.Value = (decimal)Math.Clamp(l.Staerke, 0, 3);
             var tr = Eingabe("Auslösewörter", S(500));
             tr.Text = l.Trigger;
+            var qu = Eingabe("Link zur Download-Seite, z. B. https://civitai.com/models/…", S(500));
+            qu.Text = l.Quelle;
+            var link = Link("");
+            void LinkSetzen()
+            {
+                string? url = CivitaiAdresse(qu.Text);
+                link.Text = url != null ? "Seite öffnen" : "Auf Civitai suchen";
+                link.Tag = url ?? "https://civitai.com/search/models?sortBy=models_v9&query=" + Uri.EscapeDataString(f.Anzeige.Split('(')[0].Trim());
+            }
+            LinkSetzen();
+            link.LinkClicked += (_, _) => { if (link.Tag is string u) Oeffnen(u); };
+            link.Margin = new Padding(S(10), S(4), 0, 0);
             st.ValueChanged += (_, _) => Geaendert();
             tr.TextChanged += (_, _) => Geaendert();
+            qu.TextChanged += (_, _) => { LinkSetzen(); Geaendert(); };
+            Label Beschr(string t) => new() { Text = t, AutoSize = true, ForeColor = Farben.Gedimmt, Width = S(70), AutoEllipsis = false, Margin = new Padding(0, S(4), S(8), 0) };
             fLoras.Controls.Add(kopf);
-            fLoras.Controls.Add(Zeile(new Label { Text = "Stärke", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(0, S(4), S(8), 0) }, st,
-                                      new Label { Text = "Auslöser", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(12), S(4), S(8), 0) }, tr));
-            loraFelder.Add((l, st, tr));
+            fLoras.Controls.Add(Zeile(Beschr("Stärke"), st, new Label { Text = "Auslöser", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(12), S(4), S(8), 0) }, tr));
+            fLoras.Controls.Add(Zeile(Beschr("Quelle"), qu, link));
+            loraFelder.Add((l, st, tr, qu));
         }
         if (f.Loras.Count == 0) fLoras.Controls.Add(Gedimmt("Keine LoRA – die Figur wird nur über die Beschreibung gemalt (begrenzte Ähnlichkeit)."));
 
@@ -882,11 +915,12 @@ internal sealed class BilderFenster : FensterBasis
             }
             j["outfits"] = outfits;
             if (j["loras"] is JsonObject loras)
-                foreach (var (l, st, tr) in loraFelder)
+                foreach (var (l, st, tr, qu) in loraFelder)
                     if (loras[l.Familie] is JsonObject lo)
                     {
                         lo["staerke"] = Math.Round((double)st.Value, 2);
                         lo["trigger"] = tr.Text.Trim();
+                        if (qu.Text.Trim().Length > 0) lo["_quelle"] = qu.Text.Trim(); else lo.Remove("_quelle");
                     }
             BildVerwaltung.FigurSchreiben(f, j);
             geaendert = false;

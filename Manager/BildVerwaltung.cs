@@ -37,7 +37,7 @@ internal sealed class BvDatei
 
 internal sealed class BvLora
 {
-    public string Familie = "", Datei = "", Trigger = "", Schluessel = "";
+    public string Familie = "", Datei = "", Trigger = "", Schluessel = "", Quelle = "";
     public double Staerke = 1;
     public bool Vorhanden;
 }
@@ -165,7 +165,7 @@ internal static class BildVerwaltung
                         {
                             Familie = l.Name, Datei = Json.Text(l.Value, "datei") ?? "", Trigger = Json.Text(l.Value, "trigger") ?? "",
                             Staerke = Json.Zahl(l.Value, "staerke") ?? 1, Vorhanden = Wahr(l.Value, "vorhanden"),
-                            Schluessel = Json.Text(l.Value, "schluessel") ?? "",
+                            Schluessel = Json.Text(l.Value, "schluessel") ?? "", Quelle = Json.Text(l.Value, "_quelle") ?? "",
                         });
                 d.Figuren.Add(f);
             }
