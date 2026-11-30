@@ -201,6 +201,21 @@ function werkzeugKarte(a) {
 function werkzeugName(n) { return { websuche: "🔎 Websuche", webseite_lesen: "🌐 Seite lesen" }[n] || "🖼 " + n.replace(/^bild_/, "Bild: ").replace(/_/g, " "); }
 function formatJson(j) { try { return JSON.stringify(JSON.parse(j), null, 2); } catch { return j; } }
 
+/** Kurzinfo unter einem erzeugten Bild aus der Antwort des Bild-MCP: Rezept · Modell · LoRA · Stil · Figur · Seed. */
+function bildInfo(text) {
+  if (!text) return null;
+  const feld = (name) => (text.match(new RegExp("^" + name + ": (.*)$", "m")) || [])[1]?.trim();
+  const ohneEndung = (s) => s.split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pth|pt|gguf|bin)\b/gi, "");
+  const teile = [];
+  const rezept = feld("Rezept"); if (rezept) teile.push("Rezept: " + rezept);
+  const modell = feld("Modell"); if (modell) teile.push("Modell: " + modell.split(",").map((m) => ohneEndung(m.trim())).join(", "));
+  const loras = feld("LoRAs"); if (loras && loras !== "keine") teile.push("LoRA: " + loras.split(/,\s*(?![^()]*\))/).map((l) => ohneEndung(l.trim())).join(", "));
+  const stil = feld("Stil"); if (stil && stil !== "ohne") teile.push("Stil: " + stil);
+  const figur = feld("Figur"); if (figur && figur !== "keine") teile.push("Figur: " + figur.split(/ per LoRA| OHNE LoRA|;/)[0]);
+  const seed = feld("Seed"); if (seed) teile.push("Seed: " + seed);
+  return teile.length ? teile.join("  ·  ") : null;
+}
+
 function werkzeugErgebnis(n) {
   const karte = document.querySelector(`details.werkzeug[data-id="${CSS.escape(n.aufrufId || "")}"]`);
   if (!karte) return;
@@ -213,6 +228,8 @@ function werkzeugErgebnis(n) {
     const b = el("div", "ergebnisBilder");
     for (const x of n.bilder) { const i = el("img"); i.src = x.url; bildBedienen(i, x.original); b.append(i); }
     karte.after(b);   // Bilder groß unter der (zugeklappten) Karte
+    const info = bildInfo(n.text);
+    if (info) b.after(el("div", "bildInfo", info));
   }
 }
 
@@ -691,6 +708,8 @@ function galerieZeigen(liste) {
     const f = el("figure"); const img = el("img"); img.src = b.url; img.loading = "lazy";
     bildBedienen(img, b.original, [["🗑 Aus Galerie löschen", () => senden({ typ: "galerieLoeschen", url: b.url })]]);
     f.append(img, el("figcaption", null, (b.prompt || b.werkzeug || "") + (b.zeit ? " · " + new Date(b.zeit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "")));
+    const info = bildInfo(b.info);
+    if (info) f.append(el("div", "bildInfo", info));
     f.title = b.prompt || "";
     g.append(f);
   }
@@ -770,7 +789,7 @@ window.chrome.webview.addEventListener("message", (e) => {
     case "bildFortschritt": fortschrittFuellen($("#bildStatus"), m); break;
     case "bildErgebnis":
       zustand.bildLaeuft = false; $("#bildLos").textContent = "Erzeugen";
-      $("#bildStatus").textContent = m.fehler ? "Fehler – Details unten" : `fertig: ${m.bilder.length} Bild(er)`;
+      $("#bildStatus").textContent = m.fehler ? "Fehler – Details unten" : `fertig: ${m.bilder.length} Bild(er)` + (bildInfo(m.text) ? "  ·  " + bildInfo(m.text) : "");
       $("#bildText").hidden = false; $("#bildText pre").textContent = m.text; if (m.fehler) $("#bildText").open = true;
       break;
     case "galerie": zustand.galerie = m.liste; galerieZeigen(m.liste); break;

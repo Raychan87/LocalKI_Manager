@@ -121,6 +121,8 @@ details.werkzeug pre { white-space: pre-wrap; word-break: break-word; max-height
 @keyframes drehen { to { transform: rotate(360deg); } }
 .werkzeug.fehler summary .name { color: var(--rot); }
 .ergebnisBilder { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+.bildInfo { color: var(--gedimmt); font-size: 12px; margin: -2px 0 10px; line-height: 1.45; word-break: break-word; }
+figure .bildInfo { margin: 2px 0 0; font-size: 11px; }
 .ergebnisBilder img { max-width: min(100%, 512px); max-height: 512px; border-radius: 10px; cursor: zoom-in; border: 1px solid var(--linie); }
 .fuss { display: flex; gap: 12px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--gedimmt); }
 .fuss button { background: none; border: 0; color: var(--gedimmt); cursor: pointer; padding: 0; font-size: 12px; }

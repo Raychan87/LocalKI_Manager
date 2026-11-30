@@ -220,7 +220,6 @@ internal sealed class StatusFenster : Form
         Versionen();
 
         y += S(8);
-        Zeile($"Rechtsklick: Menü   ·   Stand {z.Zeit:HH:mm:ss}", null, Farben.Gedimmt, fKlein);
         Abschnitt("Modell vorladen");
         g = null;
 

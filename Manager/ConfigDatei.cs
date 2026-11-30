@@ -206,6 +206,38 @@ internal static class ConfigDatei
         return j;
     }
 
+    /// <summary>
+    /// Strata-Modelle heißen immer „(Strata) …“, damit man sofort sieht, woher sie kommen. Ältere Einträge
+    /// („Strata X“ oder ohne Vorsilbe) werden einmalig umbenannt. Gibt die Zahl der geänderten Namen zurück.
+    /// </summary>
+    public static int StrataNamenAnpassen()
+    {
+        if (!File.Exists(Pfade.SwapConfig)) return 0;
+        var strata = Modelle().Where(m => m.Art == "Strata").Select(m => m.Id).ToHashSet();
+        if (strata.Count == 0) return 0;
+        var zeilen = File.ReadAllLines(Pfade.SwapConfig).ToList();
+        int geaendert = 0;
+        foreach (string id in strata)
+        {
+            int k = KopfZeile(zeilen, id);
+            if (k < 0) continue;
+            int ende = BlockEnde(zeilen.ToArray(), k);
+            for (int i = k + 1; i < ende; i++)
+            {
+                Match n = Regex.Match(zeilen[i], @"^(    name:\s*)(""?)(.*?)\2(\s*#.*)?$");
+                if (!n.Success) continue;
+                string name = n.Groups[3].Value.Trim();
+                if (name.StartsWith("(Strata)", StringComparison.Ordinal)) break;
+                name = "(Strata) " + Regex.Replace(name, @"^Strata\s+", "");
+                zeilen[i] = n.Groups[1].Value + name + n.Groups[4].Value;
+                geaendert++;
+                break;
+            }
+        }
+        if (geaendert > 0) Speichern(zeilen);
+        return geaendert;
+    }
+
 /// <summary>Sicherungen von config.yaml – in Data\Backup\config (nie im Repo: config.yaml kann den API-Key enthalten).</summary>
     public static string SicherungsOrdner => Path.Combine(Pfade.Root, "Data", "Backup", "config");
 

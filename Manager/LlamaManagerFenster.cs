@@ -44,7 +44,7 @@ internal sealed class LlamaManagerFenster : FensterBasis
     private readonly FlowLayoutPanel faehigkeiten;
     private readonly LinkLabel herkunftLink;
     private readonly Panel einstellungsBereich, vramBereich;
-    private readonly TextBox name, weitere;
+    private readonly TextBox name, weitere, idFeld;
     private readonly ComboBox ort, kontext, cacheTyp, flash, mmproj;
     private readonly NumericUpDown schichten, cpuMoe, threads, ttl;
     private readonly Label schichtenHinweis, kontextHinweis, moeHinweis;
@@ -187,6 +187,13 @@ internal sealed class LlamaManagerFenster : FensterBasis
             return l;
         }
         Reihe("Name", name);
+        idFeld = Eingabe("", S(240));
+        idFeld.ReadOnly = true;
+        idFeld.ForeColor = Farben.Gedimmt;
+        var idKopieren = FeldKnopf("Kopieren", idFeld);
+        idKopieren.Click += (_, _) => { if (idFeld.Text.Length > 0 && !idFeld.Text.StartsWith('(')) Clipboard.SetText(idFeld.Text); };
+        tipps.SetToolTip(idFeld, "Unter dieser ID sprechen VS Code, der Chat und andere Programme das Modell an (Feld „model“ der API). Der Name ist nur die Anzeige – Umbenennen ändert die ID nicht.");
+        Reihe("ID (für die API)", idFeld, idKopieren);
         Reihe("Läuft auf", ort);
         Reihe("GPU-Schichten", schichten, schichtenHinweis);
         moeBeschriftung = Reihe("MoE-Experten im RAM", cpuMoe, moeHinweis);
@@ -602,6 +609,7 @@ internal sealed class LlamaManagerFenster : FensterBasis
                 info = mp.Info;
                 herkunft = mp.Herkunft;
                 titel.Text = mp.Name;
+                idFeld.Text = mp.Modell.Id;
                 string datei = Path.GetFileName(mp.E.ModellDatei);
                 unterzeile.Text = $"{mp.Modell.Id}  ·  {datei}" + (info != null ? $"  ·  {Gb(info.Gesamt)}" : "");
                 LaeuftAnzeigen(mp);
@@ -618,6 +626,7 @@ internal sealed class LlamaManagerFenster : FensterBasis
                 if (info?.KontextTrainiert is > 0 and < 32768) bearbeitet.Kontext = info.KontextTrainiert;
                 if (info != null && Budget > 0) Einpassen(bearbeitet, info, MmprojGroesse(bearbeitet));
                 titel.Text = bearbeitet.Name;
+                idFeld.Text = "(wird beim Eintragen vergeben: " + ConfigDatei.FreieId(LlamaModelle.IdVorschlag(d.Datei), ConfigDatei.ModellIds(File.ReadAllLines(Pfade.SwapConfig))) + ")";
                 unterzeile.Text = $"{d.Datei}  ·  {Gb(d.Groesse)}  ·  noch nicht in config.yaml";
                 laeuftText.Text = "";
                 speichern.Text = "Eintragen";
@@ -860,7 +869,7 @@ internal sealed class LlamaManagerFenster : FensterBasis
         if (e.MmprojPfad != null && e.MmprojDatei is string mf2 && File.Exists(mf2) && Gguf.Lesen(mf2) is { HatBild: false } mmi)
             w.Add(mmi.HatAudio ? "Die gewählte mmproj-Datei kann nur Audio, keine Bilder." : "Die gewählte mmproj-Datei ist kein Bild-Encoder.");
         if (e.MmprojPfad != null && e.MmprojDatei is string mf3 && AktuelleInfo is GgufInfo inf && Gguf.Lesen(mf3) is GgufInfo mmInf
-            && mmInf.Name != null && inf.Name != null && !NamenAehnlich(inf.Name, mmInf.Name))
+            && mmInf.Name is { Length: >= 4 } && inf.Name != null && !NamenAehnlich(inf.Name, mmInf.Name))
             w.Add($"Die mmproj-Datei („{mmInf.Name}“) gehört evtl. zu einem anderen Modell als „{inf.Name}“ – dann versteht es Bilder falsch oder lädt nicht.");
         Warnen(w.Count > 0 ? string.Join("\n", w) : null, farbe);
     }

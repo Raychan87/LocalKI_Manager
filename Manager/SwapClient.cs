@@ -13,7 +13,7 @@ internal sealed record LaufendesModell(string Id, string Status, string? Proxy, 
     public string Anzeigename => !string.IsNullOrWhiteSpace(Name) ? Name! : Id switch
     {
         "comfyui_auto" => "ComfyUI",
-        "unsloth-ud-iq4_xs-v31" => "Strata (Qwen3.8 Flash Next)",
+        "unsloth-ud-iq4_xs-v31" => "(Strata) Qwen3.8 Flash Next",
         _ => Id,
     };
 

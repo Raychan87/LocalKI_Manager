@@ -60,6 +60,8 @@ internal sealed class TrayApp : ApplicationContext
         menue.Items.Add(Punkt("Strata-Modelle verwalten …", async (_, _) => await StrataVerwaltenAsync()));
         menue.Items.Add(Punkt("llama.cpp-Modelle verwalten …", (_, _) => LlamaModelleVerwalten()));
         menue.Items.Add(Punkt("Bilder & Rezepte verwalten …", async (_, _) => await BilderVerwaltenAsync()));
+        menue.Items.Add(Punkt("Zugangsschlüssel (Civitai, Hugging Face) …", (_, _) => ZugaengeOeffnen()));
+        menue.Items.Add(Punkt("API-Key in die Zwischenablage", (_, _) => KeyKopieren()));
         menue.Items.Add(Punkt("Verknüpfung auf den Desktop", (_, _) => Desktop()));
         autostartPunkt = Punkt("Mit Windows starten", (_, _) => AutostartUmschalten());
         autostartPunkt.Checked = Autostart.Aktiv;
@@ -542,6 +544,28 @@ internal sealed class TrayApp : ApplicationContext
         Hinweis(SwapClient.ProzessLaeuft() ? "Bild-MCP wird neu gestartet …" : "Bild-MCP startet, sobald llama-swap läuft.",
                 ToolTipIcon.Info);
         _ = AktualisierenAsync();
+    }
+
+    private ZugaengeDialog? zugaenge;
+
+    private void ZugaengeOeffnen()
+    {
+        if (zugaenge is { IsDisposed: false }) { zugaenge.Activate(); return; }
+        zugaenge = new ZugaengeDialog(basis, swap.Key);
+        zugaenge.FormClosed += (_, _) => zugaenge = null;
+        zugaenge.Show();
+    }
+
+    /// <summary>API-Key von llama-swap (LLAMA_SWAP_KEY) kopieren – für VS Code, den Chat auf dem Notebook usw.</summary>
+    private void KeyKopieren()
+    {
+        if (swap.Key.Length == 0) { Hinweis("Es ist kein API-Key gesetzt.", ToolTipIcon.Warning); return; }
+        try
+        {
+            Clipboard.SetText(swap.Key);
+            Hinweis("API-Key in der Zwischenablage.", ToolTipIcon.Info);
+        }
+        catch (Exception ex) { Hinweis("Kopieren ging nicht: " + ex.Message, ToolTipIcon.Error); }
     }
 
     private void Desktop()

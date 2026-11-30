@@ -27,12 +27,27 @@ internal static class LlamaModelle
 
     private static HttpClient Erzeugen()
     {
-        var h = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        var h = new HttpClient(new TokenHandler(new SocketsHttpHandler())) { Timeout = Timeout.InfiniteTimeSpan };
         h.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Local_KI_Manager", "1.0"));
-        // Für Modelle mit Zugangsbeschränkung: Token aus HF_TOKEN (wie bei llama.cpp)
-        string? token = Environment.GetEnvironmentVariable("HF_TOKEN") ?? Environment.GetEnvironmentVariable("HF_TOKEN", EnvironmentVariableTarget.User);
-        if (!string.IsNullOrWhiteSpace(token)) h.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Trim());
         return h;
+    }
+
+    /// <summary>
+    /// Anmeldung je Dienst, bei jeder Anfrage frisch gelesen (im Manager geänderte Schlüssel gelten sofort):
+    /// huggingface.co bekommt HF_TOKEN, civitai.com CIVITAI_TOKEN – nie ein Token an einen anderen Server.
+    /// </summary>
+    private sealed class TokenHandler : DelegatingHandler
+    {
+        public TokenHandler(HttpMessageHandler innen) : base(innen) { }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
+        {
+            string host = r.RequestUri?.Host ?? "";
+            string? token = host.EndsWith("huggingface.co", StringComparison.OrdinalIgnoreCase) ? ZugaengeDialog.Lesen("HF_TOKEN")
+                          : host.EndsWith("civitai.com", StringComparison.OrdinalIgnoreCase) ? ZugaengeDialog.Lesen("CIVITAI_TOKEN") : null;
+            if (token != null && r.Headers.Authorization == null) r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            return base.SendAsync(r, ct);
+        }
     }
 
     /// <summary>"unsloth/Qwen3-8B-GGUF" oder eine huggingface.co-Adresse → "besitzer/repo".</summary>

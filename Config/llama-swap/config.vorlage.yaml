@@ -22,7 +22,7 @@ macros:
 models:
   # Text/Code: Name = Modell-ID aus Copilot (chatLanguageModels.json)
   unsloth-ud-iq4_xs-v31:
-    name: Strata Qwen3.8 Flash Next
+    name: (Strata) Qwen3.8 Flash Next
     metadata:              # fuer den Local KI Chat: Bilder per Strata (Preset Q4: vision cpu)
       bilder: true
     cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${PORT} -Preset Q4
@@ -45,7 +45,7 @@ models:
 
   # Text/Code mit Bildern: Inkling 2 Mini (Strata-Preset Inkling2Mini, 64K Kontext, passt ganz in die GPU)
   inkling-2-mini:
-    name: Strata Inkling 2 Mini
+    name: (Strata) Inkling 2 Mini
     metadata:              # fuer den Local KI Chat: versteht Bilder (Preset Inkling2Mini: vision on)
       bilder: true
     cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${PORT} -Preset Inkling2Mini -Context 64k -Set none -Drafting dflash2

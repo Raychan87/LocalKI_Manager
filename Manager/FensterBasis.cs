@@ -92,6 +92,32 @@ internal abstract class FensterBasis : Form
         return b;
     }
 
+    /// <summary>Knopf in Höhe eines Eingabefelds (z. B. „Kopieren“ neben einem Textfeld).</summary>
+    protected static Button FeldKnopf(string text, TextBox feld)
+    {
+        var b = Knopf(text, Farben.Flaeche);
+        b.AutoSize = false;
+        b.Padding = Padding.Empty;
+        b.TextAlign = ContentAlignment.MiddleCenter;
+        // Größe erst, wenn Feld und Knopf ihre endgültige Schrift haben (geerbt vom Fenster)
+        bool setzt = false;
+        void Anpassen()
+        {
+            if (setzt) return;
+            setzt = true;
+            // etwas kleinere Schrift, damit der Text in die Höhe des Eingabefelds passt
+            b.Font = new Font(feld.Font.FontFamily, feld.Font.Size * 0.9f);
+            b.Height = feld.Height + 2;
+            b.Width = TextRenderer.MeasureText(text, b.Font).Width + 24;
+            b.Margin = new Padding(b.Margin.Left, Math.Max(0, (feld.Height - b.Height) / 2), 0, 0);
+            setzt = false;
+        }
+        Anpassen();
+        feld.SizeChanged += (_, _) => Anpassen();
+        feld.FontChanged += (_, _) => Anpassen();
+        return b;
+    }
+
     protected Label Chip(string text, Color farbe, string? tipp = null)
     {
         var l = new Label

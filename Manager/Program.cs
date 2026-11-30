@@ -19,6 +19,7 @@ internal static class Program
         Einrichtung.OrdnerAnlegen();
         Einrichtung.PfadAuffrischen();
         Einrichtung.ConfigAnlegen();
+        try { ConfigDatei.StrataNamenAnpassen(); } catch { }   // „(Strata) …“ vor den Namen
         string? neuerKey = Einrichtung.KeySicherstellen();
         Application.Run(new TrayApp(zeigen, neuerKey));
         GC.KeepAlive(mutex);

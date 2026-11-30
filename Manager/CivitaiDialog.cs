@@ -49,7 +49,10 @@ internal sealed class CivitaiDialog : FensterBasis
         sortierung = Auswahl(S(160), "Meiste Downloads", "Am besten bewertet", "Neueste");
         nsfw = new CheckBox { Text = "NSFW zeigen", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(10), S(4), 0, 0) };
         suchen = Knopf("Suchen", Farben.AkzentDunkel);
-        var zeile = Zeile(suche, art, familie, sortierung, suchen, nsfw);
+        var schluessel = Knopf("API-Key …", Farben.Flaeche);
+        tipps.SetToolTip(schluessel, "Civitai-API-Key setzen (kostenlos) – für LoRAs, die nur angemeldet geladen werden dürfen");
+        schluessel.Click += (_, _) => { using var z = new ZugaengeDialog(Icon!, ""); z.ShowDialog(this); };
+        var zeile = Zeile(suche, art, familie, sortierung, suchen, nsfw, schluessel);
         zeile.Dock = DockStyle.Top;
         zeile.Margin = new Padding(0);
 
@@ -328,7 +331,7 @@ internal sealed class CivitaiDialog : FensterBasis
         catch (OperationCanceledException) { Melden("Abgebrochen.", Farben.Rot); }
         catch (Exception ex)
         {
-            Melden(ex.Message + (ex.Message.Contains("Anmeldung") ? "  →  Kostenlosen API-Key auf civitai.com (Konto → Einstellungen → API Keys) als Umgebungsvariable CIVITAI_TOKEN setzen." : ""), Farben.Rot);
+            Melden(ex.Message + (ex.Message.Contains("Anmeldung") ? "  →  Oben „API-Key …“: kostenlosen Civitai-Key eintragen, dann noch einmal laden." : ""), Farben.Rot);
         }
         finally
         {

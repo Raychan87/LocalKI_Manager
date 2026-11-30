@@ -109,7 +109,7 @@ internal static class Strata
             bloecke.Add((id, new List<string>
             {
                 $"  {id}:   # Strata-Preset {p.Name}" + (beschreibung.Length > 0 ? $" ({beschreibung})" : "") + $", übernommen am {DateTime.Now:dd.MM.yyyy}",
-                $"    name: Strata {p.Name}",
+                $"    name: (Strata) {p.Name}",
                 $"    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${{PORT}} -Preset \"{p.Name}\" -Context {kontext} -Set none",
                 "    cmdStop: strata launch --stop",
                 "    proxy: http://127.0.0.1:${PORT}",

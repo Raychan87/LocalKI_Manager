@@ -492,7 +492,7 @@ internal sealed class HauptFenster : Form
                 galerie.Insert(0, new JsonObject
                 {
                     ["url"] = ChatAblauf.Url(b.Datei), ["original"] = b.Original, ["werkzeug"] = werkzeug,
-                    ["prompt"] = args["prompt"]?.ToString(), ["zeit"] = DateTime.Now.ToString("o"),
+                    ["prompt"] = args["prompt"]?.ToString(), ["zeit"] = DateTime.Now.ToString("o"), ["info"] = e.Text,
                 });
             File.WriteAllText(GalerieDatei, galerie.ToJsonString());
             Senden(new JsonObject
