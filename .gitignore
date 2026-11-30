@@ -40,6 +40,8 @@
 /ComfyUI-MCP/figuren/_beispiel/*
 !/ComfyUI-MCP/figuren/_beispiel/figur.json
 /ComfyUI-MCP/figuren/Quellen.txt
+# Extras (Stil-, Kleidungs-, Pose-LoRAs …) sind privat wie die Figuren
+/ComfyUI-MCP/extras/
 
 # ---- Konfiguration: config.yaml enthält den API-Key -> nur die Vorlage
 # config.aktiv.yaml erzeugt der Manager (Modelle fehlender Teile ausgeblendet)

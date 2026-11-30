@@ -13,13 +13,14 @@ namespace LokalKI.Tray;
 /// </summary>
 internal sealed class BilderFenster : FensterBasis
 {
-    private enum Ansicht { Rezepte, Modelle, Figuren }
+    private enum Ansicht { Rezepte, Modelle, Figuren, Extras }
 
     private abstract class Punkt { }
     private sealed class Kopf : Punkt { public string Text = ""; }
     private sealed class RezeptPunkt : Punkt { public BvRezept R = null!; }
     private sealed class DateiPunkt : Punkt { public BvDatei D = null!; }
     private sealed class FigurPunkt : Punkt { public BvFigur F = null!; }
+    private sealed class ExtraPunkt : Punkt { public BvExtra X = null!; }
 
     /// <summary>Ein Eintrag der Lade-Warteschlange (Download, Verschieben, Prüfen).</summary>
     private sealed record Auftrag(string Text, Func<IProgress<(long Gelesen, long Gesamt)>, CancellationToken, Task> Arbeit, bool Neu = true);
@@ -29,7 +30,7 @@ internal sealed class BilderFenster : FensterBasis
     private Ansicht ansicht = Ansicht.Rezepte;
 
     // links
-    private readonly Button[] reiter = new Button[3];
+    private readonly Button[] reiter = new Button[4];
     private readonly TextBox filter;
     private readonly ListBox liste;
     private readonly Button linksA, linksB;
@@ -42,7 +43,11 @@ internal sealed class BilderFenster : FensterBasis
     private readonly FlowLayoutPanel rChips;
     private readonly TextBox rHinweis;
     private readonly ListBox rDateien;
-    private readonly Button rFehlendeLaden, rSpeichern, rVerwerfen, rOrdner, rRezeptwerte;
+    private readonly Button rFehlendeLaden, rSpeichern, rVerwerfen, rOrdner, rRezeptwerte, rKopieren, rEntfernen, rStilDazu;
+    private readonly FlowLayoutPanel rStile;
+    private readonly ComboBox rStilNeu, rStandardStil;
+    private readonly Label rStilHinweis, rStileRezept;
+    private List<(string Name, string Extra)> eigeneStile = new();
     private readonly CheckBox rAn, rStandard;
     private readonly TableLayoutPanel rSampler;
     private readonly List<(BvSampler S, string Feld, Control C)> samplerFelder = new();
@@ -64,6 +69,15 @@ internal sealed class BilderFenster : FensterBasis
     private readonly PictureBox fBild;
     private readonly Button fSpeichern, fVerwerfen, fOrdner, fEntfernen;
     private readonly List<(BvLora L, NumericUpDown Staerke, TextBox Trigger, TextBox Quelle)> loraFelder = new();
+
+    // Extra
+    private readonly TableLayoutPanel extraPanel;
+    private readonly Label xTitel, xUnter, xStatus;
+    private readonly TextBox xAnzeige, xBeschreibung, xTags;
+    private readonly ComboBox xArt;
+    private readonly FlowLayoutPanel xLoras;
+    private readonly Button xSpeichern, xVerwerfen, xOrdner, xEntfernen;
+    private readonly List<(BvLora L, NumericUpDown Staerke, TextBox Trigger, TextBox Quelle)> extraFelder = new();
 
     // Lade-Leiste
     private readonly Panel ladeLeiste;
@@ -94,14 +108,16 @@ internal sealed class BilderFenster : FensterBasis
         // ---------------- links: Reiter, Suche, Liste, zwei Knöpfe
         var links = new Panel { Dock = DockStyle.Left, Width = S(380), Padding = new Padding(S(12), S(4), S(6), S(12)) };
         var reiterLeiste = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(46), ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 0, 0, S(8)) };
-        string[] namen = { "Rezepte", "Modelle", "Figuren" };
-        for (int i = 0; i < 3; i++)
+        string[] namen = { "Rezepte", "Modelle", "Figuren", "Extras" };
+        reiterLeiste.ColumnCount = 4;
+        for (int i = 0; i < 4; i++)
         {
-            reiterLeiste.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 33.3f));
+            reiterLeiste.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
             var b = Knopf(namen[i], Farben.Flaeche);
             b.AutoSize = false;
             b.Dock = DockStyle.Fill;
-            b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == 2 ? 0 : S(3), 0);
+            b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == 3 ? 0 : S(3), 0);
+            b.Padding = Padding.Empty;
             int nr = i;
             b.Click += (_, _) => AnsichtWechseln((Ansicht)nr);
             reiter[i] = b;
@@ -150,13 +166,31 @@ internal sealed class BilderFenster : FensterBasis
         tipps.SetToolTip(rDateien, "Doppelklick: Datei im Reiter „Modelle“ zeigen");
         rDateienInfo = Gedimmt("");
         rFehlendeLaden = Knopf("Fehlende laden", Farben.AkzentDunkel);
-        var rLinks = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0, 0, S(18), 0) };
+        rStile = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, S(4), 0, 0) };
+        rStilNeu = Auswahl(S(210));
+        rStilNeu.DropDownWidth = S(360);
+        rStilDazu = Knopf("+ Stil", Farben.Flaeche);
+        tipps.SetToolTip(rStilDazu, "Stil-Extra (LoRA) diesem Rezept hinzufügen – die KI kann ihn dann mit dem Parameter stil wählen");
+        rStandardStil = Auswahl(S(210));
+        tipps.SetToolTip(rStandardStil, "Dieser Stil wird immer genommen, wenn im Chat kein anderer genannt wird");
+        rStilHinweis = Gedimmt("");
+        rStileRezept = Gedimmt("");
+        var rStilBlock = Spalte();
+        rStilBlock.Controls.AddRange(new Control[]
+        {
+            Abschnitt("Stile"), rStileRezept, rStile, Zeile(rStilNeu, rStilDazu),
+            Zeile(new Label { Text = "Standard-Stil", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(0, S(5), S(8), 0) }, rStandardStil),
+            rStilHinweis,
+        });
+        var rLinks = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, S(18), 0) };
         rLinks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rLinks.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        rLinks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rLinks.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rLinks.Controls.Add(Abschnitt("Modelldateien"), 0, 0);
         rLinks.Controls.Add(rDateien, 0, 1);
         rLinks.Controls.Add(Zeile(rDateienInfo, rFehlendeLaden), 0, 2);
+        rLinks.Controls.Add(rStilBlock, 0, 3);
 
         rAn = Haken("Eingeschaltet – der Bild-MCP bietet das Rezept an");
         rStandard = Haken("Standard im Bereich");
@@ -195,8 +229,11 @@ internal sealed class BilderFenster : FensterBasis
         rSpeichern = Knopf("Speichern", Farben.AkzentDunkel);
         rVerwerfen = Knopf("Verwerfen", Farben.Flaeche);
         rOrdner = Knopf("Rezept-Ordner öffnen", Farben.Flaeche);
+        rKopieren = Knopf("Kopieren …", Farben.Flaeche);
+        tipps.SetToolTip(rKopieren, "Eigenes Rezept auf Basis von diesem anlegen (z. B. mit festem Stil oder anderen Sampler-Werten)");
+        rEntfernen = Knopf("Entfernen …", Farben.Rot);
         rStatus = StatusLabel();
-        rezeptPanel = Dreiteilig(rKopf, rMitte, Unten(rStatus, rSpeichern, rVerwerfen, rOrdner));
+        rezeptPanel = Dreiteilig(rKopf, rMitte, Unten(rStatus, rSpeichern, rVerwerfen, rKopieren, rOrdner, rEntfernen));
 
         // ================= Datei =================
         dTitel = Titel();
@@ -275,6 +312,43 @@ internal sealed class BilderFenster : FensterBasis
         fStatus = StatusLabel();
         figurPanel = Dreiteilig(fKopf, fMitte, Unten(fStatus, fSpeichern, fVerwerfen, fOrdner, fEntfernen));
 
+        // ================= Extra =================
+        xTitel = Titel();
+        xUnter = Gedimmt("");
+        var xKopf = Spalte();
+        xKopf.Controls.AddRange(new Control[] { xTitel, xUnter });
+        xAnzeige = Eingabe("Anzeigename", S(420));
+        xArt = Auswahl(S(200));
+        xBeschreibung = Mehrzeilig("Wofür? Hilft der KI beim Auswählen, z. B. „französisches Dienstmädchenkleid mit Rüschen“", 2);
+        xTags = Eingabe("Tags für Familien ohne passende LoRA (leer = dann Fehlermeldung an die KI)", S(420));
+        var xTabelle = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(4), 0, 0) };
+        xTabelle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        xTabelle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        int xr = 0;
+        void XReihe(string t, Control c)
+        {
+            xTabelle.Controls.Add(new Label { Text = t, AutoSize = true, ForeColor = Farben.Gedimmt, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(0, S(6), S(14), S(3)) }, 0, xr);
+            c.Margin = new Padding(0, S(3), 0, S(3));
+            xTabelle.Controls.Add(c, 1, xr++);
+        }
+        XReihe("Anzeigename", xAnzeige);
+        XReihe("Art", xArt);
+        XReihe("Beschreibung", xBeschreibung);
+        XReihe("Ersatz-Tags", xTags);
+        xLoras = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        var xMitte = Spalte();
+        xMitte.Controls.AddRange(new Control[]
+        {
+            Abschnitt("Extra"), xTabelle, Abschnitt("LoRAs je Modell-Familie"), xLoras,
+            Gedimmt("Im Chat: Parameter extras (z. B. „extras: french_maid_dress“). Bei Figuren auch als Outfit: „maid: extra:french_maid_dress, white thighhighs“."),
+        });
+        xSpeichern = Knopf("Speichern", Farben.AkzentDunkel);
+        xVerwerfen = Knopf("Verwerfen", Farben.Flaeche);
+        xOrdner = Knopf("Extra-Ordner öffnen", Farben.Flaeche);
+        xEntfernen = Knopf("Entfernen …", Farben.Rot);
+        xStatus = StatusLabel();
+        extraPanel = Dreiteilig(xKopf, xMitte, Unten(xStatus, xSpeichern, xVerwerfen, xOrdner, xEntfernen));
+
         // ================= Lade-Leiste (unten, nur während eines Auftrags) =================
         ladeLeiste = new Panel { Dock = DockStyle.Bottom, Height = S(44), Padding = new Padding(S(16), S(6), S(16), S(8)), Visible = false, BackColor = Farben.Flaeche };
         ladeText = new Label { Dock = DockStyle.Top, AutoSize = false, Height = S(20), ForeColor = Farben.Text };
@@ -289,7 +363,7 @@ internal sealed class BilderFenster : FensterBasis
         ladeLeiste.Controls.Add(ladeInnen);
         ladeLeiste.Controls.Add(ladeStopp);
 
-        foreach (Control c in new Control[] { rezeptPanel, dateiPanel, figurPanel }) { c.Visible = false; rechts.Controls.Add(c); }
+        foreach (Control c in new Control[] { rezeptPanel, dateiPanel, figurPanel, extraPanel }) { c.Visible = false; rechts.Controls.Add(c); }
         Controls.Add(rechts);
         Controls.Add(links);
         Controls.Add(oben);
@@ -318,6 +392,7 @@ internal sealed class BilderFenster : FensterBasis
         {
             if (dNutzer.SelectedItem is BvRezept r) Springen(Ansicht.Rezepte, r.Name);
             else if (dNutzer.SelectedItem is BvFigur f) Springen(Ansicht.Figuren, f.Name);
+            else if (dNutzer.SelectedItem is BvExtra x) Springen(Ansicht.Extras, x.Name);
         };
         dSeite.LinkClicked += (_, _) => { if (dSeite.Tag is string u) Oeffnen(u); };
         dLaden.Click += (_, _) => { if (aktuell is DateiPunkt dp) FehlendeLaden(new[] { dp.D }); };
@@ -331,6 +406,18 @@ internal sealed class BilderFenster : FensterBasis
         fVerwerfen.Click += (_, _) => { if (aktuell != null) Anzeigen(aktuell); };
         fOrdner.Click += (_, _) => { if (aktuell is FigurPunkt fp) ImExplorer(fp.F.Ordner); };
         fEntfernen.Click += async (_, _) => await FigurEntfernenAsync();
+
+        foreach (Control c in new Control[] { xAnzeige, xBeschreibung, xTags }) c.TextChanged += (_, _) => Geaendert();
+        xArt.SelectedIndexChanged += (_, _) => Geaendert();
+        xSpeichern.Click += async (_, _) => await ExtraSpeichernAsync();
+        xVerwerfen.Click += (_, _) => { if (aktuell != null) Anzeigen(aktuell); };
+        xOrdner.Click += (_, _) => { if (aktuell is ExtraPunkt xp) ImExplorer(xp.X.Ordner); };
+        xEntfernen.Click += async (_, _) => await ExtraEntfernenAsync();
+
+        rStilDazu.Click += (_, _) => StilHinzufuegen();
+        rStandardStil.SelectedIndexChanged += (_, _) => Geaendert();
+        rKopieren.Click += async (_, _) => await RezeptKopierenAsync();
+        rEntfernen.Click += async (_, _) => await RezeptEntfernenAsync();
 
         ladeStopp.Click += (_, _) => { warteschlange.Clear(); laeuft?.Cancel(); };
         rechts.SizeChanged += (_, _) => BreitenAnpassen();
@@ -394,6 +481,10 @@ internal sealed class BilderFenster : FensterBasis
         foreach (Control c in new Control[] { rChips, rWofuer, rFehltZusatz, rStatus, dChips, dStatus, fStatus })
             c.MaximumSize = new Size(w, 0);
         dQuelle.MaximumSize = new Size(Math.Max(S(250), w * 45 / 100 - S(10)), 0);
+        int links = Math.Max(S(250), w * 38 / 100 - S(24));   // linke Spalte des Rezepts (38 %, Abstand rechts)
+        rStile.MaximumSize = new Size(links, 0);
+        rStileRezept.MaximumSize = new Size(links, 0);
+        rStilHinweis.MaximumSize = new Size(links, 0);
     }
 
     private void Melden(Label l, string text, Color farbe)
@@ -423,14 +514,14 @@ internal sealed class BilderFenster : FensterBasis
 
     private static string? Schluessel(Punkt? p) => p switch
     {
-        RezeptPunkt r => r.R.Name, DateiPunkt d => d.D.Schluessel, FigurPunkt f => f.F.Name, _ => null,
+        RezeptPunkt r => r.R.Name, DateiPunkt d => d.D.Schluessel, FigurPunkt f => f.F.Name, ExtraPunkt x => "x:" + x.X.Name, _ => null,
     };
 
     private void AnsichtWechseln(Ansicht a, bool fuellen = true)
     {
         if (fuellen && !VerwerfenOk()) return;
         ansicht = a;
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < 4; i++)
         {
             reiter[i].BackColor = i == (int)a ? Farben.AkzentDunkel : Farben.Flaeche;
             reiter[i].FlatAppearance.BorderColor = i == (int)a ? Farben.Akzent : Farben.Linie;
@@ -439,7 +530,8 @@ internal sealed class BilderFenster : FensterBasis
         {
             Ansicht.Rezepte => ("Alle fehlenden laden", "Rezepte-Ordner"),
             Ansicht.Modelle => ("+ Von Adresse …", "+ Datei …"),
-            _ => ("+ LoRA einrichten …", "Figuren-Ordner"),
+            Ansicht.Figuren => ("+ Von Civitai …", "+ LoRA-Datei …"),
+            _ => ("+ Von Civitai …", "Extras-Ordner"),
         };
         filter.Text = "";
         geaendert = false;
@@ -470,8 +562,16 @@ internal sealed class BilderFenster : FensterBasis
                 }
                 linksA.Enabled = laeuft == null;
                 break;
-            default:
+            case Ansicht.Figuren:
                 punkte.AddRange(daten.Figuren.Where(x => Passt(x.Name, x.Anzeige)).Select(x => new FigurPunkt { F = x }));
+                linksA.Enabled = true;
+                break;
+            default:
+                foreach (var g in daten.Extras.Where(x => Passt(x.Name, x.Anzeige, x.Art)).GroupBy(x => x.Art).OrderBy(g => g.Key))
+                {
+                    punkte.Add(new Kopf { Text = $"{(daten.ExtraArten.GetValueOrDefault(g.Key) ?? g.Key).ToUpperInvariant()}  ·  {g.Count()}" });
+                    punkte.AddRange(g.OrderBy(x => x.Anzeige).Select(x => new ExtraPunkt { X = x }));
+                }
                 linksA.Enabled = true;
                 break;
         }
@@ -485,7 +585,7 @@ internal sealed class BilderFenster : FensterBasis
         letzteAuswahl = -1;
         wechselt = false;
         if (i >= 0) liste.SelectedIndex = i;
-        else { aktuell = null; foreach (Control c in new Control[] { rezeptPanel, dateiPanel, figurPanel }) c.Visible = false; }
+        else { aktuell = null; foreach (Control c in new Control[] { rezeptPanel, dateiPanel, figurPanel, extraPanel }) c.Visible = false; }
     }
 
     private void Springen(Ansicht a, string schluessel)
@@ -538,7 +638,8 @@ internal sealed class BilderFenster : FensterBasis
                 string nutzung = !d.Vorhanden ? (d.Url != null ? "fehlt – Quelle bekannt" : "fehlt – keine Quelle")
                                : d.Intern ? "ComfyUI intern"
                                : d.Rezepte.Count > 0 ? $"{d.Rezepte.Count} Rezept{(d.Rezepte.Count == 1 ? "" : "e")}" + (d.Figuren.Count > 0 ? $" · Figur {string.Join(", ", d.Figuren)}" : "")
-                               : d.Figuren.Count > 0 ? "Figur " + string.Join(", ", d.Figuren) : "ungenutzt";
+                               : d.Figuren.Count > 0 ? "Figur " + string.Join(", ", d.Figuren)
+                               : d.Extras.Count > 0 ? "Extra " + string.Join(", ", d.Extras) : "ungenutzt";
                 string unter = d.Datei.Contains('/') ? d.Datei[..d.Datei.LastIndexOf('/')] + "/  ·  " : "";
                 Color punkt = !d.Vorhanden ? Farben.Rot : !d.Genutzt && !d.Intern ? Farben.Gelb : Color.Empty;
                 EintragZeichnen(e, gewaehlt, d.Name, unter + nutzung, d.Groesse > 0 ? Gb(d.Groesse) : "", d.Vorhanden ? Farben.Gedimmt : Farben.Rot, punkt);
@@ -549,6 +650,13 @@ internal sealed class BilderFenster : FensterBasis
                 bool fehlt = f.Loras.Any(l => !l.Vorhanden);
                 string z2 = f.Loras.Count == 0 ? "keine LoRA – nur Beschreibung" : string.Join(", ", f.Loras.Select(l => l.Familie)) + (fehlt ? "  ·  LoRA fehlt" : "");
                 EintragZeichnen(e, gewaehlt, f.Anzeige, z2, f.Name, Farben.Gedimmt, fehlt ? Farben.Rot : Color.Empty);
+                break;
+            }
+            case ExtraPunkt { X: var x }:
+            {
+                bool fehlt = x.Loras.Any(l => !l.Vorhanden);
+                string z2 = x.Loras.Count == 0 ? "keine LoRA" : string.Join(", ", x.Loras.Select(l => l.Familie)) + (fehlt ? "  ·  LoRA fehlt" : "");
+                EintragZeichnen(e, gewaehlt, x.Anzeige, z2, x.Name, Farben.Gedimmt, fehlt ? Farben.Rot : Color.Empty);
                 break;
             }
         }
@@ -565,16 +673,18 @@ internal sealed class BilderFenster : FensterBasis
             rezeptPanel.Visible = p is RezeptPunkt;
             dateiPanel.Visible = p is DateiPunkt;
             figurPanel.Visible = p is FigurPunkt;
+            extraPanel.Visible = p is ExtraPunkt;
             switch (p)
             {
                 case RezeptPunkt rp: RezeptAnzeigen(rp.R); break;
                 case DateiPunkt dp: DateiAnzeigen(dp.D); break;
                 case FigurPunkt fp: FigurAnzeigen(fp.F); break;
+                case ExtraPunkt xp: ExtraAnzeigen(xp.X); break;
             }
         }
         finally { fuellt = false; }
         geaendert = false;
-        rSpeichern.Enabled = rVerwerfen.Enabled = fSpeichern.Enabled = fVerwerfen.Enabled = false;
+        rSpeichern.Enabled = rVerwerfen.Enabled = fSpeichern.Enabled = fVerwerfen.Enabled = xSpeichern.Enabled = xVerwerfen.Enabled = false;
         BreitenAnpassen();
         MarkierungAufheben(rechts);
     }
@@ -583,7 +693,7 @@ internal sealed class BilderFenster : FensterBasis
     {
         if (fuellt) return;
         geaendert = true;
-        rSpeichern.Enabled = rVerwerfen.Enabled = fSpeichern.Enabled = fVerwerfen.Enabled = true;
+        rSpeichern.Enabled = rVerwerfen.Enabled = fSpeichern.Enabled = fVerwerfen.Enabled = xSpeichern.Enabled = xVerwerfen.Enabled = true;
     }
 
     // ---------------------------------------------------------------- Rezept
@@ -619,6 +729,11 @@ internal sealed class BilderFenster : FensterBasis
         rStandard.Text = $"Standard im Bereich „{r.Bereich}“";
         rStandard.Checked = r.Standard;
         SamplerAufbauen(r);
+        eigeneStile = r.EigeneStile.Select(n => (n, n)).ToList();
+        StileAufbauen(r);
+        rStandardStil.SelectedIndex = r.StandardStil == r.StandardStilRezept ? 0
+            : r.StandardStil.Length == 0 ? 1 : Math.Max(0, rStandardStil.Items.IndexOf(r.StandardStil));
+        rEntfernen.Visible = r.Eigen;
         Melden(rStatus, "", Farben.Gedimmt);
     }
 
@@ -735,7 +850,10 @@ internal sealed class BilderFenster : FensterBasis
                 if (!Gleich(w, s.Werte[feld])) k[feld] = w;
             }
             bool? standard = rStandard.Checked == r.StandardRezept ? null : rStandard.Checked;
-            BildVerwaltung.AnpassungSpeichern(r.Name, !rAn.Checked, standard, knoten);
+            string? stdStil = rStandardStil.SelectedIndex switch { <= 0 => null, 1 => "", _ => rStandardStil.SelectedItem as string };
+            bool wieRezept = stdStil == null || stdStil == r.StandardStilRezept;
+            BildVerwaltung.AnpassungSpeichern(r.Name, !rAn.Checked, standard, knoten,
+                eigeneStile.Select(x => (x.Name, x.Extra, (double?)null)).ToList(), stdStil, wieRezept);
             if (rStandard.Checked && !r.Standard) BildVerwaltung.StandardExklusiv(daten, r);
             geaendert = false;
             bildMcpNeuStarten();
@@ -743,6 +861,150 @@ internal sealed class BilderFenster : FensterBasis
             Melden(rStatus, "Gespeichert in ComfyUI-MCP\\rezepte.lokal.json – der Bild-MCP ist neu gestartet (im Chat ggf. die Werkzeugliste neu laden).", Farben.Gruen);
         }
         catch (Exception ex) { Melden(rStatus, ex.Message, Farben.Rot); }
+    }
+
+    /// <summary>Stil-Chips (eigene mit ✕), Auswahl passender Stil-Extras, Standard-Stil.</summary>
+    private void StileAufbauen(BvRezept r)
+    {
+        bool war = fuellt;
+        fuellt = true;
+        try
+        {
+            rStile.Controls.Clear();
+            var eigene = eigeneStile.Select(x => x.Name).ToHashSet();
+            var ausRezept = r.Stile.Where(x => !eigene.Contains(x)).ToList();
+            rStileRezept.Text = ausRezept.Count > 0 ? "aus dem Rezept: " + string.Join(", ", ausRezept) : "aus dem Rezept: keine";
+            rStileRezept.Margin = new Padding(0, S(2), 0, S(2));
+            foreach (var (name, extra) in eigeneStile)
+            {
+                var c = Chip(name + "  ✕", Farben.Akzent, "Eigener Stil (Extra „" + extra + "“) – klicken zum Entfernen");
+                c.Cursor = Cursors.Hand;
+                string n = name;
+                c.Click += (_, _) => { eigeneStile.RemoveAll(x => x.Name == n); StileAufbauen(r); Geaendert(); };
+                rStile.Controls.Add(c);
+            }
+            rStile.Visible = rStile.Controls.Count > 0;
+
+            rStilNeu.Items.Clear();
+            foreach (BvExtra x in daten.Extras.Where(x => x.Art == "stil" && x.Loras.Any(l => l.Familie == r.Familie && l.Vorhanden) && !eigene.Contains(x.Name) && !r.Stile.Contains(x.Name)))
+                rStilNeu.Items.Add(new ExtraWahl(x));
+            rStilNeu.Parent!.Visible = rStilNeu.Items.Count > 0;
+            if (rStilNeu.Items.Count > 0) rStilNeu.SelectedIndex = 0;
+            rStilHinweis.Text = rStilNeu.Items.Count > 0 ? ""
+                : $"Keine (weiteren) Stil-Extras für {r.Familie}. Reiter „Extras“ → „+ Von Civitai …“ mit Art „Stil“.";
+
+            object? alt = rStandardStil.SelectedItem;
+            rStandardStil.Items.Clear();
+            rStandardStil.Items.Add(r.StandardStilRezept.Length > 0 ? $"wie im Rezept ({r.StandardStilRezept})" : "wie im Rezept (ohne)");
+            rStandardStil.Items.Add("ohne");
+            foreach (string st in r.Stile.Where(x => !eigene.Contains(x)).Concat(eigeneStile.Select(x => x.Name)).Distinct()) rStandardStil.Items.Add(st);
+            rStandardStil.SelectedIndex = alt != null && rStandardStil.Items.Contains(alt) ? rStandardStil.Items.IndexOf(alt) : 0;
+        }
+        finally { fuellt = war; }
+    }
+
+    private sealed record ExtraWahl(BvExtra X)
+    {
+        public override string ToString() => $"{X.Anzeige}  ({X.Name})";
+    }
+
+    private void StilHinzufuegen()
+    {
+        if (aktuell is not RezeptPunkt { R: var r } || rStilNeu.SelectedItem is not ExtraWahl w) return;
+        eigeneStile.Add((w.X.Name, w.X.Name));
+        StileAufbauen(r);
+        Geaendert();
+        Melden(rStatus, $"Stil „{w.X.Name}“ hinzugefügt – „Speichern“ übernimmt ihn. Im Chat: stil = {w.X.Name}, oder als Standard-Stil immer.", Farben.Gedimmt);
+    }
+
+    private async Task RezeptKopierenAsync()
+    {
+        if (aktuell is not RezeptPunkt { R: var r }) return;
+        if (geaendert) { Melden(rStatus, "Bitte erst speichern oder verwerfen – kopiert wird der gespeicherte Stand.", Farben.Gelb); return; }
+        string[] t = r.Name.Split('-');
+        string basis = t.Length >= 3 ? $"{t[0]}-{string.Join("-", t[1..^1])}_eigen-{t[^1]}" : r.Name + "-eigen";
+        string vorschlag = basis;
+        for (int i = 2; daten.Rezepte.Any(x => x.Name == vorschlag); i++) vorschlag = basis.Replace("_eigen", "_eigen" + i);
+        using var d = new KopierDialog(Icon!, vorschlag, r.Titel + " (eigen)", r.Wofuer, r.Sampler.Any(s => s.Lokal.Count > 0) || r.EigeneStile.Count > 0 || r.StandardStil != r.StandardStilRezept);
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        if (daten.Rezepte.Any(x => x.Name == d.RezeptName)) { Melden(rStatus, $"„{d.RezeptName}“ gibt es schon.", Farben.Rot); return; }
+        try
+        {
+            BildVerwaltung.RezeptKopieren(r, d.RezeptName, d.Titel, d.Wofuer, d.Anpassungen);
+            bildMcpNeuStarten();
+            await NeuLadenAsync(d.RezeptName);
+            Melden(rStatus, $"Eigenes Rezept „{d.RezeptName}“ angelegt (Ordner rezepte\\{d.RezeptName}). Der Bild-MCP bietet es im Bereich „{r.Bereich}“ an.", Farben.Gruen);
+        }
+        catch (Exception ex) { Melden(rStatus, ex.Message, Farben.Rot); }
+    }
+
+    private async Task RezeptEntfernenAsync()
+    {
+        if (aktuell is not RezeptPunkt { R: var r } || !r.Eigen) return;
+        if (MessageBox.Show(this, $"Eigenes Rezept „{r.Name}“ entfernen (Ordner in den Papierkorb)?", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+        try
+        {
+            InPapierkorb(r.Ordner);
+            BildVerwaltung.AnpassungSpeichern(r.Name, false, null, new(), new(), null, true);
+            geaendert = false;
+            bildMcpNeuStarten();
+            await NeuLadenAsync();
+        }
+        catch (Exception ex) { Melden(rStatus, ex.Message, Farben.Rot); }
+    }
+
+    /// <summary>Name, Titel und Zweck für ein kopiertes Rezept.</summary>
+    private sealed class KopierDialog : FensterBasis
+    {
+        private readonly TextBox name, titel, wofuer;
+        private readonly CheckBox anpassungen;
+        public string RezeptName => name.Text.Trim().ToLowerInvariant();
+        public string Titel => titel.Text.Trim();
+        public string Wofuer => wofuer.Text.Trim();
+        public bool Anpassungen => anpassungen.Checked;
+
+        public KopierDialog(Icon icon, string vorschlag, string t, string w, bool hatAnpassungen) : base("Rezept kopieren", icon)
+        {
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent;
+            AutoSize = true;
+            AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            Padding = new Padding(S(18));
+            name = Eingabe("modell-zweck-stufe", S(420));
+            name.Text = vorschlag;
+            titel = Eingabe("Titel", S(420));
+            titel.Text = t;
+            wofuer = Eingabe("Wofür? (sieht die KI bei der Auswahl)", S(560));
+            wofuer.Multiline = true;
+            wofuer.Height = wofuer.Font.Height * 3 + S(10);
+            wofuer.Text = w;
+            anpassungen = new CheckBox { Text = "Eigene Anpassungen (Sampler-Werte, Stile, Standard-Stil) fest übernehmen", AutoSize = true, Checked = hatAnpassungen, ForeColor = Farben.Text, Margin = new Padding(0, S(8), 0, 0) };
+            var fehler = new Label { AutoSize = true, ForeColor = Farben.Rot, Margin = new Padding(0, S(6), 0, 0) };
+            var ok = Knopf("Kopieren", Farben.AkzentDunkel);
+            var ab = Knopf("Abbrechen", Farben.Flaeche);
+            ok.Click += (_, _) =>
+            {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(RezeptName, @"^[a-z0-9][a-z0-9_]*(-[a-z0-9_]+){2,}$"))
+                { fehler.Text = "Name: modell-zweck-stufe, nur a–z, 0–9 und _ (z. B. illustrious-anime_iwamushi-normal)."; return; }
+                if (Titel.Length == 0) { fehler.Text = "Bitte einen Titel angeben."; return; }
+                DialogResult = DialogResult.OK;
+            };
+            ab.Click += (_, _) => DialogResult = DialogResult.Cancel;
+            CancelButton = ab;
+            Label L(string x) => new() { Text = x, AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(0, S(8), 0, S(2)) };
+            var s = Spalte();
+            s.Controls.AddRange(new Control[]
+            {
+                L("Name (Ordner, auch im Chat nutzbar)"), name, L("Titel"), titel, L("Wofür"), wofuer, anpassungen,
+                Gedimmt("Das neue Rezept liegt in ComfyUI-MCP\\rezepte und gehört zum selben Bereich. Es ist zunächst nicht Standard."),
+                fehler,
+            });
+            var k = Zeile(ok, ab);
+            k.Margin = new Padding(0, S(12), 0, 0);
+            s.Controls.Add(k);
+            Controls.Add(s);
+        }
     }
 
     private void RezeptDateiZeichnen(object? sender, DrawItemEventArgs e)
@@ -774,11 +1036,13 @@ internal sealed class BilderFenster : FensterBasis
         else if (!d.Genutzt) dChips.Controls.Add(Chip("von keinem Rezept genutzt", Farben.Gelb, "Kann gelöscht werden, wenn du es nicht selbst in ComfyUI brauchst"));
         if (d.Rezepte.Count > 0) dChips.Controls.Add(Chip($"{d.Rezepte.Count} Rezept{(d.Rezepte.Count == 1 ? "" : "e")}", Farben.Text));
         if (d.Figuren.Count > 0) dChips.Controls.Add(Chip("Figur-LoRA", Farben.Blau));
+        if (d.Extras.Count > 0) dChips.Controls.Add(Chip("Extra-LoRA", Farben.Blau));
         if (d.Lizenz != null) dChips.Controls.Add(Chip("Lizenz " + d.Lizenz, Farben.Gedimmt));
 
         dNutzer.Items.Clear();
         foreach (string n in d.Rezepte) if (daten.Rezepte.FirstOrDefault(r => r.Name == n) is BvRezept r) dNutzer.Items.Add(r);
         foreach (string n in d.Figuren) if (daten.Figuren.FirstOrDefault(f => f.Name == n) is BvFigur f) dNutzer.Items.Add(f);
+        foreach (string n in d.Extras) if (daten.Extras.FirstOrDefault(x => x.Name == n) is BvExtra x) dNutzer.Items.Add(x);
         if (dNutzer.Items.Count == 0) dNutzer.Items.Add(d.Intern ? "ComfyUI selbst" : "– niemand –");
 
         var q = new List<string>();
@@ -787,9 +1051,10 @@ internal sealed class BilderFenster : FensterBasis
         if (d.Lizenz != null) q.Add("Lizenz: " + d.Lizenz + " (Details auf der Seite)");
         if (q.Count == 0) q.Add("Keine Quelle in modelle.json bekannt – die Datei wurde von Hand oder über eine Adresse geladen.");
         dQuelle.Text = string.Join("\n\n", q);
-        dSeite.Visible = d.Seite != null;
-        dSeite.Text = "Seite öffnen: " + d.Seite;
-        dSeite.Tag = d.Seite;
+        string? seite = d.Seite == null ? null : CivitaiAdresse(d.Seite) ?? (d.Seite.StartsWith("http") ? d.Seite : null);
+        dSeite.Visible = seite != null;
+        dSeite.Text = "Seite öffnen: " + seite;
+        dSeite.Tag = seite;
 
         dLaden.Visible = !d.Vorhanden;
         dLaden.Enabled = d.Url != null && laeuft == null;
@@ -809,6 +1074,7 @@ internal sealed class BilderFenster : FensterBasis
         {
             BvRezept r => ("Rezept", $"{r.Titel}  ({r.Name})"),
             BvFigur f => ("Figur", f.Anzeige),
+            BvExtra x => ("Extra", $"{x.Anzeige}  ({daten.ExtraArten.GetValueOrDefault(x.Art) ?? x.Art})"),
             _ => ("", o.ToString() ?? ""),
         };
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
@@ -849,43 +1115,7 @@ internal sealed class BilderFenster : FensterBasis
         fBeschreibung.Text = j["beschreibung"]?.ToString() ?? "";
         fOutfits.Text = j["outfits"] is JsonObject o ? string.Join("\r\n", o.Select(x => $"{x.Key}: {x.Value}")) : "";
 
-        fLoras.Controls.Clear();
-        loraFelder.Clear();
-        foreach (BvLora l in f.Loras)
-        {
-            var kopf = new Label
-            {
-                Text = $"{l.Familie}   {(l.Vorhanden ? "✓" : "✗ fehlt:")} {l.Datei}", AutoSize = true, Margin = new Padding(0, S(8), 0, S(2)),
-                ForeColor = l.Vorhanden ? Farben.Text : Farben.Rot,
-            };
-            var st = Zahl(0, 3);
-            st.DecimalPlaces = 2;
-            st.Increment = 0.05m;
-            st.Width = S(70);
-            st.Value = (decimal)Math.Clamp(l.Staerke, 0, 3);
-            var tr = Eingabe("Auslösewörter", S(500));
-            tr.Text = l.Trigger;
-            var qu = Eingabe("Link zur Download-Seite, z. B. https://civitai.com/models/…", S(500));
-            qu.Text = l.Quelle;
-            var link = Link("");
-            void LinkSetzen()
-            {
-                string? url = CivitaiAdresse(qu.Text);
-                link.Text = url != null ? "Seite öffnen" : "Auf Civitai suchen";
-                link.Tag = url ?? "https://civitai.com/search/models?sortBy=models_v9&query=" + Uri.EscapeDataString(f.Anzeige.Split('(')[0].Trim());
-            }
-            LinkSetzen();
-            link.LinkClicked += (_, _) => { if (link.Tag is string u) Oeffnen(u); };
-            link.Margin = new Padding(S(10), S(4), 0, 0);
-            st.ValueChanged += (_, _) => Geaendert();
-            tr.TextChanged += (_, _) => Geaendert();
-            qu.TextChanged += (_, _) => { LinkSetzen(); Geaendert(); };
-            Label Beschr(string t) => new() { Text = t, AutoSize = true, ForeColor = Farben.Gedimmt, Width = S(70), AutoEllipsis = false, Margin = new Padding(0, S(4), S(8), 0) };
-            fLoras.Controls.Add(kopf);
-            fLoras.Controls.Add(Zeile(Beschr("Stärke"), st, new Label { Text = "Auslöser", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(12), S(4), S(8), 0) }, tr));
-            fLoras.Controls.Add(Zeile(Beschr("Quelle"), qu, link));
-            loraFelder.Add((l, st, tr, qu));
-        }
+        LorasAufbauen(fLoras, f.Loras, f.Anzeige, loraFelder, 0.9);
         if (f.Loras.Count == 0) fLoras.Controls.Add(Gedimmt("Keine LoRA – die Figur wird nur über die Beschreibung gemalt (begrenzte Ähnlichkeit)."));
 
         fBild.Image?.Dispose();
@@ -914,14 +1144,7 @@ internal sealed class BilderFenster : FensterBasis
                 outfits[zeile[..i].Trim().ToLowerInvariant()] = zeile[(i + 1)..].Trim();
             }
             j["outfits"] = outfits;
-            if (j["loras"] is JsonObject loras)
-                foreach (var (l, st, tr, qu) in loraFelder)
-                    if (loras[l.Familie] is JsonObject lo)
-                    {
-                        lo["staerke"] = Math.Round((double)st.Value, 2);
-                        lo["trigger"] = tr.Text.Trim();
-                        if (qu.Text.Trim().Length > 0) lo["_quelle"] = qu.Text.Trim(); else lo.Remove("_quelle");
-                    }
+            LorasUebernehmen(j, loraFelder);
             BildVerwaltung.FigurSchreiben(f, j);
             geaendert = false;
             bildMcpNeuStarten();
@@ -929,6 +1152,149 @@ internal sealed class BilderFenster : FensterBasis
             Melden(fStatus, "Gespeichert (vorherige Fassung: figur.json.bak) – der Bild-MCP ist neu gestartet.", Farben.Gruen);
         }
         catch (Exception ex) { Melden(fStatus, ex.Message, Farben.Rot); }
+    }
+
+    /// <summary>Je LoRA: Datei (✓/✗), Stärke, Auslöser und Quelle mit Link „Seite öffnen“ bzw. „Auf Civitai suchen“.</summary>
+    private void LorasAufbauen(FlowLayoutPanel ziel, List<BvLora> loras, string suchName, List<(BvLora, NumericUpDown, TextBox, TextBox)> felder, double _)
+    {
+        ziel.Controls.Clear();
+        felder.Clear();
+        foreach (BvLora l in loras)
+        {
+            var kopf = new Label
+            {
+                Text = $"{l.Familie}   {(l.Vorhanden ? "✓" : "✗ fehlt:")} {l.Datei}", AutoSize = true, Margin = new Padding(0, S(8), 0, S(2)),
+                ForeColor = l.Vorhanden ? Farben.Text : Farben.Rot,
+            };
+            var st = Zahl(0, 3);
+            st.DecimalPlaces = 2;
+            st.Increment = 0.05m;
+            st.Width = S(70);
+            st.Value = (decimal)Math.Clamp(l.Staerke, 0, 3);
+            var tr = Eingabe("Auslösewörter", S(500));
+            tr.Text = l.Trigger;
+            var qu = Eingabe("Link zur Download-Seite, z. B. https://civitai.com/models/…", S(500));
+            qu.Text = l.Quelle;
+            var link = Link("");
+            void LinkSetzen()
+            {
+                string? url = CivitaiAdresse(qu.Text);
+                link.Text = url != null ? "Seite öffnen" : "Auf Civitai suchen";
+                link.Tag = url ?? "https://civitai.com/search/models?sortBy=models_v9&query=" + Uri.EscapeDataString(suchName.Split('(')[0].Trim());
+            }
+            LinkSetzen();
+            link.LinkClicked += (_, _) => { if (link.Tag is string u) Oeffnen(u); };
+            link.Margin = new Padding(S(10), S(4), 0, 0);
+            st.ValueChanged += (_, _) => Geaendert();
+            tr.TextChanged += (_, _) => Geaendert();
+            qu.TextChanged += (_, _) => { LinkSetzen(); Geaendert(); };
+            Label Beschr(string t) => new() { Text = t, AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(0, S(4), S(8), 0) };
+            ziel.Controls.Add(kopf);
+            ziel.Controls.Add(Zeile(Beschr("Stärke"), st, new Label { Text = "Auslöser", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(12), S(4), S(8), 0) }, tr));
+            ziel.Controls.Add(Zeile(Beschr("Quelle "), qu, link));
+            felder.Add((l, st, tr, qu));
+        }
+    }
+
+    private static void LorasUebernehmen(JsonObject j, List<(BvLora L, NumericUpDown Staerke, TextBox Trigger, TextBox Quelle)> felder)
+    {
+        if (j["loras"] is not JsonObject loras) return;
+        foreach (var (l, st, tr, qu) in felder)
+            if (loras[l.Familie] is JsonObject lo)
+            {
+                lo["staerke"] = Math.Round((double)st.Value, 2);
+                lo["trigger"] = tr.Text.Trim();
+                if (qu.Text.Trim().Length > 0) lo["_quelle"] = qu.Text.Trim(); else lo.Remove("_quelle");
+            }
+    }
+
+    // ---------------------------------------------------------------- Extra
+
+    private void ExtraAnzeigen(BvExtra x)
+    {
+        xTitel.Text = x.Anzeige;
+        xUnter.Text = $"{x.Name}  ·  extras\\{Path.GetFileName(x.Ordner)}\\extra.json  ·  im Chat: extras = {x.Name}";
+        Melden(xStatus, "", Farben.Gedimmt);
+        JsonObject j;
+        try { j = BildVerwaltung.JsonLesen(x.Datei); }
+        catch (Exception ex) { Melden(xStatus, ex.Message, Farben.Rot); return; }
+        xAnzeige.Text = j["anzeige"]?.ToString() ?? "";
+        xBeschreibung.Text = j["beschreibung"]?.ToString() ?? "";
+        xTags.Text = j["tags"]?.ToString() ?? "";
+        xArt.Items.Clear();
+        foreach (var (k, v) in daten.ExtraArten) xArt.Items.Add(new ArtEintrag(k, v));
+        xArt.SelectedItem = xArt.Items.OfType<ArtEintrag>().FirstOrDefault(a => a.Schluessel == x.Art) ?? xArt.Items.OfType<ArtEintrag>().LastOrDefault();
+        LorasAufbauen(xLoras, x.Loras, x.Anzeige, extraFelder, 0.8);
+        if (x.Loras.Count == 0) xLoras.Controls.Add(Gedimmt("Keine LoRA – es werden nur die Ersatz-Tags genommen."));
+    }
+
+    private sealed record ArtEintrag(string Schluessel, string Anzeige)
+    {
+        public override string ToString() => Anzeige;
+    }
+
+    private async Task ExtraSpeichernAsync()
+    {
+        if (aktuell is not ExtraPunkt { X: var x }) return;
+        try
+        {
+            JsonObject j = BildVerwaltung.JsonLesen(x.Datei);
+            j["anzeige"] = xAnzeige.Text.Trim().Length > 0 ? xAnzeige.Text.Trim() : x.Name;
+            j["beschreibung"] = xBeschreibung.Text.Trim();
+            if (xTags.Text.Trim().Length > 0) j["tags"] = xTags.Text.Trim(); else j.Remove("tags");
+            if (xArt.SelectedItem is ArtEintrag a) j["art"] = a.Schluessel;
+            LorasUebernehmen(j, extraFelder);
+            BildVerwaltung.JsonSchreiben(x.Datei, j);
+            geaendert = false;
+            bildMcpNeuStarten();
+            await NeuLadenAsync("x:" + x.Name);
+            Melden(xStatus, "Gespeichert – der Bild-MCP ist neu gestartet.", Farben.Gruen);
+        }
+        catch (Exception ex) { Melden(xStatus, ex.Message, Farben.Rot); }
+    }
+
+    private async Task ExtraEntfernenAsync()
+    {
+        if (aktuell is not ExtraPunkt { X: var x }) return;
+        var eigene = x.Loras.Where(l => l.Vorhanden && daten.Dateien.GetValueOrDefault(l.Schluessel) is BvDatei d && d.Extras.All(n => n == x.Name) && d.Figuren.Count == 0 && d.Rezepte.Count == 0)
+                            .Select(l => daten.Dateien[l.Schluessel]).ToList();
+        var nutzer = daten.Rezepte.Where(r => r.EigeneStile.Count > 0).Select(r => r.Name).ToList();
+        DialogResult a = MessageBox.Show(this,
+            $"Extra „{x.Anzeige}“ entfernen (Ordner in den Papierkorb)?" +
+            (eigene.Count > 0 ? "\n\nAuch die LoRA-Datei(en) in den Papierkorb legen?\n" + string.Join("\n", eigene.Select(d => $"  • {d.Name} ({Gb(d.Groesse)})")) +
+                                "\n\nJa = Extra und LoRA   ·   Nein = nur das Extra" : "") +
+            (nutzer.Count > 0 ? "\n\nHinweis: Wird es in einem Rezept als Stil genutzt, dort den Stil entfernen." : ""),
+            Text, eigene.Count > 0 ? MessageBoxButtons.YesNoCancel : MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+        if (a is DialogResult.Cancel) return;
+        try
+        {
+            InPapierkorb(x.Ordner);
+            if (a == DialogResult.Yes) foreach (BvDatei d in eigene) InPapierkorb(d.Pfad);
+            geaendert = false;
+            bildMcpNeuStarten();
+            await NeuLadenAsync();
+        }
+        catch (Exception ex) { Melden(xStatus, ex.Message, Farben.Rot); }
+    }
+
+    // ---------------------------------------------------------------- Civitai
+
+    private async Task CivitaiAsync(string art)
+    {
+        List<string> fam = daten.Familien.Where(Civitai.Basis.ContainsKey).ToList();
+        if (fam.Count == 0) { MessageBox.Show(this, "Keine Rezept-Familie mit vollständigen Modellen gefunden – erst Bildmodelle laden.", Text); return; }
+        string? angelegt;
+        using (var d = new CivitaiDialog(Icon!, fam, daten.ModelsOrdner, art))
+        {
+            d.ShowDialog(this);
+            angelegt = d.Angelegt;
+        }
+        if (angelegt == null) return;
+        bildMcpNeuStarten();
+        bool figur = angelegt.EndsWith("figur.json", StringComparison.OrdinalIgnoreCase);
+        string name = Path.GetFileName(Path.GetDirectoryName(angelegt)!);
+        AnsichtWechseln(figur ? Ansicht.Figuren : Ansicht.Extras, false);
+        await NeuLadenAsync(figur ? name : "x:" + name);
     }
 
     private async Task FigurEntfernenAsync()
@@ -973,8 +1339,11 @@ internal sealed class BilderFenster : FensterBasis
                         (p, ct) => BildVerwaltung.UrlLadenAsync(url, daten.ModelsOrdner, ordner, name, p, ct)));
                 }
                 break;
+            case Ansicht.Figuren:
+                await CivitaiAsync("figur");
+                break;
             default:
-                await LoraEinrichtenAsync();
+                await CivitaiAsync("");
                 break;
         }
     }
@@ -1009,11 +1378,14 @@ internal sealed class BilderFenster : FensterBasis
                     }
                 }
                 break;
+            case Ansicht.Figuren:
+                await LoraEinrichtenAsync();
+                break;
             default:
-                ImExplorer(Path.Combine(Pfade.Mcp, "figuren"));
+                Directory.CreateDirectory(BildVerwaltung.ExtraOrdner);
+                ImExplorer(BildVerwaltung.ExtraOrdner);
                 break;
         }
-        await Task.CompletedTask;
     }
 
     private List<string> OrdnerListe()
@@ -1162,6 +1534,7 @@ internal sealed class BilderFenster : FensterBasis
         {
             if (aktuell is RezeptPunkt) _ = RezeptSpeichernAsync();
             else if (aktuell is FigurPunkt) _ = FigurSpeichernAsync();
+            else if (aktuell is ExtraPunkt) _ = ExtraSpeichernAsync();
             return true;
         }
         if (keyData == (Keys.Control | Keys.F)) { filter.Focus(); return true; }

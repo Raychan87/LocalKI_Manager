@@ -109,6 +109,7 @@ COMFY_DIR = os.environ.get("COMFY_DIR") or _pfad(_O.get("comfyui"), r"..\Tools\C
 COMFY_INPUT_DIR = os.path.join(COMFY_DIR, "input")
 REZEPT_DIR = _pfad(_O.get("rezepte"), "rezepte")
 FIGUR_DIR = _pfad(_O.get("figuren"), "figuren")
+EXTRA_DIR = _pfad(_O.get("extras"), "extras")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR") or _pfad(_O.get("bilder"), r"..\Data\Images")
 # Malen nach Zahlen direkt aus dem eigenen Knoten-Ordner (in ComfyUI steht nur eine Verknuepfung darauf)
 MNZ_DIR = os.path.join(HERE, "custom_nodes", "comfyui-malen-nach-zahlen")
@@ -138,7 +139,7 @@ EDIT_MP = float(S.get("edit_megapixel") or 2.0)
 
 # Modellfamilie eines Rezepts (bestimmt, welche Figuren-LoRA passt)
 FAMILIEN = {"anima": "anima", "illustrious": "illustrious", "noobai": "illustrious", "nova": "illustrious",
-            "wai": "illustrious", "pony": "pony"}
+            "wai": "illustrious", "pony": "pony", "lustify": "krea2"}   # Lustify ist ein Krea-2-Ableger
 
 FORMATE = {"quadrat": (1024, 1024), "hoch": (832, 1216), "quer": (1216, 832),
            "16:9": (1344, 768), "9:16": (768, 1344), "21:9": (1536, 640)}
@@ -209,6 +210,14 @@ def load_rezepte():
         sb["_ordner"] = os.path.join(REZEPT_DIR, d)
         anpassung = lokal.get(sb["name"]) or {}
         sb["_knoten"] = anpassung.get("knoten") or {}
+        if anpassung.get("stile"):   # eigene Stile (meist mit Extra-LoRA) zusaetzlich zu denen des Rezepts
+            sb["stile"] = dict(sb.get("stile") or {}, **anpassung["stile"])
+            sb["_eigene_stile"] = sorted(anpassung["stile"])
+        if "standard_stil" in anpassung:
+            if anpassung["standard_stil"]:
+                sb["standard_stil"] = anpassung["standard_stil"]
+            else:
+                sb.pop("standard_stil", None)
         if "standard" in anpassung:
             sb["standard"] = bool(anpassung["standard"])
         if anpassung.get("aus"):   # ausgeschaltet = wie "geplant": nicht anbieten, nicht auswaehlen
@@ -292,6 +301,75 @@ def find_figur(name):
         if n == f["name"].lower() or n in [a.lower() for a in f.get("aliase", [])]:
             return f
     raise RuntimeError(f"Figur '{name}' nicht gefunden. Vorhanden: {', '.join(fig) or 'keine'}")
+
+
+# ---------------------------------------------------------------- Extras (Stil-, Kleidungs-, Pose-, Gebaeude-LoRAs ...)
+
+EXTRA_ARTEN = {"stil": "Stil", "kleidung": "Kleidung", "pose": "Pose", "aktion": "Aktion", "hintergrund": "Hintergrund",
+               "gebaeude": "Gebaeude", "fahrzeug": "Fahrzeug", "objekt": "Objekt", "konzept": "Konzept",
+               "asset": "Asset", "sonstiges": "Sonstiges"}
+
+
+def load_extras():
+    """extras/<name>/extra.json: name, anzeige, art, beschreibung, tags (ohne LoRA), loras.<familie> = datei/staerke/trigger."""
+    ex = {}
+    if not os.path.isdir(EXTRA_DIR):
+        return ex
+    for d in sorted(os.listdir(EXTRA_DIR)):
+        if d.startswith("_"):
+            continue
+        p = os.path.join(EXTRA_DIR, d, "extra.json")
+        if os.path.isfile(p):
+            try:
+                x = _load_json(p)
+            except RuntimeError as e:
+                log(e)
+                continue
+            x.setdefault("name", d)
+            x["_ordner"] = os.path.join(EXTRA_DIR, d)
+            ex[x["name"].lower()] = x
+    return ex
+
+
+def find_extra(name):
+    ex = load_extras()
+    n = str(name).strip().lower()
+    for x in ex.values():
+        if n == x["name"].lower() or n in [a.lower() for a in x.get("aliase", [])]:
+            return x
+    raise RuntimeError(f"Extra '{name}' nicht gefunden. Vorhanden: {', '.join(ex) or 'keine'}")
+
+
+def extra_anwenden(wf, r, x, staerke=None):
+    """LoRA des Extras fuer die Familie des Rezepts einsetzen. Gibt die Ausloesewoerter (oder Ersatz-Tags) zurueck."""
+    fam = familie(r)
+    lo = (x.get("loras") or {}).get(fam)
+    if lo and lora_vorhanden(lo["datei"]):
+        inject_lora(wf, lo["datei"], staerke if staerke is not None else lo.get("staerke", 0.8))
+        return lo.get("trigger", "")
+    if x.get("tags"):
+        return x["tags"]
+    passend = sorted(f for f, l in (x.get("loras") or {}).items() if lora_vorhanden(l.get("datei", "")))
+    raise RuntimeError(f"Extra '{x['name']}' gibt es nicht fuer die Modellfamilie '{fam}' (Rezept {r['name']}). "
+                       + (f"Passende Familien: {', '.join(passend)} - ein Rezept dieser Familie nehmen."
+                          if passend else "Die LoRA-Datei fehlt noch."))
+
+
+def extras_namen(wert):
+    if isinstance(wert, list):
+        return [str(x).strip() for x in wert if str(x).strip()]
+    return [t.strip() for t in re.split(r"[,+;]", str(wert or "")) if t.strip()]
+
+
+def apply_extras(wf, r, args):
+    tags, namen = [], []
+    for n in extras_namen(args.get("extras")):
+        x = find_extra(n)
+        t = extra_anwenden(wf, r, x)
+        if t:
+            tags.append(t)
+        namen.append(x["name"])
+    return ", ".join(tags), namen
 
 
 def familie(r):
@@ -393,7 +471,16 @@ def apply_figur(wf, r, args):
                 weg = UNTENRUM if args["_ausschnitt"] == "oberkoerper" else HUEFTE
                 o = ", ".join(x for x in (t.strip() for t in o.split(",")) if x and not weg.search(x))
             if o:
-                teil.append(o)
+                # "extra:french_maid_dress, white thighhighs" -> Kleidungs-LoRA einsetzen, Rest als Tags
+                rest = []
+                for t in (x.strip() for x in o.split(",")):
+                    if t.lower().startswith("extra:"):
+                        trig = extra_anwenden(wf, r, find_extra(t[6:]))
+                        if trig:
+                            rest.append(trig)
+                    elif t:
+                        rest.append(t)
+                teil.append(", ".join(rest))
         tags.append(", ".join(t for t in teil if t))
     if mehrere:
         infos.append("Mehrere Figuren: Kleidung/Pose pro Figur am besten im Prompt beschreiben")
@@ -503,6 +590,9 @@ def fill_workflow(wf, prompt, negative, seed, extra, vals, prompt_pflicht=True):
 
 def inject_lora(wf, datei, staerke, ziel=None):
     """LoraLoaderModelOnly hinter den (ersten) Modell-Lader haengen."""
+    if any(n.get("class_type") in ("LoraLoaderModelOnly", "LoraLoader") and n.get("inputs", {}).get("lora_name") == datei
+           for n in wf.values()):
+        return   # schon geladen (z. B. als Stil und als Extra)
     src = ziel or next((k for k, n in wf.items() if n.get("class_type") in MODEL_LOADERS), None)
     if not src:
         raise RuntimeError("Im Workflow gibt es keinen Modell-Lader fuer die LoRA.")
@@ -830,7 +920,7 @@ def verwaltung():
             e = dateien[key] = {"ordner": ordner, "datei": rel, "pfad": pfad, "vorhanden": os.path.isfile(pfad),
                                 "groesse": os.path.getsize(pfad) if os.path.isfile(pfad) else q.get("groesse", 0),
                                 "url": q.get("url"), "seite": q.get("seite"), "lizenz": q.get("lizenz"),
-                                "sha256": q.get("sha256"), "rezepte": [], "figuren": []}
+                                "sha256": q.get("sha256"), "rezepte": [], "figuren": [], "extras": []}
         return e
 
     # alles, was auf der Platte liegt
@@ -884,6 +974,9 @@ def verwaltung():
             "familie": familie(r), "stufe": r.get("stufe"), "status": roh.get("status", ""), "nsfw": bool(r.get("nsfw")),
             "standard_rezept": bool(roh.get("standard")), "standard": bool(r.get("standard")), "aus": bool(r.get("_aus")),
             "eingabebild": bool(r.get("eingabebild")), "stile": sorted((r.get("stile") or {}).keys()),
+            "eigene_stile": r.get("_eigene_stile") or [], "standard_stil": r.get("standard_stil") or "",
+            "standard_stil_rezept": roh.get("standard_stil") or "",
+            "eigen": bool(roh.get("_eigen")),
             "dateien": benoetigt, "zusatz_fehlt": sorted(set(zusatz)), "sampler": sampler})
 
     figuren = []
@@ -896,14 +989,32 @@ def verwaltung():
             if f["name"] not in e["figuren"]:
                 e["figuren"].append(f["name"])
             loras[fam] = dict(l, vorhanden=e["vorhanden"], schluessel="loras/" + e["datei"])
+            if l.get("_quelle") and not e.get("seite"):
+                e["seite"] = l["_quelle"]
         ref = next((os.path.join(f["_ordner"], n) for n in ("referenz.png", "referenz.jpg", "referenz.webp")
                     if os.path.isfile(os.path.join(f["_ordner"], n))), None)
         figuren.append({"name": f["name"], "ordner": f["_ordner"], "anzeige": f.get("anzeige", f["name"]),
                         "loras": loras, "referenz": ref})
 
+    extras = []
+    for x in sorted(load_extras().values(), key=lambda x: x["name"]):
+        loras = {}
+        for fam, l in (x.get("loras") or {}).items():
+            if not isinstance(l, dict) or not l.get("datei"):
+                continue
+            e = eintrag("loras", l["datei"])
+            if x["name"] not in e["extras"]:
+                e["extras"].append(x["name"])
+            if l.get("_quelle") and not e.get("seite"):
+                e["seite"] = l["_quelle"]
+            loras[fam] = dict(l, vorhanden=e["vorhanden"], schluessel="loras/" + e["datei"])
+        extras.append({"name": x["name"], "ordner": x["_ordner"], "anzeige": x.get("anzeige", x["name"]),
+                       "art": x.get("art", "sonstiges"), "loras": loras})
+
     bereiche = {k: (v.get("beschreibung") or "") for k, v in load_bereiche().items()}
     return {"models_ordner": models, "comfy_da": os.path.isdir(models), "bereiche": bereiche,
-            "rezepte": rezepte, "dateien": dateien, "figuren": figuren}
+            "rezepte": rezepte, "dateien": dateien, "figuren": figuren, "extras": extras,
+            "extra_arten": EXTRA_ARTEN}
 
 
 # ---------------------------------------------------------------- Erzeugen
@@ -944,6 +1055,14 @@ def _stile(r, stil_text):
             neg.append(e["negativ"])
         if e.get("lora"):
             loras.append(e["lora"])
+        if e.get("extra"):   # Stil aus einer Extra-LoRA (Datei passend zur Familie des Rezepts)
+            x = find_extra(e["extra"])
+            lo = (x.get("loras") or {}).get(familie(r))
+            if not (lo and lora_vorhanden(lo["datei"])):
+                raise RuntimeError(f"Stil '{s}' braucht die LoRA {x['name']} fuer die Familie {familie(r)} - Datei fehlt.")
+            loras.append({"datei": lo["datei"], "staerke": e.get("staerke", lo.get("staerke", 0.8))})
+            if lo.get("trigger"):
+                tags.append(lo["trigger"])
     return ", ".join(tags), ", ".join(neg), loras, names
 
 
@@ -1150,6 +1269,10 @@ def run_recipe(bereich, args):
         inject_lora(wf, lo["datei"], lo.get("staerke", 0.8), lo.get("ziel"))
     for lo in (args.get("loras") or []):  # spaeter: Charakter-LoRAs
         inject_lora(wf, lo["datei"], lo.get("staerke", 0.8))
+    if args.get("extras"):
+        etags, enamen = apply_extras(wf, r, args)
+        tags = ", ".join(x for x in (tags, etags) if x)
+        stilnamen = stilnamen + [f"extra {n}" for n in enamen]
     missing = missing_files(wf)
     if missing:
         raise RuntimeError(f"Rezept {r['name']}: es fehlt noch: " + "; ".join(missing))
@@ -1460,6 +1583,19 @@ def build_tools():
                                "Kleidung frei im Prompt)"}
             lines.append("Figuren (Parameter figur, Ausloesewoerter werden automatisch gesetzt): "
                          + ", ".join(f["name"] for f in figs))
+        fams = {familie(r) for r in bereit}
+        extras = []
+        for x in load_extras().values():
+            hat = sorted(f for f, l in (x.get("loras") or {}).items() if f in fams and lora_vorhanden(l.get("datei", "")))
+            if hat or x.get("tags"):
+                art = EXTRA_ARTEN.get(x.get("art", ""), x.get("art", ""))
+                extras.append(f"{x['name']} ({art}" + (f", nur {'/'.join(hat)}" if hat and len(hat) < len(fams) else "")
+                              + (f": {x['beschreibung']}" if x.get("beschreibung") else "") + ")")
+        if extras:
+            props["extras"] = {"type": "string", "description": "Zusatz-LoRAs (Kleidung, Pose, Gebaeude, Stil ...), mehrere mit "
+                               "Komma. Nur nehmen, wenn der Nutzer so etwas will; Ausloesewoerter kommen automatisch. "
+                               "'nur X' = gibt es nur fuer Rezepte der Familie X: " + "; ".join(extras)}
+            lines.append("Extras (Parameter extras): " + "; ".join(extras))
         if stile:
             lines.append("Stile (Parameter stil): " + ", ".join(sorted(stile)))
         else:
