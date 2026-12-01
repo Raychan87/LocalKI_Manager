@@ -35,6 +35,7 @@ internal sealed class StatusFenster : Form
     private readonly Button chat = new() { Text = "Chat" };
     private readonly Button modelle = new() { Text = "Modelle" };
     private readonly Button bilder = new() { Text = "Bilder" };
+    private readonly Button translate = new() { Text = "Translate" };
 
     /// <summary>Klick auf "Chat".</summary>
     public event Action? ChatGeklickt;
@@ -44,6 +45,9 @@ internal sealed class StatusFenster : Form
 
     /// <summary>Klick auf "Bilder" (Bilder &amp; Rezepte verwalten).</summary>
     public event Action? BilderGeklickt;
+
+    /// <summary>Klick auf "Translate" (Local KI Translate starten bzw. nach vorn holen).</summary>
+    public event Action? TranslateGeklickt;
 
     /// <summary>Klick auf eine rote neue Version: Werkzeug aktualisieren.</summary>
     public event Action<Werkzeug>? UpdateGeklickt;
@@ -68,7 +72,7 @@ internal sealed class StatusFenster : Form
         ClientSize = new Size(S(520), S(420));
         SetStyle(ControlStyles.ResizeRedraw, true);
 
-        foreach (Button b in new[] { laden, entladen, chat, modelle, bilder })
+        foreach (Button b in new[] { laden, entladen, chat, modelle, bilder, translate })
         {
             b.FlatStyle = FlatStyle.Flat;
             b.Padding = Padding.Empty;
@@ -78,14 +82,17 @@ internal sealed class StatusFenster : Form
             b.FlatAppearance.BorderColor = Farben.Akzent;
             b.Cursor = Cursors.Hand;
         }
-        entladen.BackColor = chat.BackColor = modelle.BackColor = bilder.BackColor = Farben.Flaeche;
-        entladen.FlatAppearance.BorderColor = chat.FlatAppearance.BorderColor = modelle.FlatAppearance.BorderColor = bilder.FlatAppearance.BorderColor = Farben.Linie;
+        entladen.BackColor = chat.BackColor = modelle.BackColor = bilder.BackColor = translate.BackColor = Farben.Flaeche;
+        entladen.FlatAppearance.BorderColor = chat.FlatAppearance.BorderColor = modelle.FlatAppearance.BorderColor = bilder.FlatAppearance.BorderColor =
+            translate.FlatAppearance.BorderColor = Farben.Linie;
         chat.Click += (_, _) => ChatGeklickt?.Invoke();
         modelle.Click += (_, _) => ModelleGeklickt?.Invoke();
         bilder.Click += (_, _) => BilderGeklickt?.Invoke();
+        translate.Click += (_, _) => TranslateGeklickt?.Invoke();
         Controls.Add(chat);
         Controls.Add(modelle);
         Controls.Add(bilder);
+        Controls.Add(translate);
         auswahl.DrawItem += AuswahlZeichnen;
         laden.Click += (_, _) => { if (auswahl.SelectedItem is ModellEintrag m) LadenGeklickt?.Invoke(m.Id); };
         entladen.Click += (_, _) => { if (auswahl.SelectedItem is ModellEintrag m) EntladenGeklickt?.Invoke(m.Id); };
@@ -107,15 +114,16 @@ internal sealed class StatusFenster : Form
         laden.SetBounds(w - rand - 2 * bb - luecke, S(8), bb, h);
         auswahl.SetBounds(rand, S(9), Math.Max(S(80), laden.Left - luecke - rand), h);
 
-        // "Chat" und "Modelle" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
+        // "Chat", "Modelle", "Bilder" und "Translate" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
         // senkrecht mittig zum Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)
-        chat.Font = modelle.Font = bilder.Font = fText;
+        chat.Font = modelle.Font = bilder.Font = translate.Font = fText;
         Size titel = TextRenderer.MeasureText("Local KI Manager", fKopf);
-        int kb = new[] { chat, modelle, bilder }.Max(b => TextRenderer.MeasureText(b.Text, fText).Width) + S(20);
+        int kb = new[] { chat, modelle, bilder, translate }.Max(b => TextRenderer.MeasureText(b.Text, fText).Width) + S(20);
         int ky = S(12) + (titel.Height - h) / 2;
         chat.SetBounds(rand + titel.Width + S(4), ky, kb, h);
         modelle.SetBounds(chat.Right + S(6), ky, kb, h);
         bilder.SetBounds(modelle.Right + S(6), ky, kb, h);
+        translate.SetBounds(bilder.Right + S(6), ky, kb, h);
     }
 
     /// <summary>Modellliste für die Auswahl aktualisieren (Auswahl bleibt erhalten).</summary>

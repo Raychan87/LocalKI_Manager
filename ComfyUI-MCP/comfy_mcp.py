@@ -1067,10 +1067,10 @@ def _stile(r, stil_text):
 
 
 NSFW_SPERRE = re.compile(
-    r"\b(child|children|kid|kids|minor|minors|underage|under\s*age|teen|teens|teenage|teenager|loli|lolita|shota|"
-    r"toddler|baby|infant|preteen|schoolgirl|schoolboy|elementary|middle\s*school|high\s*school|young\s*girl|"
-    r"young\s*boy|little\s*girl|little\s*boy|kinder|kindlich|jugendlich|schuelerin|schülerin|schueler|schüler|"
-    r"minderjaehrig|minderjährig|maedchen|mädchen)\b",
+    r"\b(child|children|kid|kids|"
+    r"toddler|baby|infant|preteen|"
+    r"young\s*boy|kinder|"
+    r"minderjaehrig|minderjährig)\b",
     re.I)
 
 

@@ -47,6 +47,7 @@ internal sealed class TrayApp : ApplicationContext
         status.Font = new Font(menue.Font, FontStyle.Bold);
         menue.Items.Add(status);
         menue.Items.Add(Punkt("Chat öffnen", (_, _) => ChatOeffnen()));
+        menue.Items.Add(Punkt("Translate öffnen", (_, _) => TranslateOeffnen()));
         menue.Items.Add(new ToolStripSeparator());
         menue.Items.Add(Punkt("Oberfläche öffnen (/ui)", (_, _) => Oeffnen(MitKey("/ui/"))));
         menue.Items.Add(Punkt("ComfyUI öffnen", (_, _) => Oeffnen(MitKey("/comfyui/"))));
@@ -204,6 +205,18 @@ internal sealed class TrayApp : ApplicationContext
         if (!File.Exists(exe)) { Hinweis("Local_KI_Chat.exe fehlt – bauen mit Chat\\Bauen.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Pfade.Root }); }
         catch (Exception ex) { Hinweis("Chat startet nicht: " + ex.Message, ToolTipIcon.Error); }
+    }
+
+    /// <summary>
+    /// Local KI Translate starten (liegt neben dem Manager; bauen mit Translate\Bauen.bat).
+    /// Läuft er schon im Tray, holt der zweite Start nur sein Fenster nach vorn.
+    /// </summary>
+    private void TranslateOeffnen()
+    {
+        string exe = Path.Combine(Pfade.Root, "Local_KI_Translate.exe");
+        if (!File.Exists(exe)) { Hinweis("Local_KI_Translate.exe fehlt – bauen mit Translate\\Bauen.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
+        try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Pfade.Root }); }
+        catch (Exception ex) { Hinweis("Translate startet nicht: " + ex.Message, ToolTipIcon.Error); }
     }
 
     private BilderFenster? bilderFenster;
@@ -421,6 +434,7 @@ internal sealed class TrayApp : ApplicationContext
             fenster = new StatusFenster(menue, basis);
             fenster.LadenGeklickt += id => _ = ModellLadenAsync(id);
             fenster.ChatGeklickt += ChatOeffnen;
+            fenster.TranslateGeklickt += TranslateOeffnen;
             fenster.ModelleGeklickt += LlamaModelleVerwalten;
             fenster.BilderGeklickt += async () => await BilderVerwaltenAsync();
             fenster.EntladenGeklickt += id => _ = ModellEntladenAsync(id);

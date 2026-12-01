@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Local KI Translate: Übersetzer für den Local KI Manager (llama-swap), auch übers Netz (Notebook).
+       Tray-Programm mit Hauptfenster; später Popup am Mauszeiger, OCR und Dokumente (siehe ToDo.md).
+       Bauen: Bauen.bat (legt Local_KI_Translate.exe in den LokalKI-Ordner, eine Ebene höher). -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- Windows-SDK-Version für Windows-OCR (Windows.Media.Ocr) und PDF-Rendern (Windows.Data.Pdf) ab Stufe 3 -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Local_KI_Translate</AssemblyName>
+    <RootNamespace>LokalKI.Translate</RootNamespace>
+    <ApplicationIcon>..\Manager\LokalKI.ico</ApplicationIcon>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <Version>1.0.0</Version>
+    <Product>Local KI Translate</Product>
+    <AssemblyTitle>Local KI Translate</AssemblyTitle>
+    <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+</Project>

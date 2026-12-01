@@ -28,6 +28,13 @@
 /Chat/.vs/
 /Chat/*.user
 
+# ---- Translate (Quellcode; die exe kommt ins Release, Einstellungen liegen in %APPDATA%\Local_KI_Translate)
+!/Translate/
+/Translate/bin/
+/Translate/obj/
+/Translate/.vs/
+/Translate/*.user
+
 # ---- Bild-MCP mit Rezepten, Figuren und eigenen ComfyUI-Knoten
 !/ComfyUI-MCP/
 /ComfyUI-MCP/status.json
