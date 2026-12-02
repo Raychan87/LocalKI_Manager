@@ -17,8 +17,8 @@ Komponenten eingebunden (per NuGet beim Bauen, das Wörterbuch eingebettet in `L
 ### LGPL-Hinweis zu LibNMeCab
 
 LibNMeCab wird unverändert als eigene Bibliothek genutzt. Der vollständige Quellcode von Local KI Translate liegt im
-Ordner `Translate\` dieses Repos; mit `Translate\Bauen.bat` lässt sich die exe mit einer eigenen oder geänderten
-Version von LibNMeCab neu bauen (Paketversion in `LokalKI.Translate.csproj` ändern bzw. eigenes Paket einbinden).
+Ordner `Translate\` dieses Repos; mit `Translate\build.bat` lässt sich die exe mit einer eigenen oder geänderten
+Version von LibNMeCab neu bauen (Paketversion in `Local_KI_Translate.csproj` ändern bzw. eigenes Paket einbinden).
 Den Quellcode von LibNMeCab gibt es unter https://github.com/komutan/NMeCab.
 
 ### IPADIC

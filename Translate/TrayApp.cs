@@ -1,86 +1,168 @@
-namespace LokalKI.Translate;
+namespace Local_KI_Translate;
 
 /// <summary>
-/// Tray-Programm: hält das Hauptfenster (und ab Stufe 2 die Tastatur-/Maus-Hooks). Schließen des Fensters
-/// versteckt es nur; beendet wird über das Tray-Menü.
+/// Tray-Programm: hält Hauptfenster, Einstellungsfenster, Popup und die globalen Auslöser (Hooks, Tastenkürzel).
+/// Schließen der Fenster versteckt sie nur; beendet wird über das Tray-Menü.
 /// </summary>
 internal sealed class TrayApp : ApplicationContext
 {
-    private readonly Einstellungen einst = Einstellungen.Laden();
+    private readonly Settings settings = Settings.Load();
     private readonly LlmClient llm = new();
-    private readonly HauptFenster fenster;
+    private readonly Icon icon;
+    private readonly MainWindow window;
+    private readonly Popup popup;
+    private readonly Triggers triggers;
     private readonly NotifyIcon tray;
-    private bool beenden;
+    private readonly ContextMenuStrip clickMenu;
+    private SettingsWindow? settingsWindow;
+    private bool exiting, fetchingText;
 
-    public TrayApp(bool nurTray)
+    public TrayApp(bool trayOnly)
     {
-        llm.Einstellen(einst.SwapBasis, einst.Key);
-        Autostart.PfadNachziehen();
-        Icon icon = Icons.Programm();
+        llm.Configure(settings.SwapBase, settings.Key);
+        Autostart.UpdatePath();
+        icon = Icons.App();
 
-        fenster = new HauptFenster(einst, llm, icon);
-        _ = fenster.Handle;   // Handle sofort anlegen: VonAussenZeigen marshalt darüber in den UI-Thread
-        fenster.FormClosing += (_, e) =>
+        window = new MainWindow(settings, llm, icon, OpenSettings);
+        _ = window.Handle;   // Handle sofort anlegen: ShowFromOutside marshalt darüber in den UI-Thread
+        window.FormClosing += (_, e) =>
         {
-            if (beenden || e.CloseReason != CloseReason.UserClosing) return;
+            if (exiting || e.CloseReason != CloseReason.UserClosing) return;
             e.Cancel = true;
-            fenster.Hide();
-            if (!einst.TrayHinweisGezeigt)
+            window.Hide();
+            if (!settings.TrayHintShown)
             {
-                einst.TrayHinweisGezeigt = true;
-                einst.Speichern();
+                settings.TrayHintShown = true;
+                settings.Save();
                 tray?.ShowBalloonTip(4000, "Local KI Translate", "Läuft im Infobereich weiter. Beenden über Rechtsklick aufs Symbol.", ToolTipIcon.Info);
             }
         };
 
-        var menue = new ContextMenuStrip { Renderer = new DunklesMenue(), ShowImageMargin = false };
-        menue.Items.Add(Punkt("Öffnen", () => fenster.Zeigen()));
-        menue.Items.Add(Punkt("Zwischenablage übersetzen", ZwischenablageUebersetzen));
-        menue.Items.Add(Punkt("Einstellungen …", () => fenster.Zeigen(einstellungen: true)));
-        menue.Items.Add(new ToolStripSeparator());
-        menue.Items.Add(Punkt("Beenden", Beenden));
+        popup = new Popup(settings, llm, (original, translation, kanji) =>
+        {
+            window.ShowAndFocus();
+            window.ApplyResult(original, translation, kanji);
+        });
 
-        tray = new NotifyIcon { Icon = icon, Text = "Local KI Translate", ContextMenuStrip = menue, Visible = true };
-        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) fenster.Zeigen(); };
+        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false };
+        menu.Items.Add(MenuItem("Öffnen", () => window.ShowAndFocus()));
+        menu.Items.Add(MenuItem("Zwischenablage übersetzen", TranslateClipboard));
+        menu.Items.Add(MenuItem("Einstellungen …", OpenSettings));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(MenuItem("Beenden", Exit));
+        tray = new NotifyIcon { Icon = icon, Text = "Local KI Translate", ContextMenuStrip = menu, Visible = true };
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) window.ShowAndFocus(); };
 
-        _ = fenster.ModelleLadenAsync();
-        if (!nurTray) fenster.Zeigen();
+        clickMenu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false };
+
+        triggers = new Triggers();
+        triggers.Fired += async (kind, point, source) => await OnTriggeredAsync(kind, point, source);
+        triggers.Configure(settings);
+        settings.Changed += () =>
+        {
+            llm.Configure(settings.SwapBase, settings.Key);
+            triggers.Configure(settings);
+        };
+
+        _ = ModelList.LoadAsync(llm, settings);
+        if (!trayOnly) window.ShowAndFocus();
     }
 
     /// <summary>Zweiter Programmstart (z. B. Knopf im Manager): Fenster nach vorn holen. Aus einem Fremd-Thread.</summary>
-    public void VonAussenZeigen()
+    public void ShowFromOutside()
     {
-        if (fenster.IsDisposed) return;
-        fenster.BeginInvoke(() => fenster.Zeigen());
+        if (window.IsDisposed) return;
+        window.BeginInvoke(() => window.ShowAndFocus());
     }
 
-    private void ZwischenablageUebersetzen()
+    // ================================================================ Auslöser
+
+    private async Task OnTriggeredAsync(TriggerKind kind, Point point, IntPtr source)
+    {
+        if (fetchingText) return;   // läuft schon (z. B. Strg+C+C+C)
+        fetchingText = true;
+        Selection.Result result;
+        try
+        {
+            result = kind == TriggerKind.CtrlCC ? await Selection.FromClipboardAsync() : await Selection.CopyAsync(source);
+        }
+        finally { fetchingText = false; }
+
+        if (result.Text == null)
+        {
+            popup.ShowMessage(point, result.Hint ?? "Kein markierter Text gefunden.");
+            return;
+        }
+        string text = settings.JoinLines ? Selection.JoinLines(result.Text) : result.Text.Trim();
+
+        if (kind == TriggerKind.Click && settings.ClickMenu) ShowClickMenu(point, text, source);
+        else popup.ShowAt(point, text, source);
+    }
+
+    /// <summary>Kleines Menü an der Klickstelle (statt des Kontextmenüs des Programms).</summary>
+    private void ShowClickMenu(Point point, string text, IntPtr source)
+    {
+        clickMenu.Items.Clear();
+        string preview = text.Length > 40 ? text[..40].ReplaceLineEndings(" ") + " …" : text.ReplaceLineEndings(" ");
+        var header = new ToolStripMenuItem("„" + preview + "“") { Enabled = false };
+        clickMenu.Items.Add(header);
+        clickMenu.Items.Add(new ToolStripSeparator());
+        var translate = MenuItem("Übersetzen", () => popup.ShowAt(point, text, source));
+        translate.Font = new Font(clickMenu.Font, FontStyle.Bold);
+        clickMenu.Items.Add(translate);
+        clickMenu.Items.Add(MenuItem("Im Fenster übersetzen", () => { window.ShowAndFocus(); window.TranslateText(text); }));
+        clickMenu.Items.Add(new ToolStripSeparator());
+        clickMenu.Items.Add(MenuItem("Einstellungen …", OpenSettings));
+        // Das Menü braucht den Vordergrund, sonst schließt es nicht beim Klick daneben
+        Native.SetForegroundWindow(window.Handle);
+        clickMenu.Show(point);
+    }
+
+    // ================================================================ Fenster
+
+    private void OpenSettings()
+    {
+        if (settingsWindow is { IsDisposed: false })
+        {
+            if (settingsWindow.WindowState == FormWindowState.Minimized) settingsWindow.WindowState = FormWindowState.Normal;
+            settingsWindow.Activate();
+            return;
+        }
+        settingsWindow = new SettingsWindow(settings, llm, icon);
+        settingsWindow.FormClosed += (_, _) => settingsWindow = null;
+        settingsWindow.Show();
+    }
+
+    private void TranslateClipboard()
     {
         string text = "";
         try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
-        fenster.Zeigen();
-        if (text.Trim().Length > 0) fenster.TextUebersetzen(text);
+        window.ShowAndFocus();
+        if (text.Trim().Length > 0) window.TranslateText(text);
     }
 
-    private void Beenden()
+    private void Exit()
     {
-        beenden = true;
+        exiting = true;
         tray.Visible = false;
-        fenster.Close();
+        settingsWindow?.Close();
+        popup.Close();
+        window.Close();
         ExitThread();
     }
 
-    private static ToolStripMenuItem Punkt(string text, Action aktion)
+    private static ToolStripMenuItem MenuItem(string text, Action action)
     {
-        var p = new ToolStripMenuItem(text) { ForeColor = Farben.Text };
-        p.Click += (_, _) => aktion();
-        return p;
+        var item = new ToolStripMenuItem(text) { ForeColor = Palette.Text };
+        item.Click += (_, _) => action();
+        return item;
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            triggers.Dispose();
             tray.Visible = false;
             tray.Dispose();
             llm.Dispose();

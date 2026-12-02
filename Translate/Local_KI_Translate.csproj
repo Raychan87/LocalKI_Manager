@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Local KI Translate: Übersetzer für den Local KI Manager (llama-swap), auch übers Netz (Notebook).
-       Tray-Programm mit Hauptfenster; später Popup am Mauszeiger, OCR und Dokumente (siehe ToDo.md).
-       Bauen: Bauen.bat (legt Local_KI_Translate.exe in den LokalKI-Ordner, eine Ebene höher). -->
+       Tray-Programm mit Hauptfenster; später Popup am Mauszeiger, OCR und Dokumente (siehe docs\todo\translate.md).
+       Bauen: build.bat (legt Local_KI_Translate.exe in den LokalKI-Ordner, eine Ebene höher). -->
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -13,7 +13,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Translate</AssemblyName>
-    <RootNamespace>LokalKI.Translate</RootNamespace>
+    <RootNamespace>Local_KI_Translate</RootNamespace>
     <ApplicationIcon>..\Manager\LokalKI.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
@@ -22,5 +22,15 @@
     <AssemblyTitle>Local KI Translate</AssemblyTitle>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
   </PropertyGroup>
+
+  <!-- Rōmaji: Kawazu (MIT) mit NMeCab und IPADIC-Wörterbuch (Lizenzen: docs\third-party.md).
+       Das Wörterbuch wird in die exe eingebettet und beim ersten Rōmaji-Aufruf nach
+       %LOCALAPPDATA%\Local_KI_Translate\IpaDic entpackt – nichts muss installiert werden. -->
+  <ItemGroup>
+    <PackageReference Include="Kawazu" Version="1.1.4" ExcludeAssets="contentFiles" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="$(NuGetPackageRoot)kawazu\1.1.4\content\*.*" LogicalName="IpaDic/%(Filename)%(Extension)" Visible="false" />
+  </ItemGroup>
 
 </Project>

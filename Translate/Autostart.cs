@@ -1,43 +1,43 @@
 using Microsoft.Win32;
 
-namespace LokalKI.Translate;
+namespace Local_KI_Translate;
 
 /// <summary>Autostart über HKCU\...\Run (keine Adminrechte nötig); startet nur im Tray (--tray).</summary>
 internal static class Autostart
 {
-    private const string Schluessel = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string Name = "Local_KI_Translate";
 
-    private static string Befehl => $"\"{Environment.ProcessPath}\" --tray";
+    private static string Command => $"\"{Environment.ProcessPath}\" --tray";
 
-    public static bool Aktiv
+    public static bool IsEnabled
     {
         get
         {
             try
             {
-                using RegistryKey? k = Registry.CurrentUser.OpenSubKey(Schluessel);
+                using RegistryKey? k = Registry.CurrentUser.OpenSubKey(RunKey);
                 return k?.GetValue(Name) is string;
             }
             catch { return false; }
         }
     }
 
-    public static void Setzen(bool an)
+    public static void Set(bool on)
     {
-        using RegistryKey k = Registry.CurrentUser.CreateSubKey(Schluessel, true);
-        if (an) k.SetValue(Name, Befehl, RegistryValueKind.String);
+        using RegistryKey k = Registry.CurrentUser.CreateSubKey(RunKey, true);
+        if (on) k.SetValue(Name, Command, RegistryValueKind.String);
         else k.DeleteValue(Name, false);
     }
 
     /// <summary>Programm verschoben/kopiert: vorhandenen Eintrag auf den aktuellen Pfad setzen.</summary>
-    public static void PfadNachziehen()
+    public static void UpdatePath()
     {
         try
         {
-            using RegistryKey? k = Registry.CurrentUser.OpenSubKey(Schluessel, true);
-            if (k?.GetValue(Name) is string alt && !string.Equals(alt, Befehl, StringComparison.OrdinalIgnoreCase))
-                k.SetValue(Name, Befehl, RegistryValueKind.String);
+            using RegistryKey? k = Registry.CurrentUser.OpenSubKey(RunKey, true);
+            if (k?.GetValue(Name) is string old && !string.Equals(old, Command, StringComparison.OrdinalIgnoreCase))
+                k.SetValue(Name, Command, RegistryValueKind.String);
         }
         catch { }
     }
