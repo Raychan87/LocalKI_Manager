@@ -51,8 +51,6 @@ internal sealed class Settings
     public bool ClickEnabled { get; set; } = true;
     public ModifierKey ClickModifier { get; set; } = ModifierKey.Alt;
     public ClickButton ClickButton { get; set; } = ClickButton.Right;
-    /// <summary>Bei Taste + Klick erst ein kleines Menü „Übersetzen“ zeigen (sonst sofort übersetzen).</summary>
-    public bool ClickMenu { get; set; } = true;
     /// <summary>exe-Namen, getrennt mit Komma/Leerzeichen/Zeilen, in denen kein Auslöser greift.</summary>
     public string Exclusions { get; set; } = "";
     /// <summary>Harte Zeilenumbrüche (z. B. aus PDF-Viewern) innerhalb von Absätzen zusammenfügen.</summary>

@@ -11,32 +11,41 @@ internal enum TriggerKind { CtrlCC, Hotkey, Click }
 /// <item>Tastenkürzel – RegisterHotKey.</item>
 /// <item>Taste + Rechts-/Mittelklick – Maus-Hook: der Klick wird geschluckt, das Kontextmenü des Programms erscheint nicht.</item>
 /// </list>
-/// Die Hooks laufen im UI-Thread (brauchen dessen Nachrichtenschleife) und kehren sofort zurück; die eigentliche Arbeit
-/// wird per <see cref="SynchronizationContext.Post"/> nachgereicht.
+/// Die Hooks laufen in einem eigenen Thread mit eigener Nachrichtenschleife: So entscheiden sie jeden Tastendruck und
+/// Klick sofort, auch wenn die Oberfläche gerade beschäftigt ist (z. B. mit der Zwischenablage). Liefe der Hook im
+/// UI-Thread, würde Windows bei Wartezeit den Klick ungefiltert weitergeben (das Kontextmenü des Programms erschiene
+/// doch) und den Hook nach mehreren Zeitüberschreitungen stillschweigend entfernen. Die eigentliche Arbeit wird per
+/// <see cref="SynchronizationContext.Post"/> an den UI-Thread übergeben.
 /// </summary>
 internal sealed class Triggers : NativeWindow, IDisposable
 {
     private const int HotkeyId = 0x5A17;
+    private const uint WM_RECONFIGURE = Native.WM_APP + 1;
 
     /// <summary>Hat das letzte Einrichten das Tastenkürzel registrieren können?</summary>
     public static bool HotkeyOk { get; private set; } = true;
 
-    /// <summary>Auslöser, Mausposition, Vordergrundfenster beim Auslösen.</summary>
+    /// <summary>Auslöser, Mausposition, Vordergrundfenster beim Auslösen. Wird im UI-Thread ausgelöst.</summary>
     public event Action<TriggerKind, Point, IntPtr>? Fired;
 
+    /// <summary>Momentaufnahme der Einstellungen für den Hook-Thread (wird als Ganzes ersetzt, nie verändert).</summary>
+    private sealed record HookConfig(bool CtrlCC, int CtrlCCWindowMs, bool Click, ClickButton Button, ModifierKey Modifier, HashSet<string> Exclusions);
+
     private readonly SynchronizationContext ui;
+    private volatile HookConfig config = new(false, 400, false, ClickButton.Right, ModifierKey.Alt, new());
+    private bool hotkeyActive;
+
+    // Hook-Thread
+    private readonly Thread hookThread;
+    private readonly ManualResetEventSlim hookThreadReady = new();
+    private uint hookThreadId;
+
+    // Nur im Hook-Thread benutzt
     private readonly Native.HookProc keyboardProc, mouseProc;   // als Felder halten, sonst räumt der GC sie weg
     private IntPtr keyboardHook, mouseHook;
-    private bool hotkeyActive;
-    private Settings settings = new();
-    private HashSet<string> exclusions = new();
-
-    // Strg+C+C
-    private long lastC;
+    private long lastC;                 // Strg+C+C: Zeitpunkt des ersten C
     private bool cReleased = true;
-
-    // Taste + Klick: der zugehörige „Loslassen“-Klick wird auch geschluckt
-    private int swallowUp;
+    private int swallowUp;              // Taste + Klick: der zugehörige „Loslassen“-Klick wird auch geschluckt
 
     public Triggers()
     {
@@ -44,20 +53,17 @@ internal sealed class Triggers : NativeWindow, IDisposable
         keyboardProc = OnKeyboard;
         mouseProc = OnMouse;
         CreateHandle(new CreateParams { Caption = "Local_KI_Translate_Triggers" });
+
+        hookThread = new Thread(HookLoop) { IsBackground = true, Name = "Local_KI_Translate_Hooks" };
+        hookThread.Start();
+        hookThreadReady.Wait();
     }
 
-    /// <summary>Hooks und Kürzel nach den Einstellungen (neu) einrichten.</summary>
+    /// <summary>Hooks und Kürzel nach den Einstellungen (neu) einrichten. Aufruf im UI-Thread.</summary>
     public void Configure(Settings s)
     {
-        settings = s;
-        exclusions = s.ExclusionList;
-        IntPtr module = Native.GetModuleHandle(null);
-
-        if (s.CtrlCCEnabled && keyboardHook == IntPtr.Zero) keyboardHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, keyboardProc, module, 0);
-        if (!s.CtrlCCEnabled && keyboardHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(keyboardHook); keyboardHook = IntPtr.Zero; }
-
-        if (s.ClickEnabled && mouseHook == IntPtr.Zero) mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mouseProc, module, 0);
-        if (!s.ClickEnabled && mouseHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
+        config = new HookConfig(s.CtrlCCEnabled, s.CtrlCCWindowMs, s.ClickEnabled, s.ClickButton, s.ClickModifier, s.ExclusionList);
+        Native.PostThreadMessage(hookThreadId, WM_RECONFIGURE, IntPtr.Zero, IntPtr.Zero);
 
         if (hotkeyActive) { Native.UnregisterHotKey(Handle, HotkeyId); hotkeyActive = false; }
         HotkeyOk = true;
@@ -88,7 +94,40 @@ internal sealed class Triggers : NativeWindow, IDisposable
     {
         if (window == IntPtr.Zero) return false;
         if (Native.ProcessId(window) == Environment.ProcessId) return false;
+        HashSet<string> exclusions = config.Exclusions;
         return exclusions.Count == 0 || !exclusions.Contains(Native.ProcessName(window));
+    }
+
+    // ================================================================ Hook-Thread
+
+    private void HookLoop()
+    {
+        Native.PeekMessage(out _, IntPtr.Zero, 0, 0, 0);   // Nachrichtenschlange anlegen, damit PostThreadMessage ankommt
+        hookThreadId = Native.GetCurrentThreadId();
+        hookThreadReady.Set();
+        // Die Hooks werden während GetMessage aufgerufen; eigene Nachrichten: nur „neu einrichten“
+        while (Native.GetMessage(out Native.MSG msg, IntPtr.Zero, 0, 0) > 0)
+            if (msg.message == WM_RECONFIGURE) ApplyHooks();
+        RemoveHooks();
+    }
+
+    private void ApplyHooks()
+    {
+        HookConfig c = config;
+        IntPtr module = Native.GetModuleHandle(null);
+
+        if (c.CtrlCC && keyboardHook == IntPtr.Zero) keyboardHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, keyboardProc, module, 0);
+        if (!c.CtrlCC && keyboardHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(keyboardHook); keyboardHook = IntPtr.Zero; }
+
+        if (c.Click && mouseHook == IntPtr.Zero) mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mouseProc, module, 0);
+        if (!c.Click && mouseHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
+    }
+
+    private void RemoveHooks()
+    {
+        if (keyboardHook != IntPtr.Zero) Native.UnhookWindowsHookEx(keyboardHook);
+        if (mouseHook != IntPtr.Zero) Native.UnhookWindowsHookEx(mouseHook);
+        keyboardHook = mouseHook = IntPtr.Zero;
     }
 
     private IntPtr OnKeyboard(int code, IntPtr wParam, IntPtr lParam)
@@ -107,7 +146,7 @@ internal sealed class Triggers : NativeWindow, IDisposable
                     if (ctrlOnly && cReleased)
                     {
                         long now = Stopwatch.GetTimestamp();
-                        if (lastC != 0 && Stopwatch.GetElapsedTime(lastC, now).TotalMilliseconds <= settings.CtrlCCWindowMs)
+                        if (lastC != 0 && Stopwatch.GetElapsedTime(lastC, now).TotalMilliseconds <= config.CtrlCCWindowMs)
                         {
                             lastC = 0;
                             Point mouse = Cursor.Position;
@@ -151,13 +190,14 @@ internal sealed class Triggers : NativeWindow, IDisposable
                 swallowUp = 0;
                 return 1;
             }
-            int down = settings.ClickButton == ClickButton.Middle ? Native.WM_MBUTTONDOWN : Native.WM_RBUTTONDOWN;
-            if (!injected && msg == down && ModifierDown())
+            HookConfig c = config;
+            int down = c.Button == ClickButton.Middle ? Native.WM_MBUTTONDOWN : Native.WM_RBUTTONDOWN;
+            if (!injected && msg == down && ModifierDown(c.Modifier))
             {
                 IntPtr window = Native.GetForegroundWindow();
                 if (Allowed(window))
                 {
-                    swallowUp = settings.ClickButton == ClickButton.Middle ? Native.WM_MBUTTONUP : Native.WM_RBUTTONUP;
+                    swallowUp = c.Button == ClickButton.Middle ? Native.WM_MBUTTONUP : Native.WM_RBUTTONUP;
                     Point point = m.pt;
                     ui.Post(_ => Fired?.Invoke(TriggerKind.Click, point, window), null);
                     return 1;   // Klick schlucken: kein Kontextmenü des Programms
@@ -167,10 +207,10 @@ internal sealed class Triggers : NativeWindow, IDisposable
         return Native.CallNextHookEx(mouseHook, code, wParam, lParam);
     }
 
-    private bool ModifierDown()
+    private static bool ModifierDown(ModifierKey modifier)
     {
         bool alt = Native.IsDown(Native.VK_MENU), ctrl = Native.IsDown(Native.VK_CONTROL), shift = Native.IsDown(Native.VK_SHIFT);
-        return settings.ClickModifier switch
+        return modifier switch
         {
             ModifierKey.Alt => alt && !ctrl && !shift,
             ModifierKey.Ctrl => ctrl && !alt && !shift,
@@ -180,10 +220,10 @@ internal sealed class Triggers : NativeWindow, IDisposable
 
     public void Dispose()
     {
-        if (keyboardHook != IntPtr.Zero) Native.UnhookWindowsHookEx(keyboardHook);
-        if (mouseHook != IntPtr.Zero) Native.UnhookWindowsHookEx(mouseHook);
+        Native.PostThreadMessage(hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
+        hookThread.Join(1000);
         if (hotkeyActive) Native.UnregisterHotKey(Handle, HotkeyId);
-        keyboardHook = mouseHook = IntPtr.Zero;
+        hotkeyActive = false;
         DestroyHandle();
     }
 }

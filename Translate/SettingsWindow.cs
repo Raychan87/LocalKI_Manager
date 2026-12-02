@@ -16,7 +16,7 @@ internal sealed class SettingsWindow : Form
     private readonly TextBox server, key;
     private readonly NumericUpDown port, ccTime;
     private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton;
-    private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, clickMenu, joinLines, translateWhileTyping, autostart, showKey;
+    private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey;
     private readonly HotkeyBox hotkey;
     private readonly TextBox exclusions;
     private readonly Label connection, formatHint, status;
@@ -64,7 +64,6 @@ internal sealed class SettingsWindow : Form
         clickEnabled = Ui.NewCheckBox("Taste + Mausklick");
         clickModifier = Ui.NewCombo("Alt", "Strg", "Umschalt");
         clickButton = Ui.NewCombo("Rechtsklick", "Mittelklick");
-        clickMenu = Ui.NewCheckBox("erst ein kleines Menü zeigen (sonst sofort übersetzen)");
         exclusions = Ui.NewInput("z. B. game.exe, photoshop.exe");
         joinLines = Ui.NewCheckBox("Zeilenumbrüche aus PDFs zu Absätzen zusammenfügen");
         translateWhileTyping = Ui.NewCheckBox("Im Fenster beim Tippen automatisch übersetzen");
@@ -122,7 +121,6 @@ internal sealed class SettingsWindow : Form
         Field(ccEnabled, Caption("zweites C innerhalb von"), ccTime, Caption("ms"));
         Field(hotkeyEnabled, hotkey, Caption("(ins Feld klicken und Kürzel drücken)"));
         Field(clickEnabled, clickModifier, Caption("+"), clickButton);
-        Field("", clickMenu);
         Field("", joinLines);
         Field("Ausnahmen", exclusions);
         Hint("Programme, in denen kein Auslöser greift (exe-Namen, mit Komma getrennt). " +
@@ -281,7 +279,6 @@ internal sealed class SettingsWindow : Form
         clickEnabled.Checked = settings.ClickEnabled;
         clickModifier.SelectedIndex = (int)settings.ClickModifier;
         clickButton.SelectedIndex = (int)settings.ClickButton;
-        clickMenu.Checked = settings.ClickMenu;
         exclusions.Text = settings.Exclusions;
         joinLines.Checked = settings.JoinLines;
         translateWhileTyping.Checked = settings.TranslateWhileTyping;
@@ -294,7 +291,7 @@ internal sealed class SettingsWindow : Form
     {
         ccTime.Enabled = ccEnabled.Checked;
         hotkey.Enabled = hotkeyEnabled.Checked;
-        clickModifier.Enabled = clickButton.Enabled = clickMenu.Enabled = clickEnabled.Checked;
+        clickModifier.Enabled = clickButton.Enabled = clickEnabled.Checked;
     }
 
     private void OnModelListChanged()
@@ -362,7 +359,6 @@ internal sealed class SettingsWindow : Form
         settings.ClickEnabled = clickEnabled.Checked;
         settings.ClickModifier = (ModifierKey)Math.Max(0, clickModifier.SelectedIndex);
         settings.ClickButton = (ClickButton)Math.Max(0, clickButton.SelectedIndex);
-        settings.ClickMenu = clickMenu.Checked;
         settings.Exclusions = exclusions.Text.Trim();
         settings.JoinLines = joinLines.Checked;
         settings.TranslateWhileTyping = translateWhileTyping.Checked;

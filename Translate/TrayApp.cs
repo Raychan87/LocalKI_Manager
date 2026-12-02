@@ -13,7 +13,6 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Popup popup;
     private readonly Triggers triggers;
     private readonly NotifyIcon tray;
-    private readonly ContextMenuStrip clickMenu;
     private SettingsWindow? settingsWindow;
     private bool exiting, fetchingText;
 
@@ -52,8 +51,6 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(MenuItem("Beenden", Exit));
         tray = new NotifyIcon { Icon = icon, Text = "Local KI Translate", ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) window.ShowAndFocus(); };
-
-        clickMenu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false };
 
         triggers = new Triggers();
         triggers.Fired += async (kind, point, source) => await OnTriggeredAsync(kind, point, source);
@@ -94,28 +91,7 @@ internal sealed class TrayApp : ApplicationContext
             return;
         }
         string text = settings.JoinLines ? Selection.JoinLines(result.Text) : result.Text.Trim();
-
-        if (kind == TriggerKind.Click && settings.ClickMenu) ShowClickMenu(point, text, source);
-        else popup.ShowAt(point, text, source);
-    }
-
-    /// <summary>Kleines Menü an der Klickstelle (statt des Kontextmenüs des Programms).</summary>
-    private void ShowClickMenu(Point point, string text, IntPtr source)
-    {
-        clickMenu.Items.Clear();
-        string preview = text.Length > 40 ? text[..40].ReplaceLineEndings(" ") + " …" : text.ReplaceLineEndings(" ");
-        var header = new ToolStripMenuItem("„" + preview + "“") { Enabled = false };
-        clickMenu.Items.Add(header);
-        clickMenu.Items.Add(new ToolStripSeparator());
-        var translate = MenuItem("Übersetzen", () => popup.ShowAt(point, text, source));
-        translate.Font = new Font(clickMenu.Font, FontStyle.Bold);
-        clickMenu.Items.Add(translate);
-        clickMenu.Items.Add(MenuItem("Im Fenster übersetzen", () => { window.ShowAndFocus(); window.TranslateText(text); }));
-        clickMenu.Items.Add(new ToolStripSeparator());
-        clickMenu.Items.Add(MenuItem("Einstellungen …", OpenSettings));
-        // Das Menü braucht den Vordergrund, sonst schließt es nicht beim Klick daneben
-        Native.SetForegroundWindow(window.Handle);
-        clickMenu.Show(point);
+        popup.ShowAt(point, text, source);
     }
 
     // ================================================================ Fenster

@@ -110,6 +110,5 @@ __pycache__/
 Thumbs.db
 desktop.ini
 
-# ---- NSFW: alles mit "nsfw" im Namen (Ordner und Dateien, auch künftige Rezepte) bleibt privat.
 # Muss ganz unten stehen, damit keine Freigabe (!) darüber es wieder hereinholt.
 *[Nn][Ss][Ff][Ww]*
