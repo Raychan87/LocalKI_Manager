@@ -1,0 +1,37 @@
+{
+  "name": "anima-colored_background-normal",
+  "area": "background",
+  "model": "anima",
+  "purpose": "colored_background",
+  "tier": "normal",
+  "status": "untested",
+  "default": true,
+  "old_names": [
+    "anima-farbig_hintergrund-normal"
+  ],
+  "aliases": [
+    "farbig",
+    "anime",
+    "hintergrund"
+  ],
+  "title": "Farbiger Anime-Hintergrund",
+  "usage": "farbige Anime-Hintergruende ohne Figuren: Natur, Fantasy, Stadt, Zimmer; Standard 16:9.",
+  "prompt_hint": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder.",
+  "styles": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  }
+}

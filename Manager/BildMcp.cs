@@ -77,7 +77,7 @@ internal sealed class BildMcp : IDisposable
     {
         try
         {
-            using HttpResponseMessage r = await http.GetAsync("/gesund");
+            using HttpResponseMessage r = await http.GetAsync("/health");
             return r.IsSuccessStatusCode;
         }
         catch { return false; }

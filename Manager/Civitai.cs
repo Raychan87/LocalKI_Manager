@@ -58,13 +58,13 @@ internal static class Civitai
     public static string? FamilieVon(string baseModel) =>
         Basis.FirstOrDefault(x => x.Value.Contains(baseModel, StringComparer.OrdinalIgnoreCase)).Key;
 
-    /// <summary>Kategorie bei Civitai (Tag) → unsere Art. "figur" legt eine Figur statt eines Extras an.</summary>
+    /// <summary>Kategorie bei Civitai (Tag) → unsere Art (kind). "character" legt eine Figur statt eines Extras an.</summary>
     public static readonly (string Tag, string Art, string Anzeige)[] Kategorien =
     {
-        ("", "", "Alle Arten"), ("style", "stil", "Stil"), ("clothing", "kleidung", "Kleidung"), ("character", "figur", "Charakter (→ Figur)"),
-        ("poses", "pose", "Pose"), ("action", "aktion", "Aktion"), ("background", "hintergrund", "Hintergrund"),
-        ("buildings", "gebaeude", "Gebäude"), ("vehicle", "fahrzeug", "Fahrzeug"), ("objects", "objekt", "Objekt"),
-        ("concept", "konzept", "Konzept"), ("assets", "asset", "Asset"),
+        ("", "", "Alle Arten"), ("style", "style", "Stil"), ("clothing", "clothing", "Kleidung"), ("character", "character", "Charakter (→ Figur)"),
+        ("poses", "pose", "Pose"), ("action", "action", "Aktion"), ("background", "background", "Hintergrund"),
+        ("buildings", "building", "Gebäude"), ("vehicle", "vehicle", "Fahrzeug"), ("objects", "object", "Objekt"),
+        ("concept", "concept", "Konzept"), ("assets", "asset", "Asset"),
     };
 
     public static string ArtAusTags(IEnumerable<string> tags)
@@ -72,7 +72,7 @@ internal static class Civitai
         var t = tags.Select(x => x.ToLowerInvariant()).ToHashSet();
         foreach (var (tag, art, _) in Kategorien.Skip(1))
             if (t.Contains(tag) || t.Contains(tag.TrimEnd('s'))) return art;
-        return "sonstiges";
+        return "other";
     }
 
     private static HttpClient Http => LlamaModelle.Http;

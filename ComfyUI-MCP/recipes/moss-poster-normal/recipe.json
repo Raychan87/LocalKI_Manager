@@ -1,0 +1,19 @@
+{
+  "name": "moss-poster-normal",
+  "area": "gui_text",
+  "model": "moss",
+  "purpose": "poster",
+  "tier": "normal",
+  "status": "untested",
+  "megapixel": 1.8,
+  "print": false,
+  "aliases": [
+    "moss",
+    "poster",
+    "plakat",
+    "flyer"
+  ],
+  "title": "Poster / Flyer",
+  "usage": "Plakate, Flyer, Cover mit Bild und Text (anime oder realistisch); Standard hochkant.",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Motiv, Stil (Poster, Flyer, Schild, Logo-Schriftzug), Farben, Anordnung. Jeder Text WOERTLICH in Anfuehrungszeichen, mit Angabe wo und wie gross (\"title 'SUMMER FEST' in huge bold letters at the top\"). Deutscher Text geht, Englisch ist am sichersten."
+}

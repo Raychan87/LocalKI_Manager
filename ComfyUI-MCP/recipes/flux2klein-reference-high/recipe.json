@@ -1,0 +1,23 @@
+{
+  "name": "flux2klein-reference-high",
+  "area": "anime",
+  "model": "flux2klein",
+  "purpose": "reference",
+  "tier": "high",
+  "status": "untested",
+  "input_image": true,
+  "old_names": [
+    "flux2klein-referenz-high"
+  ],
+  "size_from": "latent",
+  "edit_megapixel": 1.0,
+  "aliases": [
+    "flux",
+    "klein",
+    "referenz",
+    "figur"
+  ],
+  "title": "Bild einer Figur nach Referenzbild in 2K-8K",
+  "usage": "neue Szene mit einer Figur aus einem Referenzbild (image = Pfad, oder character mit reference.png); danach Anima-Nachschliff auf 2K-8K (description = Anima-Tags).",
+  "prompt_hint": "Englische Saetze: was die Figur aus dem Referenzbild tun soll und wo, z. B. 'The girl from the reference image sitting in a cozy cafe, drinking tea, anime style.'"
+}

@@ -1,7 +1,7 @@
 "use strict";
 // Local KI Chat – Oberfläche. Netzwerk/Dateien macht C# (chrome.webview), hier nur Anzeige und Bedienung.
-// Namen, die vom Bild-MCP kommen (Parameter bild, rezept, stil …, Werkzeuge rezepte_liste …, Textfelder „Rezept:“ …),
-// bleiben bis zur Umstellung des ComfyUI-MCP deutsch (siehe docs/todo/comfyui-mcp.md).
+// Namen, die vom Bild-MCP kommen (Parameter image, recipe, style …, Werkzeuge list_recipes …), sind englisch;
+// angezeigt werden sie deutsch (TOOL_LABELS, AREA_LABELS, FIELD_LABELS). Die Textfelder seiner Antwort („Rezept:“ …) sind deutsch.
 
 const $ = (s, w = document) => w.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -200,7 +200,16 @@ function toolCard(a) {
   return d;
 }
 
-function toolLabel(n) { return { web_search: "🔎 Websuche", web_read: "🌐 Seite lesen" }[n] || "🖼 " + n.replace(/^bild_/, "Bild: ").replace(/_/g, " "); }
+// Anzeigenamen der Werkzeuge und Bereiche des Bild-MCP (unbekannte: Name mit Leerzeichen statt _)
+const TOOL_LABELS = { web_search: "🔎 Websuche", web_read: "🌐 Seite lesen", paint_by_numbers_from_image: "🖼 Malen nach Zahlen aus Bild",
+  animate_sticker: "🖼 Sticker animieren", list_characters: "🖼 Figuren-Liste", list_recipes: "🖼 Rezepte-Liste" };
+const AREA_LABELS = { anime: "Anime", scene: "Szene", background: "Hintergrund", manga: "Manga", sticker: "Sticker", photo: "Foto",
+  gui_text: "GUI-Text", edit: "Bearbeiten", paint_by_numbers: "Malen nach Zahlen", nsfw: "NSFW" };
+function toolLabel(n) {
+  if (TOOL_LABELS[n]) return TOOL_LABELS[n];
+  const area = n.match(/^image_(.+)$/)?.[1];
+  return "🖼 " + (area ? "Bild: " + (AREA_LABELS[area] || area.replace(/_/g, " ")) : n.replace(/_/g, " "));
+}
 function formatJson(j) { try { return JSON.stringify(JSON.parse(j), null, 2); } catch { return j; } }
 
 /** Kurzinfo unter einem erzeugten Bild aus der Antwort des Bild-MCP: Rezept · Modell · LoRA · Stil · Figur · Seed. */
@@ -607,7 +616,7 @@ $("#settingsSave").onclick = () => {
 
 function showImageTools() {
   const s = $("#imageTool"); const previous = s.value; s.innerHTML = "";
-  for (const w of state.tools.filter((w) => w.schema?.properties && !["rezepte_liste", "figuren_liste"].includes(w.name))) {
+  for (const w of state.tools.filter((w) => w.schema?.properties && !["list_recipes", "list_characters"].includes(w.name))) {
     const o = el("option", null, toolLabel(w.name).replace(/^🖼 /, "")); o.value = w.name; s.append(o);
   }
   if (!s.options.length) { const o = el("option", null, "Bild-MCP nicht verbunden"); o.value = ""; s.append(o); }
@@ -616,12 +625,19 @@ function showImageTools() {
 }
 $("#imageTool").onchange = showImageFields;
 
-/** Aus der Werkzeugbeschreibung: Rezepte ("- name*: wofür"), Stile ("Stile (Parameter stil): a, b"). */
+/** Aus der Werkzeugbeschreibung: Rezepte ("- name*: wofür"), Stile ("Stile (Parameter style): a, b"). */
 function choicesFrom(description) {
   const recipes = [...description.matchAll(/^- ([\w.-]+)(\*?): (.*)$/gm)].map((m) => ({ name: m[1], isDefault: !!m[2], text: m[3] }));
-  const styles = (description.match(/^Stile \(Parameter stil\): (.*)$/m)?.[1] || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const styles = (description.match(/^Stile \(Parameter style\): (.*)$/m)?.[1] || "").split(",").map((s) => s.trim()).filter(Boolean);
   return { recipes, styles };
 }
+
+// Beschriftung der Eingabefelder (Parameternamen des Bild-MCP → deutsch)
+const FIELD_LABELS = { prompt: "Prompt", image: "Bild", image2: "Bild 2", recipe: "Rezept", format: "Format", character: "Figur",
+  outfit: "Outfit", style: "Stil", crop: "Ausschnitt", variants: "Varianten", output: "Ausgabe", motion: "Bewegung", duration: "Dauer",
+  formats: "Formate", negative: "Negativ-Prompt", width: "Breite", height: "Höhe", seed: "Seed", target_size: "Zielgröße",
+  strength: "Stärke", description: "Beschreibung", extras: "Extras", cm: "cm", refine: "Nachschliff", type: "Art", colors: "Farben",
+  detail: "Detail", palette: "Palette", title: "Titel", area: "Bereich" };
 
 function showImageFields() {
   const w = state.tools.find((x) => x.name === $("#imageTool").value);
@@ -630,8 +646,8 @@ function showImageFields() {
   if (!w) return;
   const { recipes, styles } = choicesFrom(w.description);
   const required = new Set(w.schema.required || []);
-  // Parameternamen des Bild-MCP (deutsch, siehe oben)
-  const order = ["prompt", "bild", "bild2", "rezept", "format", "figur", "outfit", "stil", "ausschnitt", "varianten", "ausgabe", "art", "dauer", "formate"];
+  // Parameternamen des Bild-MCP (englisch, siehe oben)
+  const order = ["prompt", "image", "image2", "recipe", "format", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
   const props = Object.entries(w.schema.properties).filter(([k]) => k !== "save_to")
     .sort(([a], [b]) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)));
   // selten gebrauchte Felder zugeklappt
@@ -641,24 +657,24 @@ function showImageFields() {
   for (const [k, p] of props) {
     const target = order.includes(k) || required.has(k) ? z : moreFields;
     const l = el("label"); l.title = p.description || "";
-    l.append(el("span", null, k + (required.has(k) ? " *" : "")));
+    l.append(el("span", null, (FIELD_LABELS[k] || k) + (required.has(k) ? " *" : "")));
     let f;
-    if (k === "bild" || k === "bild2") {
+    if (k === "image" || k === "image2") {
       f = el("div", "dropZone", "Bild hierher ziehen, Strg+V oder klicken"); f.dataset.field = k; f.tabIndex = 0;
       f.onclick = () => { const i = el("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => i.files[0] && setImageInput(k, i.files[0]); i.click(); };
       f.onfocus = () => state.dropField = k;
       l.append(f); target.append(l); continue;
     }
     if (k === "prompt") { f = el("textarea"); f.rows = 4; f.placeholder = p.description || ""; }
-    else if (k === "rezept" && recipes.length) {
+    else if (k === "recipe" && recipes.length) {
       f = el("select"); f.append(Object.assign(el("option", null, "(automatisch wählen)"), { value: "" }));
       for (const r of recipes) { const o = el("option", null, r.name + (r.isDefault ? " ★" : "")); o.value = r.name; o.title = r.text; f.append(o); }
-    } else if (k === "figur" && /: .+ = /.test(p.description || "")) {
+    } else if (k === "character" && /: .+ = /.test(p.description || "")) {
       // "… (z. B. 'figur_a, figur_b'): holo = Holo, bocchi = Bocchi" → Auswahl, mehrere per Komma möglich
       const names = [...(p.description.split("): ").pop() || "").matchAll(/([\w.-]+) = ([^,]*)/g)];
       f = el("input"); f.setAttribute("list", "characterList"); f.placeholder = "Figur (mehrere mit Komma)";
       const dl = el("datalist"); dl.id = "characterList"; for (const [, n, a] of names) dl.append(Object.assign(el("option", null, a.trim()), { value: n })); l.append(dl);
-    } else if (k === "stil" && styles.length) {
+    } else if (k === "style" && styles.length) {
       f = el("input"); f.setAttribute("list", "styleList"); f.placeholder = "z. B. " + styles.slice(0, 3).join(", ");
       const dl = el("datalist"); dl.id = "styleList"; for (const s of styles) dl.append(Object.assign(el("option"), { value: s })); l.append(dl);
     } else if (p.enum) {
@@ -666,7 +682,7 @@ function showImageFields() {
       for (const v of p.enum) f.append(Object.assign(el("option", null, v), { value: v }));
     } else if (k === "format") {
       f = el("select"); f.append(Object.assign(el("option", null, "(Standard)"), { value: "" }));
-      for (const v of ["quadrat", "hoch", "quer", "16:9", "9:16", "21:9"]) f.append(Object.assign(el("option", null, v), { value: v }));
+      for (const [v, a] of [["square", "quadratisch"], ["portrait", "hoch"], ["landscape", "quer"], ["16:9", "16:9"], ["9:16", "9:16"], ["21:9", "21:9"]]) f.append(Object.assign(el("option", null, a), { value: v }));
     } else if (p.type === "integer" || p.type === "number") { f = el("input"); f.type = "number"; f.step = p.type === "integer" ? "1" : "any"; f.placeholder = p.description || ""; }
     else { f = el("input"); f.placeholder = p.description || ""; }
     f.dataset.field = k; f.dataset.type = p.type || "string";
@@ -675,7 +691,7 @@ function showImageFields() {
   if (moreFields.children.length) z.append(more);
 }
 
-function activeDropField() { return state.dropField || "bild"; }
+function activeDropField() { return state.dropField || "image"; }
 async function setImageInput(field, file) {
   const zone = document.querySelector(`.dropZone[data-field="${field}"]`);
   if (!zone) { toast("Dieses Werkzeug nimmt kein Eingabebild."); return; }
@@ -696,7 +712,7 @@ $("#imageRun").onclick = () => {
     args[f.dataset.field] = f.dataset.type === "integer" ? parseInt(v, 10) : f.dataset.type === "number" ? parseFloat(v) : v;
   }
   const w = state.tools.find((x) => x.name === tool);
-  for (const p of w?.schema?.required || []) if (!(p in args) && !state.imageInputs[p]) { toast(`Bitte „${p}“ ausfüllen.`); return; }
+  for (const p of w?.schema?.required || []) if (!(p in args) && !state.imageInputs[p]) { toast(`Bitte „${FIELD_LABELS[p] || p}“ ausfüllen.`); return; }
   const images = {}; for (const [k, a] of Object.entries(state.imageInputs)) images[k] = { name: a.name, data: a.data };
   state.imageBusy = true; $("#imageRun").textContent = "■ Abbrechen"; $("#imageStatus").textContent = "läuft … (lädt ggf. erst ComfyUI)";
   post({ type: "imageTool", tool, arguments: args, images });

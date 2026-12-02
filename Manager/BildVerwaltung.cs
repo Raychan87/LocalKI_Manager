@@ -48,7 +48,7 @@ internal sealed class BvFigur
     public string Name = "", Ordner = "", Anzeige = "";
     public string? Referenz;
     public List<BvLora> Loras = new();
-    public string Datei => Path.Combine(Ordner, "figur.json");
+    public string Datei => Path.Combine(Ordner, "character.json");
 }
 
 /// <summary>Ein Extra: Stil-, Kleidungs-, Pose-, Gebäude-LoRA … (ComfyUI-MCP\extras\&lt;name&gt;\extra.json).</summary>
@@ -77,13 +77,13 @@ internal sealed class BvDaten
 }
 
 /// <summary>
-/// Daten für „Bilder &amp; Rezepte“: kommen vom Bild-MCP (comfy_mcp.py --verwaltung – dort stehen die Regeln, welche
-/// Dateien ein Workflow braucht). Eigene Rezept-Anpassungen gehen nach ComfyUI-MCP\rezepte.lokal.json (nicht im Repo),
-/// Figuren werden direkt in ihrer figur.json geändert.
+/// Daten für „Bilder &amp; Rezepte“: kommen vom Bild-MCP (comfy_mcp.py --catalog – dort stehen die Regeln, welche
+/// Dateien ein Workflow braucht). Eigene Rezept-Anpassungen gehen nach ComfyUI-MCP\recipes.local.json (nicht im Repo),
+/// Figuren werden direkt in ihrer character.json geändert.
 /// </summary>
 internal static class BildVerwaltung
 {
-    public static string LokalDatei => Path.Combine(Pfade.Mcp, "rezepte.lokal.json");
+    public static string LokalDatei => Path.Combine(Pfade.Mcp, "recipes.local.json");
 
     public static readonly string[] Sampler =
     {
@@ -100,7 +100,7 @@ internal static class BildVerwaltung
             WorkingDirectory = Pfade.Mcp, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8,
         };
-        foreach (string a in new[] { "-I", "-X", "utf8", Path.Combine(Pfade.Mcp, "comfy_mcp.py"), "--verwaltung" }) psi.ArgumentList.Add(a);
+        foreach (string a in new[] { "-I", "-X", "utf8", Path.Combine(Pfade.Mcp, "comfy_mcp.py"), "--catalog" }) psi.ArgumentList.Add(a);
         using Process p = Process.Start(psi) ?? throw new Exception("Python von ComfyUI startet nicht");
         Task<string> aus = p.StandardOutput.ReadToEndAsync();
         Task<string> err = p.StandardError.ReadToEndAsync();
@@ -116,8 +116,8 @@ internal static class BildVerwaltung
     {
         using JsonDocument doc = JsonDocument.Parse(text);
         JsonElement w = doc.RootElement;
-        var d = new BvDaten { ModelsOrdner = Json.Text(w, "models_ordner") ?? "" };
-        if (Json.Feld(w, "bereiche") is JsonElement b && b.ValueKind == JsonValueKind.Object)
+        var d = new BvDaten { ModelsOrdner = Json.Text(w, "models_folder") ?? "" };
+        if (Json.Feld(w, "areas") is JsonElement b && b.ValueKind == JsonValueKind.Object)
             foreach (JsonProperty x in b.EnumerateObject()) d.Bereiche[x.Name] = x.Value.GetString() ?? "";
 
         static bool Wahr(JsonElement e, string n) => Json.Feld(e, n) is JsonElement v && v.ValueKind == JsonValueKind.True;
@@ -130,58 +130,58 @@ internal static class BildVerwaltung
             return w;
         }
 
-        if (Json.Feld(w, "rezepte") is JsonElement rz && rz.ValueKind == JsonValueKind.Array)
+        if (Json.Feld(w, "recipes") is JsonElement rz && rz.ValueKind == JsonValueKind.Array)
             foreach (JsonElement x in rz.EnumerateArray())
             {
                 var r = new BvRezept
                 {
-                    Name = Json.Text(x, "name") ?? "?", Ordner = Json.Text(x, "ordner") ?? "", Bereich = Json.Text(x, "bereich") ?? "",
-                    Titel = Json.Text(x, "titel") ?? "", Wofuer = Json.Text(x, "wofuer") ?? "", PromptHinweis = Json.Text(x, "prompt_hinweis") ?? "",
-                    Modell = Json.Text(x, "modell") ?? "", Familie = Json.Text(x, "familie") ?? "", Stufe = Json.Text(x, "stufe") ?? "",
-                    Status = Json.Text(x, "status") ?? "", Nsfw = Wahr(x, "nsfw"), StandardRezept = Wahr(x, "standard_rezept"),
-                    Standard = Wahr(x, "standard"), Aus = Wahr(x, "aus"), Eingabebild = Wahr(x, "eingabebild"),
-                    Stile = Json.Liste(x, "stile").ToList(), Dateien = Json.Liste(x, "dateien").ToList(), ZusatzFehlt = Json.Liste(x, "zusatz_fehlt").ToList(),
-                    EigeneStile = Json.Liste(x, "eigene_stile").ToList(), StandardStil = Json.Text(x, "standard_stil") ?? "",
-                    StandardStilRezept = Json.Text(x, "standard_stil_rezept") ?? "", Eigen = Wahr(x, "eigen"),
+                    Name = Json.Text(x, "name") ?? "?", Ordner = Json.Text(x, "folder") ?? "", Bereich = Json.Text(x, "area") ?? "",
+                    Titel = Json.Text(x, "title") ?? "", Wofuer = Json.Text(x, "usage") ?? "", PromptHinweis = Json.Text(x, "prompt_hint") ?? "",
+                    Modell = Json.Text(x, "model") ?? "", Familie = Json.Text(x, "family") ?? "", Stufe = Json.Text(x, "tier") ?? "",
+                    Status = Json.Text(x, "status") ?? "", Nsfw = Wahr(x, "nsfw"), StandardRezept = Wahr(x, "default_recipe"),
+                    Standard = Wahr(x, "default"), Aus = Wahr(x, "disabled"), Eingabebild = Wahr(x, "input_image"),
+                    Stile = Json.Liste(x, "styles").ToList(), Dateien = Json.Liste(x, "files").ToList(), ZusatzFehlt = Json.Liste(x, "missing_nodes").ToList(),
+                    EigeneStile = Json.Liste(x, "own_styles").ToList(), StandardStil = Json.Text(x, "default_style") ?? "",
+                    StandardStilRezept = Json.Text(x, "default_style_recipe") ?? "", Eigen = Wahr(x, "own"),
                 };
                 if (Json.Feld(x, "sampler") is JsonElement sa && sa.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement s in sa.EnumerateArray())
                         r.Sampler.Add(new BvSampler
                         {
-                            Workflow = Json.Text(s, "workflow") ?? "workflow.json", Id = Json.Text(s, "id") ?? "", Typ = Json.Text(s, "typ") ?? "",
-                            Titel = Json.Text(s, "titel") ?? "", Werte = Werte(Json.Feld(s, "werte")), Lokal = Werte(Json.Feld(s, "lokal")),
+                            Workflow = Json.Text(s, "workflow") ?? "workflow.json", Id = Json.Text(s, "id") ?? "", Typ = Json.Text(s, "type") ?? "",
+                            Titel = Json.Text(s, "title") ?? "", Werte = Werte(Json.Feld(s, "values")), Lokal = Werte(Json.Feld(s, "local")),
                         });
                 d.Rezepte.Add(r);
             }
 
-        if (Json.Feld(w, "dateien") is JsonElement df && df.ValueKind == JsonValueKind.Object)
+        if (Json.Feld(w, "files") is JsonElement df && df.ValueKind == JsonValueKind.Object)
             foreach (JsonProperty x in df.EnumerateObject())
             {
                 JsonElement v = x.Value;
                 d.Dateien[x.Name] = new BvDatei
                 {
-                    Schluessel = x.Name, Ordner = Json.Text(v, "ordner") ?? "", Datei = Json.Text(v, "datei") ?? "", Pfad = Json.Text(v, "pfad") ?? "",
-                    Url = Json.Text(v, "url"), Seite = Json.Text(v, "seite"), Lizenz = Json.Text(v, "lizenz"), Sha256 = Json.Text(v, "sha256"),
-                    Vorhanden = Wahr(v, "vorhanden"), Groesse = (long)(Json.Zahl(v, "groesse") ?? 0),
-                    Rezepte = Json.Liste(v, "rezepte").ToList(), Figuren = Json.Liste(v, "figuren").ToList(), Extras = Json.Liste(v, "extras").ToList(),
+                    Schluessel = x.Name, Ordner = Json.Text(v, "folder") ?? "", Datei = Json.Text(v, "file") ?? "", Pfad = Json.Text(v, "path") ?? "",
+                    Url = Json.Text(v, "url"), Seite = Json.Text(v, "page"), Lizenz = Json.Text(v, "license"), Sha256 = Json.Text(v, "sha256"),
+                    Vorhanden = Wahr(v, "exists"), Groesse = (long)(Json.Zahl(v, "size") ?? 0),
+                    Rezepte = Json.Liste(v, "recipes").ToList(), Figuren = Json.Liste(v, "characters").ToList(), Extras = Json.Liste(v, "extras").ToList(),
                 };
             }
 
-        if (Json.Feld(w, "figuren") is JsonElement fg && fg.ValueKind == JsonValueKind.Array)
+        if (Json.Feld(w, "characters") is JsonElement fg && fg.ValueKind == JsonValueKind.Array)
             foreach (JsonElement x in fg.EnumerateArray())
             {
                 var f = new BvFigur
                 {
-                    Name = Json.Text(x, "name") ?? "?", Ordner = Json.Text(x, "ordner") ?? "", Anzeige = Json.Text(x, "anzeige") ?? "",
-                    Referenz = Json.Text(x, "referenz"),
+                    Name = Json.Text(x, "name") ?? "?", Ordner = Json.Text(x, "folder") ?? "", Anzeige = Json.Text(x, "display_name") ?? "",
+                    Referenz = Json.Text(x, "reference"),
                 };
                 if (Json.Feld(x, "loras") is JsonElement lo && lo.ValueKind == JsonValueKind.Object)
                     foreach (JsonProperty l in lo.EnumerateObject())
                         f.Loras.Add(new BvLora
                         {
-                            Familie = l.Name, Datei = Json.Text(l.Value, "datei") ?? "", Trigger = Json.Text(l.Value, "trigger") ?? "",
-                            Staerke = Json.Zahl(l.Value, "staerke") ?? 1, Vorhanden = Wahr(l.Value, "vorhanden"),
-                            Schluessel = Json.Text(l.Value, "schluessel") ?? "", Quelle = Json.Text(l.Value, "_quelle") ?? "",
+                            Familie = l.Name, Datei = Json.Text(l.Value, "file") ?? "", Trigger = Json.Text(l.Value, "trigger") ?? "",
+                            Staerke = Json.Zahl(l.Value, "strength") ?? 1, Vorhanden = Wahr(l.Value, "exists"),
+                            Schluessel = Json.Text(l.Value, "key") ?? "", Quelle = Json.Text(l.Value, "_source") ?? "",
                         });
                 d.Figuren.Add(f);
             }
@@ -191,25 +191,25 @@ internal static class BildVerwaltung
             {
                 var e = new BvExtra
                 {
-                    Name = Json.Text(x, "name") ?? "?", Ordner = Json.Text(x, "ordner") ?? "", Anzeige = Json.Text(x, "anzeige") ?? "",
-                    Art = Json.Text(x, "art") ?? "sonstiges",
+                    Name = Json.Text(x, "name") ?? "?", Ordner = Json.Text(x, "folder") ?? "", Anzeige = Json.Text(x, "display_name") ?? "",
+                    Art = Json.Text(x, "kind") ?? "other",
                 };
                 if (Json.Feld(x, "loras") is JsonElement lo && lo.ValueKind == JsonValueKind.Object)
                     foreach (JsonProperty l in lo.EnumerateObject())
                         e.Loras.Add(new BvLora
                         {
-                            Familie = l.Name, Datei = Json.Text(l.Value, "datei") ?? "", Trigger = Json.Text(l.Value, "trigger") ?? "",
-                            Staerke = Json.Zahl(l.Value, "staerke") ?? 0.8, Vorhanden = Wahr(l.Value, "vorhanden"),
-                            Schluessel = Json.Text(l.Value, "schluessel") ?? "", Quelle = Json.Text(l.Value, "_quelle") ?? "",
+                            Familie = l.Name, Datei = Json.Text(l.Value, "file") ?? "", Trigger = Json.Text(l.Value, "trigger") ?? "",
+                            Staerke = Json.Zahl(l.Value, "strength") ?? 0.8, Vorhanden = Wahr(l.Value, "exists"),
+                            Schluessel = Json.Text(l.Value, "key") ?? "", Quelle = Json.Text(l.Value, "_source") ?? "",
                         });
                 d.Extras.Add(e);
             }
-        if (Json.Feld(w, "extra_arten") is JsonElement ea && ea.ValueKind == JsonValueKind.Object)
+        if (Json.Feld(w, "extra_kinds") is JsonElement ea && ea.ValueKind == JsonValueKind.Object)
             foreach (JsonProperty x in ea.EnumerateObject()) d.ExtraArten[x.Name] = x.Value.GetString() ?? x.Name;
         return d;
     }
 
-    // ------------------------------------------------------------------ Rezept-Anpassungen (rezepte.lokal.json)
+    // ------------------------------------------------------------------ Rezept-Anpassungen (recipes.local.json)
 
     /// <summary>
     /// Anpassungen eines Rezepts speichern: nur, was vom Rezept abweicht. aus/standard null = wie im Rezept.
@@ -221,8 +221,8 @@ internal static class BildVerwaltung
         JsonObject alle = LokalLesen();
         var alt = alle[rezept] as JsonObject;
         var e = new JsonObject();
-        if (aus) e["aus"] = true;
-        if (standard is bool st) e["standard"] = st;
+        if (aus) e["disabled"] = true;
+        if (standard is bool st) e["default"] = st;
         if (stile != null)
         {
             if (stile.Count > 0)
@@ -231,15 +231,15 @@ internal static class BildVerwaltung
                 foreach (var (n, x, sta) in stile)
                 {
                     var o = new JsonObject { ["extra"] = x };
-                    if (sta is double d) o["staerke"] = Math.Round(d, 2);
+                    if (sta is double d) o["strength"] = Math.Round(d, 2);
                     so[n] = o;
                 }
-                e["stile"] = so;
+                e["styles"] = so;
             }
         }
-        else if (alt?["stile"] is JsonNode bisher) e["stile"] = bisher.DeepClone();
-        if (!standardStilWieRezept) e["standard_stil"] = standardStil ?? "";
-        else if (stile == null && alt?["standard_stil"] is JsonNode bs) e["standard_stil"] = bs.DeepClone();
+        else if (alt?["styles"] is JsonNode bisher) e["styles"] = bisher.DeepClone();
+        if (!standardStilWieRezept) e["default_style"] = standardStil ?? "";
+        else if (stile == null && alt?["default_style"] is JsonNode bs) e["default_style"] = bs.DeepClone();
         var k = new JsonObject();
         foreach (var gruppe in knoten.Where(x => x.Value.Count > 0).GroupBy(x => x.Key.Workflow))
         {
@@ -258,7 +258,7 @@ internal static class BildVerwaltung
             }
             k[gruppe.Key] = wf;
         }
-        if (k.Count > 0) e["knoten"] = k;
+        if (k.Count > 0) e["nodes"] = k;
         if (e.Count > 0) alle[rezept] = e; else alle.Remove(rezept);
         LokalSchreiben(alle);
     }
@@ -270,7 +270,7 @@ internal static class BildVerwaltung
         foreach (BvRezept r in daten.Rezepte.Where(r => r.Bereich == neu.Bereich && r.Name != neu.Name))
         {
             var e = alle[r.Name] as JsonObject ?? new JsonObject();
-            if (r.StandardRezept) e["standard"] = false; else e.Remove("standard");
+            if (r.StandardRezept) e["default"] = false; else e.Remove("default");
             if (e.Count > 0) alle[r.Name] = e; else alle.Remove(r.Name);
         }
         LokalSchreiben(alle);
@@ -293,7 +293,7 @@ internal static class BildVerwaltung
                           new UTF8Encoding(false));
     }
 
-    // ------------------------------------------------------------------ Figuren (figur.json) und Extras (extra.json)
+    // ------------------------------------------------------------------ Figuren (character.json) und Extras (extra.json)
 
     public static JsonObject FigurLesen(BvFigur f) => JsonLesen(f.Datei);
     public static void FigurSchreiben(BvFigur f, JsonObject json) => JsonSchreiben(f.Datei, json);
@@ -311,33 +311,33 @@ internal static class BildVerwaltung
     }
 
     public static string ExtraOrdner => Path.Combine(Pfade.Mcp, "extras");
-    public static string FigurOrdner => Path.Combine(Pfade.Mcp, "figuren");
+    public static string FigurOrdner => Path.Combine(Pfade.Mcp, "characters");
 
     /// <summary>
-    /// Civitai-Modell als Extra (art = stil, kleidung …) oder als Figur (art = "figur") anlegen: je gewählter Version die
-    /// LoRA-Datei laden (SHA256 geprüft, schon vorhandene werden nicht neu geladen) und extra.json bzw. figur.json schreiben.
+    /// Civitai-Modell als Extra (kind = style, clothing …) oder als Figur (kind = "character") anlegen: je gewählter Version die
+    /// LoRA-Datei laden (SHA256 geprüft, schon vorhandene werden nicht neu geladen) und extra.json bzw. character.json schreiben.
     /// Gibt es das Extra/die Figur schon, kommen nur die Familien dazu. Die Civitai-Adresse der Version wird als _quelle gemerkt.
     /// </summary>
     public static async Task<string> AusCivitaiAnlegenAsync(CvModell m, List<CvVersion> versionen, string art, string name, string modelsOrdner,
                                                           IProgress<(string Text, long Gelesen, long Gesamt)> fortschritt, CancellationToken ct)
     {
-        bool figur = art == "figur";
-        string unter = figur ? "figuren" : "extras";
-        string json = Path.Combine(figur ? FigurOrdner : ExtraOrdner, name, figur ? "figur.json" : "extra.json");
+        bool figur = art == "character";
+        string unter = figur ? "characters" : "extras";
+        string json = Path.Combine(figur ? FigurOrdner : ExtraOrdner, name, figur ? "character.json" : "extra.json");
         JsonObject o = File.Exists(json) ? JsonLesen(json) : new JsonObject();
         o["name"] ??= name;
-        o["anzeige"] ??= m.Name;
+        o["display_name"] ??= m.Name;
         if (figur)
         {
-            o["aliase"] ??= new JsonArray();
-            o["erwachsen"] ??= false;
-            o["beschreibung"] ??= versionen.SelectMany(v => v.Trigger).FirstOrDefault() ?? "";
+            o["aliases"] ??= new JsonArray();
+            o["adult"] ??= false;
+            o["description"] ??= versionen.SelectMany(v => v.Trigger).FirstOrDefault() ?? "";
             o["outfits"] ??= new JsonObject();
         }
         else
         {
-            o["art"] = art;
-            o["beschreibung"] ??= m.Name;
+            o["kind"] = art;
+            o["description"] ??= m.Name;
         }
         var loras = o["loras"] as JsonObject ?? new JsonObject();
         o["loras"] = loras;
@@ -355,10 +355,10 @@ internal static class BildVerwaltung
             }
             loras[fam] = new JsonObject
             {
-                ["datei"] = unter + "\\" + d.Name,
-                ["staerke"] = figur ? 0.9 : 0.8,
+                ["file"] = unter + "\\" + d.Name,
+                ["strength"] = figur ? 0.9 : 0.8,
                 ["trigger"] = string.Join(", ", v.Trigger.Take(3)),
-                ["_quelle"] = $"https://civitai.com/models/{m.Id}?modelVersionId={v.Id}",
+                ["_source"] = $"https://civitai.com/models/{m.Id}?modelVersionId={v.Id}",
             };
         }
         JsonSchreiben(json, o);
@@ -368,7 +368,7 @@ internal static class BildVerwaltung
     // ------------------------------------------------------------------ Rezept kopieren
 
     /// <summary>
-    /// Rezept-Ordner kopieren (steckbrief.json + Workflows) als eigenes Rezept: neuer Name/Titel/Zweck, nicht Standard,
+    /// Rezept-Ordner kopieren (recipe.json + Workflows) als eigenes Rezept: neuer Name/Titel/Zweck, nicht Standard,
     /// ungetestet, ohne Aliase. Mit anpassungen: eigene Sampler-Werte, Stile und Standard-Stil werden fest übernommen.
     /// </summary>
     public static string RezeptKopieren(BvRezept r, string neu, string titel, string wofuer, bool anpassungen)
@@ -377,23 +377,23 @@ internal static class BildVerwaltung
         if (Directory.Exists(ziel)) throw new Exception($"Ein Rezept „{neu}“ gibt es schon.");
         Directory.CreateDirectory(ziel);
         foreach (string f in Directory.GetFiles(r.Ordner)) File.Copy(f, Path.Combine(ziel, Path.GetFileName(f)));
-        JsonObject sb = JsonLesen(Path.Combine(ziel, "steckbrief.json"));
+        JsonObject sb = JsonLesen(Path.Combine(ziel, "recipe.json"));
         sb["name"] = neu;
-        sb["titel"] = titel;
-        sb["wofuer"] = wofuer;
-        sb["status"] = "ungetestet";
-        sb["_eigen"] = true;
-        foreach (string k in new[] { "standard", "aliase", "alte_namen" }) sb.Remove(k);
+        sb["title"] = titel;
+        sb["usage"] = wofuer;
+        sb["status"] = "untested";
+        sb["_own"] = true;
+        foreach (string k in new[] { "default", "aliases", "old_names" }) sb.Remove(k);
         if (anpassungen && LokalLesen()[r.Name] is JsonObject lok)
         {
-            if (lok["stile"] is JsonObject st)
+            if (lok["styles"] is JsonObject st)
             {
-                var stile = sb["stile"] as JsonObject ?? new JsonObject();
+                var stile = sb["styles"] as JsonObject ?? new JsonObject();
                 foreach (var (k, v) in st) stile[k] = v?.DeepClone();
-                sb["stile"] = stile;
+                sb["styles"] = stile;
             }
-            if (lok["standard_stil"] is JsonNode ss) { if (ss.ToString().Length > 0) sb["standard_stil"] = ss.ToString(); else sb.Remove("standard_stil"); }
-            if (lok["knoten"] is JsonObject kn)
+            if (lok["default_style"] is JsonNode ss) { if (ss.ToString().Length > 0) sb["default_style"] = ss.ToString(); else sb.Remove("default_style"); }
+            if (lok["nodes"] is JsonObject kn)
                 foreach (var (wfName, knoten) in kn)
                 {
                     string wfDatei = Path.Combine(ziel, wfName);
@@ -407,8 +407,8 @@ internal static class BildVerwaltung
                     File.Delete(wfDatei + ".bak");
                 }
         }
-        JsonSchreiben(Path.Combine(ziel, "steckbrief.json"), sb);
-        File.Delete(Path.Combine(ziel, "steckbrief.json.bak"));
+        JsonSchreiben(Path.Combine(ziel, "recipe.json"), sb);
+        File.Delete(Path.Combine(ziel, "recipe.json.bak"));
         return ziel;
     }
 

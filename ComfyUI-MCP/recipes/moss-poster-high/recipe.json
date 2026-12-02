@@ -1,0 +1,19 @@
+{
+  "name": "moss-poster-high",
+  "area": "gui_text",
+  "model": "moss",
+  "purpose": "poster",
+  "tier": "high",
+  "status": "untested",
+  "megapixel": 1.8,
+  "print": true,
+  "aliases": [
+    "moss",
+    "poster",
+    "plakat",
+    "flyer"
+  ],
+  "title": "Poster / Flyer in 2K-4K",
+  "usage": "Plakate, Flyer, Cover mit Bild und Text (anime oder realistisch); Standard hochkant. Danach SeedVR2 auf target_size (Text bleibt scharf). Druckgroesse mit cm.",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Motiv, Stil (Poster, Flyer, Schild, Logo-Schriftzug), Farben, Anordnung. Jeder Text WOERTLICH in Anfuehrungszeichen, mit Angabe wo und wie gross (\"title 'SUMMER FEST' in huge bold letters at the top\"). Deutscher Text geht, Englisch ist am sichersten."
+}

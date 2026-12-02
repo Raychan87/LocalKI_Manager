@@ -379,7 +379,7 @@ internal sealed class TrayApp : ApplicationContext
 
     /// <summary>
     /// ComfyUI-Fortschritt für den Bild-MCP (der ihn an den Chat weitergibt – auch übers Netz, wo ComfyUI selbst
-    /// nicht erreichbar ist): ComfyUI-MCP\comfy_fortschritt.json, bei Änderung sofort, sonst alle 4 s.
+    /// nicht erreichbar ist): ComfyUI-MCP\comfy_progress.json, bei Änderung sofort, sonst alle 4 s.
     /// </summary>
     private void ComfyFortschrittSchreiben(Zustand z)
     {
@@ -390,14 +390,14 @@ internal sealed class TrayApp : ApplicationContext
             ComfyStand? c = z.Comfy;
             var o = new System.Text.Json.Nodes.JsonObject
             {
-                ["comfy"] = cm == null ? "aus" : cm.Bereit ? "bereit" : "lädt",
-                ["rechnet"] = c?.Rechnet ?? false, ["schritt"] = c?.Schritt, ["max"] = c?.Max,
-                ["durchgang"] = c?.Durchgang ?? 0, ["wartend"] = c?.Wartend ?? 0,
+                ["comfy"] = cm == null ? "off" : cm.Bereit ? "ready" : "loading",
+                ["computing"] = c?.Rechnet ?? false, ["step"] = c?.Schritt, ["max"] = c?.Max,
+                ["pass"] = c?.Durchgang ?? 0, ["queued"] = c?.Wartend ?? 0,
             };
             string inhalt = o.ToJsonString();
             if (inhalt == letzterFortschritt && DateTime.Now - fortschrittGeschrieben < TimeSpan.FromSeconds(4)) return;
-            o["zeit"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-            string datei = Path.Combine(Pfade.Mcp, "comfy_fortschritt.json");
+            o["time"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+            string datei = Path.Combine(Pfade.Mcp, "comfy_progress.json");
             File.WriteAllText(datei + ".tmp", o.ToJsonString());
             File.Move(datei + ".tmp", datei, true);
             letzterFortschritt = inhalt;

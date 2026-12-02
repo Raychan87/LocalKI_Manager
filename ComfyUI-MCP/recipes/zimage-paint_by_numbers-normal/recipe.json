@@ -1,0 +1,22 @@
+{
+  "name": "zimage-paint_by_numbers-normal",
+  "area": "paint_by_numbers",
+  "model": "zimage",
+  "purpose": "paint_by_numbers",
+  "tier": "normal",
+  "status": "tested",
+  "aliases": [
+    "comic",
+    "bilderbuch",
+    "malen",
+    "nach",
+    "zahlen"
+  ],
+  "old_names": [
+    "mnz-comic",
+    "zimage-malen_nach_zahlen-normal"
+  ],
+  "title": "Malen nach Zahlen, Comic-/Bilderbuch-Look",
+  "usage": "Malen-nach-Zahlen im Comic-/Bilderbuch-Look (Flat-Color-LoRA).",
+  "prompt_hint": "Normale englische Saetze wie bei Fotos, Motiv mit vielen Mustern, Blumen und Ornamenten."
+}

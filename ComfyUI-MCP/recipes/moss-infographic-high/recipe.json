@@ -1,0 +1,21 @@
+{
+  "name": "moss-infographic-high",
+  "area": "gui_text",
+  "model": "moss",
+  "purpose": "infographic",
+  "tier": "high",
+  "status": "untested",
+  "old_names": [
+    "moss-infografik-high"
+  ],
+  "megapixel": 1.8,
+  "aliases": [
+    "moss",
+    "infografik",
+    "diagramm",
+    "erklaerbild"
+  ],
+  "title": "Infografik in 2K-4K",
+  "usage": "Infografiken, Erklaerbilder, Schaubilder mit Beschriftungen; Standard hochkant. Danach SeedVR2 auf target_size (Text bleibt scharf).",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Thema, Aufbau (Titel oben, 3 Spalten, Diagramm, Icons, Pfeile), jede Beschriftung WOERTLICH in Anfuehrungszeichen, Farbschema, flacher Vektor-Stil."
+}

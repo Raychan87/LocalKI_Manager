@@ -1,0 +1,18 @@
+{
+  "name": "zimage-icon-normal",
+  "area": "sticker",
+  "model": "zimage",
+  "purpose": "icon",
+  "tier": "normal",
+  "status": "untested",
+  "post_processing": "icon",
+  "default_output": "png,ico",
+  "aliases": [
+    "icon",
+    "symbol",
+    "zimage"
+  ],
+  "title": "Modernes Programm-Icon",
+  "usage": "flaches, modernes Symbol-Icon, freigestellt, als ICO (16-256 px) + PNG",
+  "prompt_hint": "Englische Saetze: welches Symbol/Motiv, Farben, Stil (flat, minimal, rounded)."
+}

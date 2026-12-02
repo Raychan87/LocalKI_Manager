@@ -1,0 +1,25 @@
+{
+  "name": "wan-sticker_animated-normal",
+  "area": "sticker",
+  "model": "wan",
+  "purpose": "sticker_animated",
+  "tier": "normal",
+  "status": "untested",
+  "input_image": true,
+  "square_input": true,
+  "post_processing": "animation",
+  "old_names": [
+    "wan-sticker_animiert-normal"
+  ],
+  "default_output": "webm,gif,webp",
+  "aliases": [
+    "wan",
+    "animiert",
+    "animation",
+    "bewegt",
+    "video"
+  ],
+  "title": "Animierter Sticker per KI (Wan 2.2)",
+  "usage": "bewegt einen vorhandenen Sticker (image = Pfad, z. B. ein Ergebnis von anima-sticker): winken, blinzeln, Ohren zucken, nicken. Ergebnis als Schleife: WEBM (Telegram), GIF, WebP. Dauert einige Minuten. Einfache Bewegungen ohne KI (huepfen, wackeln) gehen schneller mit animate_sticker.",
+  "prompt_hint": "Englischer Satz, NUR die Bewegung: 'The girl waves her hand and smiles, her wolf ears twitch.'"
+}

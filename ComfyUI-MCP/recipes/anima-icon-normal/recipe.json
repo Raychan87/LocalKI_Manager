@@ -1,0 +1,17 @@
+{
+  "name": "anima-icon-normal",
+  "area": "sticker",
+  "model": "anima",
+  "purpose": "icon",
+  "tier": "normal",
+  "status": "untested",
+  "post_processing": "icon",
+  "default_output": "png,ico",
+  "aliases": [
+    "icon",
+    "maskottchen"
+  ],
+  "title": "Programm-Icon mit Anime-Maskottchen",
+  "usage": "Icon mit Anime-Figur/Maskottchen, freigestellt, als ICO (16-256 px) + PNG",
+  "prompt_hint": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, waving, thumbs up), KEIN Hintergrund beschreiben. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben."
+}

@@ -1,0 +1,22 @@
+{
+  "name": "moss-lettering-normal",
+  "area": "gui_text",
+  "model": "moss",
+  "purpose": "lettering",
+  "tier": "normal",
+  "status": "untested",
+  "old_names": [
+    "moss-schriftzug-normal"
+  ],
+  "megapixel": 1.8,
+  "aliases": [
+    "moss",
+    "schriftzug",
+    "logo",
+    "schild",
+    "text"
+  ],
+  "title": "Schriftzug / Schild / Logo-Text",
+  "usage": "einzelne Schriftzuege: Logo-Text, Ladenschild, Banner, Titel-Schrift in einem Stil; Standard 3:2.",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Motiv, Stil (Poster, Flyer, Schild, Logo-Schriftzug), Farben, Anordnung. Jeder Text WOERTLICH in Anfuehrungszeichen, mit Angabe wo und wie gross (\"title 'SUMMER FEST' in huge bold letters at the top\"). Deutscher Text geht, Englisch ist am sichersten."
+}

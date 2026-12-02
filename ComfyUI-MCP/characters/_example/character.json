@@ -1,0 +1,27 @@
+{
+  "_note": "Vorlage. Ordner mit _ am Anfang werden nicht geladen. Fuer eine eigene Figur Ordner kopieren und umbenennen (z. B. characters\\mira) oder einfacher: LoRA auf comfy-mcp\\setup-character.bat ziehen.",
+  "name": "mira",
+  "display_name": "Mira (eigene Figur)",
+  "aliases": [
+    "mira die magierin"
+  ],
+  "adult": false,
+  "description": "1girl, short silver hair, green eyes, pointy ears, freckles",
+  "loras": {
+    "illustrious": {
+      "file": "characters\\Mira-Illus.safetensors",
+      "strength": 1.0,
+      "trigger": "mira_oc, short silver hair, green eyes, pointy ears",
+      "_source": "Link zur Download-Seite der LoRA (nur zur Erinnerung)"
+    },
+    "anima": {
+      "file": "characters\\Mira-Anima.safetensors",
+      "strength": 1.0,
+      "trigger": "mira_oc"
+    }
+  },
+  "outfits": {
+    "default": "green hooded cloak, white blouse, brown belt, leather boots",
+    "sommer": "straw hat, white sundress"
+  }
+}

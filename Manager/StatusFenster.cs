@@ -353,12 +353,12 @@ internal sealed class StatusFenster : Form
         {
             Zeile("Rezept:  " + r.Rezept, "läuft " + Zeitangabe.Dauer(DateTime.Now - r.Start), Farben.Akzent, fText, Farben.Akzent);
         }
-        else if (r.Zustand == "fertig")
+        else if (r.Zustand == "done")
         {
             string dauer = r.Ende is DateTime ende ? $"{(int)(ende - r.Start).TotalSeconds} s" : "";
             Zeile("Zuletzt:  " + r.Rezept, $"{dauer}  ·  {Zeitangabe.Vor(r.Ende ?? r.Start)}", Farben.Text, fText, Farben.Gedimmt);
         }
-        else if (r.Zustand == "fehler")
+        else if (r.Zustand == "error")
         {
             Zeile("Fehler:  " + r.Rezept, Zeitangabe.Vor(r.Ende ?? r.Start), Farben.Rot, fText, Farben.Gedimmt);
             if (!string.IsNullOrEmpty(r.Fehler)) Zeile(r.Fehler, null, Farben.Rot, fKlein);

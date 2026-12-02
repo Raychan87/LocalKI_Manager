@@ -24,7 +24,7 @@ internal sealed class CivitaiDialog : FensterBasis
     private CancellationTokenSource? suchCts, ladeCts;
     private bool setztHaken;
 
-    /// <summary>Pfad der angelegten extra.json/figur.json (null = nichts angelegt).</summary>
+    /// <summary>Pfad der angelegten extra.json/character.json (null = nichts angelegt).</summary>
     public string? Angelegt { get; private set; }
 
     public CivitaiDialog(Icon icon, List<string> familien, string modelsOrdner, string startArt, string? startSuche = null)
@@ -107,7 +107,7 @@ internal sealed class CivitaiDialog : FensterBasis
 
         anlegenAls = Auswahl(S(200));
         anlegenAls.Items.Add("Figur (Charakter)");
-        foreach (var k in Civitai.Kategorien.Where(k => k.Art.Length > 0 && k.Art != "figur")) anlegenAls.Items.Add("Extra: " + k.Anzeige);
+        foreach (var k in Civitai.Kategorien.Where(k => k.Art.Length > 0 && k.Art != "character")) anlegenAls.Items.Add("Extra: " + k.Anzeige);
         anlegenAls.Items.Add("Extra: Sonstiges");
         name = Eingabe("kurzer Name (Parameter im Chat)", S(220));
         laden = Knopf("Herunterladen && anlegen", Farben.AkzentDunkel);
@@ -243,7 +243,7 @@ internal sealed class CivitaiDialog : FensterBasis
             if (versionen.Items.Count > 0) versionen.SelectedIndex = Enumerable.Range(0, versionen.Items.Count).FirstOrDefault(versionen.GetItemChecked);
 
             string vorschlagArt = Civitai.ArtAusTags(m.Tags);
-            anlegenAls.SelectedIndex = vorschlagArt == "figur" ? 0
+            anlegenAls.SelectedIndex = vorschlagArt == "character" ? 0
                 : Math.Max(0, anlegenAls.Items.IndexOf("Extra: " + (Civitai.Kategorien.FirstOrDefault(k => k.Art == vorschlagArt).Anzeige ?? "Sonstiges")));
             name.Text = Civitai.Kurzname(m.Name);
             KnopfPruefen();
@@ -309,8 +309,8 @@ internal sealed class CivitaiDialog : FensterBasis
         var gewaehlt = versionen.CheckedItems.OfType<VersionEintrag>().Select(v => v.V).ToList();
         string n = Civitai.Kurzname(name.Text);
         if (gewaehlt.Count == 0 || n.Length == 0) return;
-        string? artName = anlegenAls.SelectedIndex == 0 ? "figur"
-            : Civitai.Kategorien.FirstOrDefault(k => "Extra: " + k.Anzeige == (string?)anlegenAls.SelectedItem).Art is { Length: > 0 } a ? a : "sonstiges";
+        string? artName = anlegenAls.SelectedIndex == 0 ? "character"
+            : Civitai.Kategorien.FirstOrDefault(k => "Extra: " + k.Anzeige == (string?)anlegenAls.SelectedItem).Art is { Length: > 0 } a ? a : "other";
         ladeCts = new CancellationTokenSource();
         laden.Enabled = false;
         schliessen.Text = "Abbrechen";

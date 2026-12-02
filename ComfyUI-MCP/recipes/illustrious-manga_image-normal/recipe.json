@@ -1,0 +1,33 @@
+{
+  "name": "illustrious-manga_image-normal",
+  "area": "manga",
+  "model": "illustrious",
+  "purpose": "manga_image",
+  "tier": "normal",
+  "status": "untested",
+  "default": true,
+  "old_names": [
+    "illustrious-manga_bild-normal"
+  ],
+  "aliases": [
+    "manga",
+    "sw",
+    "bild"
+  ],
+  "title": "Manga-Bild S/W",
+  "usage": "fertige Manga-Illustration schwarz-weiss (Stile graustufen, raster, nur_linien).",
+  "prompt_hint": "Danbooru-Tags kommagetrennt (1girl, solo, long hair, blue eyes, school uniform, outdoors ...). Bekannte Charaktere als Danbooru-Tag, z. B. 'hatsune miku' oder 'character name (series)', dazu die Serie. Qualitaets-Tags NICHT selbst schreiben. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
+  "styles": {
+    "graustufen": {
+      "tags": "greyscale, shading"
+    },
+    "raster": {
+      "tags": "greyscale, screentones, halftone"
+    },
+    "nur_linien": {
+      "tags": "lineart, white background, no shading",
+      "negative": "shading, grey"
+    }
+  },
+  "default_style": "graustufen"
+}

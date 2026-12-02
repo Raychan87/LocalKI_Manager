@@ -22,8 +22,7 @@ internal sealed class McpResult
 
 /// <summary>
 /// Bild-MCP des Local KI Managers über HTTP (Port 9294): Werkzeuge, Aufrufe, Hochladen, Download.
-/// Pfade (/gesund, /hochladen, /bilder) und Schlüssel der Fortschrittsmeldungen kommen vom ComfyUI-MCP und werden
-/// erst mit ihm umbenannt (siehe docs/todo/comfyui-mcp.md).
+/// Pfade (/health, /upload, /images) und Schlüssel der Fortschrittsmeldungen kommen vom ComfyUI-MCP.
 /// </summary>
 internal sealed class McpClient : IDisposable
 {
@@ -49,7 +48,7 @@ internal sealed class McpClient : IDisposable
         try
         {
             using var cts = new CancellationTokenSource(3000);
-            using HttpResponseMessage r = await http.GetAsync(baseUrl + "/gesund", cts.Token);
+            using HttpResponseMessage r = await http.GetAsync(baseUrl + "/health", cts.Token);
             return r.IsSuccessStatusCode;
         }
         catch { return false; }
@@ -95,27 +94,27 @@ internal sealed class McpClient : IDisposable
         }
         result.Text = text.ToString().Trim();
         // Download-Links (volle Größe) aus dem Text – die stellt der Bild-MCP ans Ende
-        foreach (Match m in Regex.Matches(result.Text, @"https?://\S+/bilder/\S+"))
+        foreach (Match m in Regex.Matches(result.Text, @"https?://\S+/images/\S+"))
             result.Downloads.Add(m.Value.TrimEnd('.', ',', ')'));
         return result;
     }
 
-    /// <summary>Bild zum PC schicken (POST /hochladen) → "upload:&lt;name&gt;".</summary>
+    /// <summary>Bild zum PC schicken (POST /upload) → "upload:&lt;name&gt;".</summary>
     public async Task<string> UploadAsync(byte[] data, string name, CancellationToken ct)
     {
         using var content = new ByteArrayContent(data);
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        using HttpResponseMessage r = await http.PostAsync($"{baseUrl}/hochladen?name={Uri.EscapeDataString(name)}", content, ct);
+        using HttpResponseMessage r = await http.PostAsync($"{baseUrl}/upload?name={Uri.EscapeDataString(name)}", content, ct);
         string text = await r.Content.ReadAsStringAsync(ct);
         if (!r.IsSuccessStatusCode) throw new Exception("Hochladen fehlgeschlagen: " + text);
-        return JsonNode.Parse(text)?["bild"]?.GetValue<string>() ?? throw new Exception("Bild-MCP lieferte keinen Upload-Namen");
+        return JsonNode.Parse(text)?["image"]?.GetValue<string>() ?? throw new Exception("Bild-MCP lieferte keinen Upload-Namen");
     }
 
-    /// <summary>Datei in voller Größe vom Bild-MCP laden (/bilder/…, mit Key).</summary>
+    /// <summary>Datei in voller Größe vom Bild-MCP laden (/images/…, mit Key).</summary>
     public async Task<byte[]> DownloadAsync(string url, CancellationToken ct)
     {
         // Adresse kann vom Bild-MCP mit einem anderen Hostnamen kommen – Pfad an unsere Adresse hängen
-        int i = url.IndexOf("/bilder/", StringComparison.Ordinal);
+        int i = url.IndexOf("/images/", StringComparison.Ordinal);
         return await http.GetByteArrayAsync(i >= 0 ? baseUrl + url[i..] : url, ct);
     }
 
@@ -145,7 +144,7 @@ internal sealed class McpClient : IDisposable
                 {
                     JsonNode? p = j["params"];
                     onProgress?.Invoke(new McpProgress(p?["message"]?.GetValue<string>() ?? "läuft …", p?["comfy"]?.GetValue<string>(),
-                        Int(p?["schritt"]), Int(p?["max"]), Int(p?["durchgang"]), Int(p?["wartend"]), Int(p?["sekunden"])));
+                        Int(p?["step"]), Int(p?["max"]), Int(p?["pass"]), Int(p?["queued"]), Int(p?["seconds"])));
                 }
                 else if (j?["id"] != null) { response = j; break; }
             }

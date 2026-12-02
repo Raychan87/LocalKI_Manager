@@ -1,0 +1,39 @@
+{
+  "name": "illustrious-drawing_style-high",
+  "area": "edit",
+  "model": "illustrious",
+  "purpose": "drawing_style",
+  "tier": "high",
+  "status": "untested",
+  "input_image": true,
+  "old_names": [
+    "illustrious-zeichnung_stil-high"
+  ],
+  "edit_megapixel": 1.0,
+  "aliases": [
+    "stil",
+    "umwandeln",
+    "noobai",
+    "zeichnung"
+  ],
+  "title": "Zeichnung in anderen Stil umwandeln in 2K-8K",
+  "usage": "Bildaufbau bleibt (Tile-ControlNet), Stil/Look aendert sich nach Prompt und style; strength 0.4-0.8 (Standard 0.6). Ergebnis 2K-8K.",
+  "prompt_hint": "Danbooru-Tags kommagetrennt (1girl, solo, long hair, blue eyes, school uniform, outdoors ...). Bekannte Charaktere als Danbooru-Tag, z. B. 'hatsune miku' oder 'character name (series)', dazu die Serie. Qualitaets-Tags NICHT selbst schreiben. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
+  "styles": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  }
+}

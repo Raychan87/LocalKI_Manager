@@ -9,7 +9,7 @@ namespace LokalKI.Tray;
 ///   Rezepte  – Modelldateien je Rezept (fehlende laden), ein-/ausschalten, Standard im Bereich, Sampler-Werte anpassen
 ///   Modelle  – alle Dateien unter ComfyUI\models: wer sie nutzt, Quelle/Lizenz, laden, prüfen, löschen; neue per Adresse/Datei
 ///   Figuren  – Charakter-LoRAs: Namen, Auslösewörter, Stärke, Outfits; neue LoRA einrichten
-/// Eigene Rezept-Anpassungen stehen in ComfyUI-MCP\rezepte.lokal.json; nach Änderungen startet der Bild-MCP neu.
+/// Eigene Rezept-Anpassungen stehen in ComfyUI-MCP\recipes.local.json; nach Änderungen startet der Bild-MCP neu.
 /// </summary>
 internal sealed class BilderFenster : FensterBasis
 {
@@ -211,7 +211,7 @@ internal sealed class BilderFenster : FensterBasis
             Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
             BackColor = Farben.Flaeche, ForeColor = Farben.Text, Margin = new Padding(0, S(4), 0, 0), MinimumSize = new Size(0, S(60)),
         };
-        tipps.SetToolTip(rHinweis, "So schreibt die KI im Chat den Prompt für dieses Rezept (steht in steckbrief.json, Feld prompt_hinweis)");
+        tipps.SetToolTip(rHinweis, "So schreibt die KI im Chat den Prompt für dieses Rezept (steht in recipe.json, Feld prompt_hint)");
         var rRechts = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
         rRechts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         rRechts.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -704,8 +704,8 @@ internal sealed class BilderFenster : FensterBasis
         rUnter.Text = $"{r.Name}  ·  Bereich {r.Bereich}";
         rChips.Controls.Clear();
         rChips.Controls.Add(Chip(r.Familie, Farben.Text, "Modell-Familie"));
-        rChips.Controls.Add(Chip("Stufe " + r.Stufe, Farben.Text, r.Stufe == "high" ? "2K bis 8K, dauert länger" : null));
-        rChips.Controls.Add(r.Status == "getestet" ? Chip("getestet ✓", Farben.Gruen) : Chip(r.Status.Length > 0 ? r.Status : "ungetestet", Farben.Gedimmt));
+        rChips.Controls.Add(Chip("Stufe " + (r.Stufe == "fast" ? "schnell" : r.Stufe),Farben.Text, r.Stufe == "high" ? "2K bis 8K, dauert länger" : null));
+        rChips.Controls.Add(r.Status == "tested" ? Chip("getestet ✓", Farben.Gruen) : Chip(r.Status switch { "" or "untested" => "ungetestet", "planned" => "geplant", var s => s }, Farben.Gedimmt));
         if (r.Eingabebild) rChips.Controls.Add(Chip("braucht Eingabebild", Farben.Blau));
         if (r.Nsfw) rChips.Controls.Add(Chip("NSFW", Farben.Rot, "Nur über das Werkzeug bild_nsfw und nur mit erwachsenen Figuren"));
         if (r.Standard) rChips.Controls.Add(Chip("★ Standard", Farben.Gelb, "Wird genommen, wenn im Chat kein Rezept genannt ist"));
@@ -750,7 +750,7 @@ internal sealed class BilderFenster : FensterBasis
         int zeile = 1;
         foreach (BvSampler s in r.Sampler)
         {
-            // Haupt-Workflow ohne Vorsilbe, Varianten (workflow_foto.json) mit "foto: "
+            // Haupt-Workflow ohne Vorsilbe, Varianten (workflow_photo.json) mit "photo: "
             string name = (mehrereWf && s.Workflow != "workflow.json" ? Path.GetFileNameWithoutExtension(s.Workflow).Replace("workflow_", "") + ": " : "") + Kurz(s.Typ) + " " + s.Id;
             var l = new Label { Text = name, AutoSize = true, ForeColor = Farben.Text, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(3), S(10), S(3)) };
             new ToolTip().SetToolTip(l, $"{s.Typ} (Knoten {s.Id} in {s.Workflow})");
@@ -858,7 +858,7 @@ internal sealed class BilderFenster : FensterBasis
             geaendert = false;
             bildMcpNeuStarten();
             await NeuLadenAsync(r.Name);
-            Melden(rStatus, "Gespeichert in ComfyUI-MCP\\rezepte.lokal.json – der Bild-MCP ist neu gestartet (im Chat ggf. die Werkzeugliste neu laden).", Farben.Gruen);
+            Melden(rStatus, "Gespeichert in ComfyUI-MCP\\recipes.local.json – der Bild-MCP ist neu gestartet (im Chat ggf. die Werkzeugliste neu laden).", Farben.Gruen);
         }
         catch (Exception ex) { Melden(rStatus, ex.Message, Farben.Rot); }
     }
@@ -886,7 +886,7 @@ internal sealed class BilderFenster : FensterBasis
             rStile.Visible = rStile.Controls.Count > 0;
 
             rStilNeu.Items.Clear();
-            foreach (BvExtra x in daten.Extras.Where(x => x.Art == "stil" && x.Loras.Any(l => l.Familie == r.Familie && l.Vorhanden) && !eigene.Contains(x.Name) && !r.Stile.Contains(x.Name)))
+            foreach (BvExtra x in daten.Extras.Where(x => x.Art == "style" && x.Loras.Any(l => l.Familie == r.Familie && l.Vorhanden) && !eigene.Contains(x.Name) && !r.Stile.Contains(x.Name)))
                 rStilNeu.Items.Add(new ExtraWahl(x));
             rStilNeu.Parent!.Visible = rStilNeu.Items.Count > 0;
             if (rStilNeu.Items.Count > 0) rStilNeu.SelectedIndex = 0;
@@ -933,7 +933,7 @@ internal sealed class BilderFenster : FensterBasis
             BildVerwaltung.RezeptKopieren(r, d.RezeptName, d.Titel, d.Wofuer, d.Anpassungen);
             bildMcpNeuStarten();
             await NeuLadenAsync(d.RezeptName);
-            Melden(rStatus, $"Eigenes Rezept „{d.RezeptName}“ angelegt (Ordner rezepte\\{d.RezeptName}). Der Bild-MCP bietet es im Bereich „{r.Bereich}“ an.", Farben.Gruen);
+            Melden(rStatus, $"Eigenes Rezept „{d.RezeptName}“ angelegt (Ordner recipes\\{d.RezeptName}). Der Bild-MCP bietet es im Bereich „{r.Bereich}“ an.", Farben.Gruen);
         }
         catch (Exception ex) { Melden(rStatus, ex.Message, Farben.Rot); }
     }
@@ -997,7 +997,7 @@ internal sealed class BilderFenster : FensterBasis
             s.Controls.AddRange(new Control[]
             {
                 L("Name (Ordner, auch im Chat nutzbar)"), name, L("Titel"), titel, L("Wofür"), wofuer, anpassungen,
-                Gedimmt("Das neue Rezept liegt in ComfyUI-MCP\\rezepte und gehört zum selben Bereich. Es ist zunächst nicht Standard."),
+                Gedimmt("Das neue Rezept liegt in ComfyUI-MCP\\recipes und gehört zum selben Bereich. Es ist zunächst nicht Standard."),
                 fehler,
             });
             var k = Zeile(ok, ab);
@@ -1049,7 +1049,7 @@ internal sealed class BilderFenster : FensterBasis
         if (d.Url != null) q.Add("Download: " + d.Url);
         if (d.Sha256 != null) q.Add("SHA256: " + d.Sha256);
         if (d.Lizenz != null) q.Add("Lizenz: " + d.Lizenz + " (Details auf der Seite)");
-        if (q.Count == 0) q.Add("Keine Quelle in modelle.json bekannt – die Datei wurde von Hand oder über eine Adresse geladen.");
+        if (q.Count == 0) q.Add("Keine Quelle in models.json bekannt – die Datei wurde von Hand oder über eine Adresse geladen.");
         dQuelle.Text = string.Join("\n\n", q);
         string? seite = d.Seite == null ? null : CivitaiAdresse(d.Seite) ?? (d.Seite.StartsWith("http") ? d.Seite : null);
         dSeite.Visible = seite != null;
@@ -1104,15 +1104,15 @@ internal sealed class BilderFenster : FensterBasis
     private void FigurAnzeigen(BvFigur f)
     {
         fTitel.Text = f.Anzeige;
-        fUnter.Text = $"{f.Name}  ·  figuren\\{Path.GetFileName(f.Ordner)}\\figur.json";
+        fUnter.Text = $"{f.Name}  ·  characters\\{Path.GetFileName(f.Ordner)}\\character.json";
         Melden(fStatus, "", Farben.Gedimmt);
         JsonObject j;
         try { j = BildVerwaltung.FigurLesen(f); }
         catch (Exception ex) { Melden(fStatus, ex.Message, Farben.Rot); return; }
-        fAnzeige.Text = j["anzeige"]?.ToString() ?? "";
-        fAliase.Text = j["aliase"] is JsonArray a ? string.Join(", ", a.Select(x => x?.ToString())) : "";
-        fErwachsen.Checked = j["erwachsen"]?.GetValueKind() == System.Text.Json.JsonValueKind.True;
-        fBeschreibung.Text = j["beschreibung"]?.ToString() ?? "";
+        fAnzeige.Text = j["display_name"]?.ToString() ?? "";
+        fAliase.Text = j["aliases"] is JsonArray a ? string.Join(", ", a.Select(x => x?.ToString())) : "";
+        fErwachsen.Checked = j["adult"]?.GetValueKind() == System.Text.Json.JsonValueKind.True;
+        fBeschreibung.Text = j["description"]?.ToString() ?? "";
         fOutfits.Text = j["outfits"] is JsonObject o ? string.Join("\r\n", o.Select(x => $"{x.Key}: {x.Value}")) : "";
 
         LorasAufbauen(fLoras, f.Loras, f.Anzeige, loraFelder, 0.9);
@@ -1132,10 +1132,10 @@ internal sealed class BilderFenster : FensterBasis
         try
         {
             JsonObject j = BildVerwaltung.FigurLesen(f);
-            j["anzeige"] = fAnzeige.Text.Trim();
-            j["aliase"] = new JsonArray(fAliase.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => (JsonNode)x).ToArray());
-            j["erwachsen"] = fErwachsen.Checked;
-            j["beschreibung"] = fBeschreibung.Text.Trim();
+            j["display_name"] = fAnzeige.Text.Trim();
+            j["aliases"] = new JsonArray(fAliase.Text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(x => (JsonNode)x).ToArray());
+            j["adult"] = fErwachsen.Checked;
+            j["description"] = fBeschreibung.Text.Trim();
             var outfits = new JsonObject();
             foreach (string zeile in fOutfits.Lines)
             {
@@ -1149,7 +1149,7 @@ internal sealed class BilderFenster : FensterBasis
             geaendert = false;
             bildMcpNeuStarten();
             await NeuLadenAsync(f.Name);
-            Melden(fStatus, "Gespeichert (vorherige Fassung: figur.json.bak) – der Bild-MCP ist neu gestartet.", Farben.Gruen);
+            Melden(fStatus, "Gespeichert (vorherige Fassung: character.json.bak) – der Bild-MCP ist neu gestartet.", Farben.Gruen);
         }
         catch (Exception ex) { Melden(fStatus, ex.Message, Farben.Rot); }
     }
@@ -1202,9 +1202,9 @@ internal sealed class BilderFenster : FensterBasis
         foreach (var (l, st, tr, qu) in felder)
             if (loras[l.Familie] is JsonObject lo)
             {
-                lo["staerke"] = Math.Round((double)st.Value, 2);
+                lo["strength"] = Math.Round((double)st.Value, 2);
                 lo["trigger"] = tr.Text.Trim();
-                if (qu.Text.Trim().Length > 0) lo["_quelle"] = qu.Text.Trim(); else lo.Remove("_quelle");
+                if (qu.Text.Trim().Length > 0) lo["_source"] = qu.Text.Trim(); else lo.Remove("_source");
             }
     }
 
@@ -1218,8 +1218,8 @@ internal sealed class BilderFenster : FensterBasis
         JsonObject j;
         try { j = BildVerwaltung.JsonLesen(x.Datei); }
         catch (Exception ex) { Melden(xStatus, ex.Message, Farben.Rot); return; }
-        xAnzeige.Text = j["anzeige"]?.ToString() ?? "";
-        xBeschreibung.Text = j["beschreibung"]?.ToString() ?? "";
+        xAnzeige.Text = j["display_name"]?.ToString() ?? "";
+        xBeschreibung.Text = j["description"]?.ToString() ?? "";
         xTags.Text = j["tags"]?.ToString() ?? "";
         xArt.Items.Clear();
         foreach (var (k, v) in daten.ExtraArten) xArt.Items.Add(new ArtEintrag(k, v));
@@ -1239,10 +1239,10 @@ internal sealed class BilderFenster : FensterBasis
         try
         {
             JsonObject j = BildVerwaltung.JsonLesen(x.Datei);
-            j["anzeige"] = xAnzeige.Text.Trim().Length > 0 ? xAnzeige.Text.Trim() : x.Name;
-            j["beschreibung"] = xBeschreibung.Text.Trim();
+            j["display_name"] = xAnzeige.Text.Trim().Length > 0 ? xAnzeige.Text.Trim() : x.Name;
+            j["description"] = xBeschreibung.Text.Trim();
             if (xTags.Text.Trim().Length > 0) j["tags"] = xTags.Text.Trim(); else j.Remove("tags");
-            if (xArt.SelectedItem is ArtEintrag a) j["art"] = a.Schluessel;
+            if (xArt.SelectedItem is ArtEintrag a) j["kind"] = a.Schluessel;
             LorasUebernehmen(j, extraFelder);
             BildVerwaltung.JsonSchreiben(x.Datei, j);
             geaendert = false;
@@ -1291,7 +1291,7 @@ internal sealed class BilderFenster : FensterBasis
         }
         if (angelegt == null) return;
         bildMcpNeuStarten();
-        bool figur = angelegt.EndsWith("figur.json", StringComparison.OrdinalIgnoreCase);
+        bool figur = angelegt.EndsWith("character.json", StringComparison.OrdinalIgnoreCase);
         string name = Path.GetFileName(Path.GetDirectoryName(angelegt)!);
         AnsichtWechseln(figur ? Ansicht.Figuren : Ansicht.Extras, false);
         await NeuLadenAsync(figur ? name : "x:" + name);
@@ -1340,7 +1340,7 @@ internal sealed class BilderFenster : FensterBasis
                 }
                 break;
             case Ansicht.Figuren:
-                await CivitaiAsync("figur");
+                await CivitaiAsync("character");
                 break;
             default:
                 await CivitaiAsync("");
@@ -1353,7 +1353,7 @@ internal sealed class BilderFenster : FensterBasis
         switch (ansicht)
         {
             case Ansicht.Rezepte:
-                ImExplorer(Path.Combine(Pfade.Mcp, "rezepte"));
+                ImExplorer(Path.Combine(Pfade.Mcp, "recipes"));
                 break;
             case Ansicht.Modelle:
                 using (var dlg = new OpenFileDialog

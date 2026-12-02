@@ -480,7 +480,7 @@ internal sealed class MainWindow : Form
         imageRunning = new CancellationTokenSource();
         try
         {
-            // Eingabebilder (Felder bild/bild2 des Bild-MCP) erst zum PC hochladen
+            // Eingabebilder (Felder image/image2 des Bild-MCP) erst zum PC hochladen
             foreach (var (field, value) in (m["images"] as JsonObject ?? new JsonObject()).ToList())
                 if (value?["data"]?.GetValue<string>() is string data)
                     args[field] = await mcp.UploadAsync(Convert.FromBase64String(data), value["name"]?.GetValue<string>() ?? "bild.png", imageRunning.Token);

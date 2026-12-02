@@ -7,29 +7,32 @@ Zwei Betriebsarten:
   python -I comfy_mcp.py                       stdio (ein Prozess je Programm, nur auf diesem PC)
   python -I comfy_mcp.py --http [--port 9294]  Dauerdienst ueber HTTP (startet der Local KI Manager mit llama-swap):
       POST /mcp        MCP "Streamable HTTP" (lange Bildauftraege mit Lebenszeichen als Event-Stream)
-      POST /hochladen  Eingabebild hochladen (roh oder multipart) -> {"bild": "upload:<name>"}
-      GET  /bilder/..  fertige Dateien aus dem Bilder-Ordner herunterladen
-      GET  /gesund     Lebenszeichen ohne Key (fuer den Local KI Manager)
+      POST /upload     Eingabebild hochladen (roh oder multipart) -> {"image": "upload:<name>"}
+      GET  /images/..  fertige Dateien aus dem Bilder-Ordner herunterladen
+      GET  /health     Lebenszeichen ohne Key (fuer den Local KI Manager)
     Schutz: API-Key aus LLAMA_SWAP_KEY als "Authorization: Bearer <Key>" oder Browser-Anmeldung (Passwort = Key).
     Ohne Key nur auf 127.0.0.1.
 
 Aufbau neben diesem Skript:
-  einstellungen.json   Weg zu ComfyUI (llama-swap oder direkt), Ordner, Zeitlimits
-                       (rechner-eigene Werte/Key optional in einstellungen.lokal.json, nicht im Repo)
-  bereiche.json        Bereiche = ein MCP-Werkzeug je Bereich (bild_anime, bild_foto, ...)
-  rezepte/<name>/      ein Ordner je Rezept: steckbrief.json + workflow.json (ComfyUI-API-Format)
-  ../Data/Images/      fertige Bilder (Ordner in einstellungen.json, relativ zu diesem Skript)
+  settings.json        Weg zu ComfyUI (route: llama-swap oder direct), Ordner, Zeitlimits
+                       (rechner-eigene Werte/Key optional in settings.local.json, nicht im Repo)
+  areas.json           Bereiche = ein MCP-Werkzeug je Bereich (image_anime, image_photo, ...)
+  recipes/<name>/      ein Ordner je Rezept: recipe.json + workflow.json (ComfyUI-API-Format)
+  characters/<name>/   Figuren (Charakter-LoRAs): character.json, optional reference.png
+  extras/<name>/       Zusatz-LoRAs (Stil, Kleidung, Pose ...): extra.json
+  ../Data/Images/      fertige Bilder (Ordner in settings.json, relativ zu diesem Skript)
 
 Rezeptnamen: modell-zweck-stufe (z. B. illustrious-anime-high). Bindestrich trennt die Teile,
-Unterstrich verbindet Woerter im Zweck. Der Parameter "rezept" nimmt den vollen Namen ODER
+Unterstrich verbindet Woerter im Zweck. Der Parameter "recipe" nimmt den vollen Namen ODER
 Namensteile ("illustrious", "illustrious high", "anima 4k").
 
 Platzhalter in workflow.json (Werte als String):
-  %PROMPT% %NEGATIVE% %BESCHREIBUNG%   Texte
-  %BILD%                               Dateiname des Eingabebildes (wird nach ComfyUI\\input kopiert)
-  %ZIEL_W% %ZIEL_H%                    Endgroesse aus zielgroesse (lange Seite) und Seitenverhaeltnis
-  %EDIT_W% %EDIT_H%                    Bearbeitungsgroesse fuer Edit-Modelle (ca. 2 MP)
-  %STAERKE:0.3%                        Denoise des Nachschliffs, Zahl = Standard
+  %PROMPT% %NEGATIVE% %DESCRIPTION%   Texte
+  %IMAGE% %IMAGE2%                    Dateiname des Eingabebildes (wird nach ComfyUI\\input kopiert)
+  %TARGET_W% %TARGET_H%               Endgroesse aus target_size (lange Seite) und Seitenverhaeltnis
+  %EDIT_W% %EDIT_H%                   Bearbeitungsgroesse fuer Edit-Modelle (ca. 2 MP)
+  %STRENGTH:0.3%                      Denoise des Nachschliffs, Zahl = Standard
+  %CROP% %BACKGROUND%                 Bildausschnitt bzw. Hintergrundfarbe zum Freistellen
   seed / noise_seed                    bekommen alle denselben (zufaelligen oder angegebenen) Seed
 """
 import base64
@@ -47,28 +50,28 @@ import urllib.request
 import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SERVER_INFO = {"name": "comfyui-rezepte", "version": "2.1.0"}
+SERVER_INFO = {"name": "comfyui-recipes", "version": "2.1.0"}
 
 
 def log(*args):
     print("[comfy-mcp]", *args, file=sys.stderr, flush=True)
 
 
-STATUS_DATEI = os.path.join(HERE, "status.json")  # liest das Tray-Programm (Rezept, Zustand, Dauer)
+STATUS_FILE = os.path.join(HERE, "status.json")  # liest das Tray-Programm (Rezept, Zustand, Dauer)
 
 
-def status_schreiben(**werte):
-    werte["aktualisiert"] = time.time()
+def write_status(**values):
+    values["updated"] = time.time()
     # im HTTP-Dienst schreiben mehrere Auftraege gleichzeitig: eigene Zwischendatei je Thread
-    tmp =f"{STATUS_DATEI}.{os.getpid()}-{threading.get_ident()}.tmp"
-    for versuch in range(3):
+    tmp =f"{STATUS_FILE}.{os.getpid()}-{threading.get_ident()}.tmp"
+    for attempt in range(3):
         try:
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(werte, f, ensure_ascii=False)
-            os.replace(tmp, STATUS_DATEI)
+                json.dump(values, f, ensure_ascii=False)
+            os.replace(tmp, STATUS_FILE)
             return
         except OSError as e:  # Datei kurz vom Tray gesperrt
-            if versuch == 2:
+            if attempt == 2:
                 log("status.json nicht geschrieben:", e)
             time.sleep(0.1)
 
@@ -83,47 +86,47 @@ def _load_json(path, default=None):
         raise RuntimeError(f"{os.path.basename(path)} ist kein gueltiges JSON: {e}")
 
 
-def _pfad(p, default):
+def _path(p, default):
     p = (p or default).replace("\\", os.sep).replace("/", os.sep)
     return p if os.path.isabs(p) else os.path.normpath(os.path.join(HERE, p))
 
 
 # ---------------------------------------------------------------- Einstellungen
 
-S = _load_json(os.environ.get("COMFY_MCP_SETTINGS") or os.path.join(HERE, "einstellungen.json"), {}) or {}
+S = _load_json(os.environ.get("COMFY_MCP_SETTINGS") or os.path.join(HERE, "settings.json"), {}) or {}
 
 
-def _mischen(basis, neu):
-    for k, v in (neu or {}).items():
-        if isinstance(v, dict) and isinstance(basis.get(k), dict):
-            _mischen(basis[k], v)
+def _merge(base, new):
+    for k, v in (new or {}).items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge(base[k], v)
         else:
-            basis[k] = v
+            base[k] = v
 
 
-# Rechner-eigene Werte (z. B. anderer Pfad auf dem Notebook) in einstellungen.lokal.json - kommt nicht ins Git-Repo
-_mischen(S, _load_json(os.path.join(HERE, "einstellungen.lokal.json"), {}) or {})
-_C, _O = S.get("comfyui", {}), S.get("ordner", {})
+# Rechner-eigene Werte (z. B. anderer Pfad auf dem Notebook) in settings.local.json - kommt nicht ins Git-Repo
+_merge(S, _load_json(os.path.join(HERE, "settings.local.json"), {}) or {})
+_C, _O = S.get("comfyui", {}), S.get("folders", {})
 
-COMFY_DIR = os.environ.get("COMFY_DIR") or _pfad(_O.get("comfyui"), r"..\Tools\ComfyUI\ComfyUI")
+COMFY_DIR = os.environ.get("COMFY_DIR") or _path(_O.get("comfyui"), r"..\Tools\ComfyUI\ComfyUI")
 COMFY_INPUT_DIR = os.path.join(COMFY_DIR, "input")
-REZEPT_DIR = _pfad(_O.get("rezepte"), "rezepte")
-FIGUR_DIR = _pfad(_O.get("figuren"), "figuren")
-EXTRA_DIR = _pfad(_O.get("extras"), "extras")
-OUTPUT_DIR = os.environ.get("OUTPUT_DIR") or _pfad(_O.get("bilder"), r"..\Data\Images")
+RECIPE_DIR = _path(_O.get("recipes"), "recipes")
+CHARACTER_DIR = _path(_O.get("characters"), "characters")
+EXTRA_DIR = _path(_O.get("extras"), "extras")
+OUTPUT_DIR = os.environ.get("OUTPUT_DIR") or _path(_O.get("images"), r"..\Data\Images")
 # Malen nach Zahlen direkt aus dem eigenen Knoten-Ordner (in ComfyUI steht nur eine Verknuepfung darauf)
-MNZ_DIR = os.path.join(HERE, "custom_nodes", "comfyui-malen-nach-zahlen")
-if not os.path.isdir(MNZ_DIR):
-    MNZ_DIR = os.path.join(COMFY_DIR, "custom_nodes", "comfyui-malen-nach-zahlen")
+PBN_DIR = os.path.join(HERE, "custom_nodes", "comfyui-paint-by-numbers")
+if not os.path.isdir(PBN_DIR):
+    PBN_DIR = os.path.join(COMFY_DIR, "custom_nodes", "comfyui-paint-by-numbers")
 
-WEG = (os.environ.get("COMFY_WEG") or _C.get("weg") or "llama-swap").lower()
-if WEG == "direkt":
-    COMFY = (os.environ.get("COMFY_URL") or _C.get("direkt_url") or "http://127.0.0.1:8188").rstrip("/")
+ROUTE = (os.environ.get("COMFY_ROUTE") or _C.get("route") or "llama-swap").lower()
+if ROUTE == "direct":
+    COMFY = (os.environ.get("COMFY_URL") or _C.get("direct_url") or "http://127.0.0.1:8188").rstrip("/")
     KEY = ""
 else:
     SWAP_URL = (os.environ.get("SWAP_URL") or _C.get("llama_swap_url") or "http://127.0.0.1:9292").rstrip("/")
     COMFY = SWAP_URL + "/comfyui"
-    # Key nur aus der Umgebung (setx LLAMA_SWAP_KEY ...) oder aus einstellungen.lokal.json, nie aus einstellungen.json
+    # Key nur aus der Umgebung (setx LLAMA_SWAP_KEY ...) oder aus settings.local.json, nie aus settings.json
     KEY = (os.environ.get("SWAP_KEY") or os.environ.get(_C.get("api_key_env") or "LLAMA_SWAP_KEY")
            or _C.get("api_key") or "").strip()
 
@@ -132,20 +135,23 @@ MCP_KEY = (os.environ.get("SWAP_KEY") or os.environ.get(_C.get("api_key_env") or
            or _C.get("api_key") or "").strip()
 HTTP_PORT = 9294
 
-TIMEOUT_SEC = int(os.environ.get("TIMEOUT_SEC") or S.get("zeitlimit_sek") or 900)
-HIRES_TIMEOUT = max(TIMEOUT_SEC, int(S.get("zeitlimit_high_sek") or 2400))
-MAX_SEITE = int(S.get("max_seite") or 8192)
+TIMEOUT_SEC = int(os.environ.get("TIMEOUT_SEC") or S.get("timeout_sec") or 900)
+HIRES_TIMEOUT = max(TIMEOUT_SEC, int(S.get("timeout_high_sec") or 2400))
+MAX_SIDE = int(S.get("max_side") or 8192)
 EDIT_MP = float(S.get("edit_megapixel") or 2.0)
 
 # Modellfamilie eines Rezepts (bestimmt, welche Figuren-LoRA passt)
-FAMILIEN = {"anima": "anima", "illustrious": "illustrious", "noobai": "illustrious", "nova": "illustrious",
+FAMILIES = {"anima": "anima", "illustrious": "illustrious", "noobai": "illustrious", "nova": "illustrious",
             "wai": "illustrious", "pony": "pony", "lustify": "krea2"}   # Lustify ist ein Krea-2-Ableger
 
-FORMATE = {"quadrat": (1024, 1024), "hoch": (832, 1216), "quer": (1216, 832),
+FORMATS = {"square": (1024, 1024), "portrait": (832, 1216), "landscape": (1216, 832),
            "16:9": (1344, 768), "9:16": (768, 1344), "21:9": (1536, 640)}
-FORMAT_ALIAS = {"quadratisch": "quadrat", "square": "quadrat", "1:1": "quadrat", "hochformat": "hoch",
-                "portrait": "hoch", "2:3": "hoch", "querformat": "quer", "landscape": "quer", "3:2": "quer",
-                "breit": "16:9", "wallpaper": "16:9", "handy": "9:16", "ultrawide": "21:9", "panorama": "21:9"}
+# deutsche und andere gebraeuchliche Namen bleiben gueltig
+FORMAT_ALIAS = {"quadrat": "square", "quadratisch": "square", "1:1": "square",
+                "hoch": "portrait", "hochformat": "portrait", "2:3": "portrait",
+                "quer": "landscape", "querformat": "landscape", "3:2": "landscape",
+                "breit": "16:9", "wide": "16:9", "wallpaper": "16:9", "handy": "9:16", "phone": "9:16",
+                "ultrawide": "21:9", "panorama": "21:9"}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -168,7 +174,7 @@ def http(method, path, body=None, timeout=60, raw=False, data=None, ctype=None):
         detail = e.read().decode("utf-8", "replace")[:500]
         raise RuntimeError(f"HTTP {e.code} bei {path}: {detail}")
     except urllib.error.URLError as e:
-        raise RuntimeError(f"ComfyUI nicht erreichbar ({COMFY}, Weg '{WEG}'): {e.reason}")
+        raise RuntimeError(f"ComfyUI nicht erreichbar ({COMFY}, Weg '{ROUTE}'): {e.reason}")
     if raw:
         return content
     return json.loads(content.decode("utf-8")) if content else {}
@@ -176,112 +182,113 @@ def http(method, path, body=None, timeout=60, raw=False, data=None, ctype=None):
 
 # ---------------------------------------------------------------- Katalog
 
-def load_bereiche():
-    b = _load_json(os.path.join(HERE, "bereiche.json"), {}) or {}
+def load_areas():
+    b = _load_json(os.path.join(HERE, "areas.json"), {}) or {}
     # private Bereiche (z. B. fuer gitignorierte Rezepte) - kommt nicht ins Git-Repo
-    b.update(_load_json(os.path.join(HERE, "bereiche.lokal.json"), {}) or {})
+    b.update(_load_json(os.path.join(HERE, "areas.local.json"), {}) or {})
     return b
 
 
-REZEPT_LOKAL = os.path.join(HERE, "rezepte.lokal.json")
+RECIPES_LOCAL = os.path.join(HERE, "recipes.local.json")
 
 
-def load_rezept_lokal():
+def load_recipes_local():
     """Eigene Anpassungen aus dem Local KI Manager (nicht im Repo):
-    {"<rezept>": {"aus": true, "standard": false, "knoten": {"workflow.json": {"19": {"steps": 30, "cfg": 4.0}}}}}"""
-    return _load_json(REZEPT_LOKAL, {}) or {}
+    {"<rezept>": {"disabled": true, "default": false, "nodes": {"workflow.json": {"19": {"steps": 30, "cfg": 4.0}}}}}"""
+    return _load_json(RECIPES_LOCAL, {}) or {}
 
 
-def load_rezepte():
-    rez = {}
-    if not os.path.isdir(REZEPT_DIR):
-        return rez
-    lokal = load_rezept_lokal()
-    for d in sorted(os.listdir(REZEPT_DIR)):
-        sb_path = os.path.join(REZEPT_DIR, d, "steckbrief.json")
-        if not os.path.isfile(sb_path):
+def load_recipes():
+    recipes = {}
+    if not os.path.isdir(RECIPE_DIR):
+        return recipes
+    local = load_recipes_local()
+    for d in sorted(os.listdir(RECIPE_DIR)):
+        rec_path = os.path.join(RECIPE_DIR, d, "recipe.json")
+        if not os.path.isfile(rec_path):
             continue
         try:
-            sb = _load_json(sb_path)
+            rec = _load_json(rec_path)
         except RuntimeError as e:
             log(e)
             continue
-        sb.setdefault("name", d)
-        sb["_ordner"] = os.path.join(REZEPT_DIR, d)
-        anpassung = lokal.get(sb["name"]) or {}
-        sb["_knoten"] = anpassung.get("knoten") or {}
-        if anpassung.get("stile"):   # eigene Stile (meist mit Extra-LoRA) zusaetzlich zu denen des Rezepts
-            sb["stile"] = dict(sb.get("stile") or {}, **anpassung["stile"])
-            sb["_eigene_stile"] = sorted(anpassung["stile"])
-        if "standard_stil" in anpassung:
-            if anpassung["standard_stil"]:
-                sb["standard_stil"] = anpassung["standard_stil"]
+        rec.setdefault("name", d)
+        rec["_folder"] = os.path.join(RECIPE_DIR, d)
+        override = local.get(rec["name"]) or {}
+        rec["_nodes"] = override.get("nodes") or {}
+        if override.get("styles"):   # eigene Stile (meist mit Extra-LoRA) zusaetzlich zu denen des Rezepts
+            rec["styles"] = dict(rec.get("styles") or {}, **override["styles"])
+            rec["_own_styles"] = sorted(override["styles"])
+        if "default_style" in override:
+            if override["default_style"]:
+                rec["default_style"] = override["default_style"]
             else:
-                sb.pop("standard_stil", None)
-        if "standard" in anpassung:
-            sb["standard"] = bool(anpassung["standard"])
-        if anpassung.get("aus"):   # ausgeschaltet = wie "geplant": nicht anbieten, nicht auswaehlen
-            sb["_aus"] = True
-            sb["status"] = "geplant"
-        rez[sb["name"]] = sb
-    return rez
+                rec.pop("default_style", None)
+        if "default" in override:
+            rec["default"] = bool(override["default"])
+        if override.get("disabled"):   # ausgeschaltet = wie "geplant": nicht anbieten, nicht auswaehlen
+            rec["_disabled"] = True
+            rec["status"] = "planned"
+        recipes[rec["name"]] = rec
+    return recipes
 
 
 def _words(r):
     w = set(r["name"].replace("_", "-").split("-"))
-    w |= {str(r.get("modell", "")), str(r.get("stufe", ""))}
-    w |= set(str(r.get("zweck", "")).split("_"))
-    w |= {a.lower() for a in r.get("aliase", [])}
+    w |= {str(r.get("model", "")), str(r.get("tier", "")), TIER_ALIAS.get(r.get("tier"), "")}
+    w |= set(str(r.get("purpose", "")).split("_"))
+    w |= {a.lower() for a in r.get("aliases", [])}
     return {x.lower() for x in w if x}
 
 
-_STUFE_ORDER = {"normal": 0, "high": 1, "schnell": 2}
+_TIER_ORDER = {"normal": 0, "high": 1, "fast": 2}
+TIER_ALIAS = {"fast": "schnell"}   # deutsches Wort bleibt als Namensteil gueltig
 
 
-def resolve(rez, bereich, text, ziel_hint):
+def resolve(recipes, area, text, target_hint):
     """Rezept aus vollem Namen, altem Namen oder Namensteilen bestimmen."""
-    pool = [r for r in rez.values() if r.get("bereich") == bereich and r.get("status") != "geplant"]
+    pool = [r for r in recipes.values() if r.get("area") == area and r.get("status") != "planned"]
     if not text:
         if not pool:
-            raise RuntimeError(f"Im Bereich '{bereich}' gibt es noch kein Rezept.")
-        return sorted(pool, key=lambda r: (not r.get("standard"), _STUFE_ORDER.get(r.get("stufe"), 3)))[0]
+            raise RuntimeError(f"Im Bereich '{area}' gibt es noch kein Rezept.")
+        return sorted(pool, key=lambda r: (not r.get("default"), _TIER_ORDER.get(r.get("tier"), 3)))[0]
     t = text.strip().lower()
-    for r in rez.values():
-        if t == r["name"].lower() or t in [a.lower() for a in r.get("alte_namen", [])]:
-            return _guard(r, bereich)
+    for r in recipes.values():
+        if t == r["name"].lower() or t in [a.lower() for a in r.get("old_names", [])]:
+            return _guard(r, area)
     tokens = [x for x in re.split(r"[\s,\-_/+]+", t) if x]
     for i, tok in enumerate(tokens):
         m = re.fullmatch(r"(\d+(?:\.\d+)?)k", tok)
         if m:  # "4k" -> Stufe high + Zielgroesse
-            ziel_hint["zielgroesse"] = int(float(m.group(1)) * 1024)
+            target_hint["target_size"] = int(float(m.group(1)) * 1024)
             tokens[i] = "high"
     cands = [r for r in pool if all(tok in _words(r) for tok in tokens)]
     if not cands:  # auch in anderen Bereichen suchen (ausser NSFW)
-        cands = [r for r in rez.values() if r.get("status") != "geplant" and not r.get("nsfw")
+        cands = [r for r in recipes.values() if r.get("status") != "planned" and not r.get("nsfw")
                  and all(tok in _words(r) for tok in tokens)]
     if not cands:
-        raise RuntimeError(f"Kein Rezept passt zu '{text}'. Vorhanden in '{bereich}': "
+        raise RuntimeError(f"Kein Rezept passt zu '{text}'. Vorhanden in '{area}': "
                            + ", ".join(sorted(r["name"] for r in pool)))
-    cands.sort(key=lambda r: (not r.get("standard"), _STUFE_ORDER.get(r.get("stufe"), 3), r["name"]))
-    return _guard(cands[0], bereich)
+    cands.sort(key=lambda r: (not r.get("default"), _TIER_ORDER.get(r.get("tier"), 3), r["name"]))
+    return _guard(cands[0], area)
 
 
-def _guard(r, bereich):
-    if r.get("nsfw") and bereich != "nsfw":
-        raise RuntimeError("NSFW-Rezepte gibt es nur ueber das Werkzeug bild_nsfw, und nur auf ausdrueckliche Anfrage.")
+def _guard(r, area):
+    if r.get("nsfw") and area != "nsfw":
+        raise RuntimeError("NSFW-Rezepte gibt es nur ueber das Werkzeug image_nsfw, und nur auf ausdrueckliche Anfrage.")
     return r
 
 
 # ---------------------------------------------------------------- Figuren (Charakter-LoRAs)
 
-def load_figuren():
-    fig = {}
-    if not os.path.isdir(FIGUR_DIR):
-        return fig
-    for d in sorted(os.listdir(FIGUR_DIR)):
+def load_characters():
+    chars = {}
+    if not os.path.isdir(CHARACTER_DIR):
+        return chars
+    for d in sorted(os.listdir(CHARACTER_DIR)):
         if d.startswith("_"):   # _beispiel = Vorlage
             continue
-        p = os.path.join(FIGUR_DIR, d, "figur.json")
+        p = os.path.join(CHARACTER_DIR, d, "character.json")
         if os.path.isfile(p):
             try:
                 f = _load_json(p)
@@ -289,29 +296,29 @@ def load_figuren():
                 log(e)
                 continue
             f.setdefault("name", d)
-            f["_ordner"] = os.path.join(FIGUR_DIR, d)
-            fig[f["name"].lower()] = f
-    return fig
+            f["_folder"] = os.path.join(CHARACTER_DIR, d)
+            chars[f["name"].lower()] = f
+    return chars
 
 
-def find_figur(name):
-    fig = load_figuren()
+def find_character(name):
+    chars = load_characters()
     n = str(name).strip().lower()
-    for f in fig.values():
-        if n == f["name"].lower() or n in [a.lower() for a in f.get("aliase", [])]:
+    for f in chars.values():
+        if n == f["name"].lower() or n in [a.lower() for a in f.get("aliases", [])]:
             return f
-    raise RuntimeError(f"Figur '{name}' nicht gefunden. Vorhanden: {', '.join(fig) or 'keine'}")
+    raise RuntimeError(f"Figur '{name}' nicht gefunden. Vorhanden: {', '.join(chars) or 'keine'}")
 
 
 # ---------------------------------------------------------------- Extras (Stil-, Kleidungs-, Pose-, Gebaeude-LoRAs ...)
 
-EXTRA_ARTEN = {"stil": "Stil", "kleidung": "Kleidung", "pose": "Pose", "aktion": "Aktion", "hintergrund": "Hintergrund",
-               "gebaeude": "Gebaeude", "fahrzeug": "Fahrzeug", "objekt": "Objekt", "konzept": "Konzept",
-               "asset": "Asset", "sonstiges": "Sonstiges"}
+EXTRA_KINDS = {"style": "Stil", "clothing": "Kleidung", "pose": "Pose", "action": "Aktion", "background": "Hintergrund",
+               "building": "Gebaeude", "vehicle": "Fahrzeug", "object": "Objekt", "concept": "Konzept",
+               "asset": "Asset", "other": "Sonstiges"}
 
 
 def load_extras():
-    """extras/<name>/extra.json: name, anzeige, art, beschreibung, tags (ohne LoRA), loras.<familie> = datei/staerke/trigger."""
+    """extras/<name>/extra.json: name, display_name, kind, description, tags (ohne LoRA), loras.<familie> = file/strength/trigger."""
     ex = {}
     if not os.path.isdir(EXTRA_DIR):
         return ex
@@ -326,7 +333,7 @@ def load_extras():
                 log(e)
                 continue
             x.setdefault("name", d)
-            x["_ordner"] = os.path.join(EXTRA_DIR, d)
+            x["_folder"] = os.path.join(EXTRA_DIR, d)
             ex[x["name"].lower()] = x
     return ex
 
@@ -335,200 +342,208 @@ def find_extra(name):
     ex = load_extras()
     n = str(name).strip().lower()
     for x in ex.values():
-        if n == x["name"].lower() or n in [a.lower() for a in x.get("aliase", [])]:
+        if n == x["name"].lower() or n in [a.lower() for a in x.get("aliases", [])]:
             return x
     raise RuntimeError(f"Extra '{name}' nicht gefunden. Vorhanden: {', '.join(ex) or 'keine'}")
 
 
-def extra_anwenden(wf, r, x, staerke=None):
+def apply_extra(wf, r, x, strength=None):
     """LoRA des Extras fuer die Familie des Rezepts einsetzen. Gibt die Ausloesewoerter (oder Ersatz-Tags) zurueck."""
-    fam = familie(r)
+    fam = family(r)
     lo = (x.get("loras") or {}).get(fam)
-    if lo and lora_vorhanden(lo["datei"]):
-        inject_lora(wf, lo["datei"], staerke if staerke is not None else lo.get("staerke", 0.8))
+    if lo and lora_exists(lo["file"]):
+        inject_lora(wf, lo["file"], strength if strength is not None else lo.get("strength", 0.8))
         return lo.get("trigger", "")
     if x.get("tags"):
         return x["tags"]
-    passend = sorted(f for f, l in (x.get("loras") or {}).items() if lora_vorhanden(l.get("datei", "")))
+    matching = sorted(f for f, l in (x.get("loras") or {}).items() if lora_exists(l.get("file", "")))
     raise RuntimeError(f"Extra '{x['name']}' gibt es nicht fuer die Modellfamilie '{fam}' (Rezept {r['name']}). "
-                       + (f"Passende Familien: {', '.join(passend)} - ein Rezept dieser Familie nehmen."
-                          if passend else "Die LoRA-Datei fehlt noch."))
+                       + (f"Passende Familien: {', '.join(matching)} - ein Rezept dieser Familie nehmen."
+                          if matching else "Die LoRA-Datei fehlt noch."))
 
 
-def extras_namen(wert):
-    if isinstance(wert, list):
-        return [str(x).strip() for x in wert if str(x).strip()]
-    return [t.strip() for t in re.split(r"[,+;]", str(wert or "")) if t.strip()]
+def extra_names(value):
+    if isinstance(value, list):
+        return [str(x).strip() for x in value if str(x).strip()]
+    return [t.strip() for t in re.split(r"[,+;]", str(value or "")) if t.strip()]
 
 
 def apply_extras(wf, r, args):
-    tags, namen = [], []
-    for n in extras_namen(args.get("extras")):
+    tags, names = [], []
+    for n in extra_names(args.get("extras")):
         x = find_extra(n)
-        t = extra_anwenden(wf, r, x)
+        t = apply_extra(wf, r, x)
         if t:
             tags.append(t)
-        namen.append(x["name"])
-    return ", ".join(tags), namen
+        names.append(x["name"])
+    return ", ".join(tags), names
 
 
-def familie(r):
-    return r.get("familie") or FAMILIEN.get(r.get("modell"), r.get("modell"))
+def family(r):
+    return r.get("family") or FAMILIES.get(r.get("model"), r.get("model"))
 
 
-def lora_vorhanden(datei):
-    p = os.path.join(COMFY_DIR, "models", "loras", datei.replace("\\", os.sep).replace("/", os.sep))
+def lora_exists(filename):
+    p = os.path.join(COMFY_DIR, "models", "loras", filename.replace("\\", os.sep).replace("/", os.sep))
     return os.path.isfile(p) or not os.path.isdir(os.path.join(COMFY_DIR, "models"))
 
 
-MEHRERE_NEGATIV = "multiple girls, multiple boys, 2girls, 2boys, multiple views, reference sheet, split screen, clone"
-TAG_FAMILIEN = ("illustrious", "pony", "anima")   # Danbooru-Tags mit Personenzahl (1girl, 2girls, solo …)
+MULTI_NEGATIVE = "multiple girls, multiple boys, 2girls, 2boys, multiple views, reference sheet, split screen, clone"
+TAG_FAMILIES = ("illustrious", "pony", "anima")   # Danbooru-Tags mit Personenzahl (1girl, 2girls, solo …)
 
 
-def _personenzahl(r, wf, prompt, negative, args):
+def _person_count(r, wf, prompt, negative, args):
     """Danbooru-Modelle (Anima, Illustrious/NoobAI/WAI, Pony) brauchen die Personenzahl als Tag, sonst malen sie
     gern mehrere Figuren nebeneinander bzw. verschmelzen mehrere zu einer.
       keine Angabe oder genau eine Person -> 'solo' ergaenzen, mehrere Figuren im Negativ ausschliessen
       mehrere (2girls, 1girl+1boy, group …) -> 'multiple girls/boys' ergaenzen, 'solo' im Negativ ausschliessen
     Nicht bei Rezepten ohne Personen (ihr Negativ-Prompt schliesst Menschen aus) und bei 'no humans'.
     Gibt (prompt, negative, hinweis|None) zurueck."""
-    if familie(r) not in TAG_FAMILIEN or r.get("prompt_art") == "text":
+    if family(r) not in TAG_FAMILIES or r.get("prompt_type") == "text":
         return prompt, negative, None
     p = prompt.lower()
-    neg_vorlage = " ".join(n.get("inputs", {}).get("text", "") for n in wf.values()
+    neg_template = " ".join(n.get("inputs", {}).get("text", "") for n in wf.values()
                            if isinstance(n.get("inputs", {}).get("text"), str) and "%NEGATIVE%" in n["inputs"]["text"])
-    if re.search(r"\b(1girl|1boy|people|humans?)\b", neg_vorlage, re.I) or re.search(r"\bno[ _]humans\b", p):
+    if re.search(r"\b(1girl|1boy|people|humans?)\b", neg_template, re.I) or re.search(r"\bno[ _]humans\b", p):
         return prompt, negative, None
 
-    def anzahl(wort):
-        return sum(int(z) for z in re.findall(rf"\b(\d+)\+?{wort}s?\b", p))
-    maedchen, jungen, andere = anzahl("girl"), anzahl("boy"), anzahl("other")
-    gruppe = re.search(r"\b(multiple[ _](?:girls|boys|people)|group|couple|crowd|duo|trio|everyone)\b", p)
-    if gruppe or maedchen + jungen + andere >= 2:
-        zusatz = [t for t, bed in (("multiple girls", maedchen >= 2), ("multiple boys", jungen >= 2)) if bed and t not in p]
-        if zusatz:
-            prompt = prompt + ", " + ", ".join(zusatz)
+    def count(word):
+        return sum(int(z) for z in re.findall(rf"\b(\d+)\+?{word}s?\b", p))
+    girls, boys, others = count("girl"), count("boy"), count("other")
+    group = re.search(r"\b(multiple[ _](?:girls|boys|people)|group|couple|crowd|duo|trio|everyone)\b", p)
+    if group or girls + boys + others >= 2:
+        additions = [t for t, cond in (("multiple girls", girls >= 2), ("multiple boys", boys >= 2)) if cond and t not in p]
+        if additions:
+            prompt = prompt + ", " + ", ".join(additions)
         negative = ", ".join(x for x in (negative, "solo") if x)
-        return prompt, negative, "mehrere Personen: " + (", ".join(zusatz) + " ergaenzt, " if zusatz else "") + "'solo' ausgeschlossen"
+        return prompt, negative, "mehrere Personen: " + (", ".join(additions) + " ergaenzt, " if additions else "") + "'solo' ausgeschlossen"
     if re.search(r"\bsolo\b", p):
-        return prompt, ", ".join(x for x in (negative, MEHRERE_NEGATIV) if x), None
+        return prompt, ", ".join(x for x in (negative, MULTI_NEGATIVE) if x), None
     # ohne Personenzahl nur eingreifen, wenn ueberhaupt eine Person vorkommt (sonst kaeme bei Landschaft/Tier eine dazu)
     person = re.search(r"\b(girls?|boys?|wom[ae]n|m[ae]n|persons?|lady|ladies|guys?|female|male|character|maid|knight|"
                        r"witch|princess|prince|warrior|idol|teen|adult|mature)\b", p)
-    if maedchen + jungen + andere == 0 and not person and not args.get("figur"):
+    if girls + boys + others == 0 and not person and not args.get("character"):
         return prompt, negative, None
-    hinweis = ("eine Person: 'solo' ergaenzt" if maedchen + jungen + andere == 1
-               else "keine Personenzahl angegeben: 'solo' ergaenzt (fuer mehrere Personen z. B. 2girls angeben)")
-    return ("solo, " + prompt if prompt else "solo"), ", ".join(x for x in (negative, MEHRERE_NEGATIV) if x), hinweis
+    hint = ("eine Person: 'solo' ergaenzt" if girls + boys + others == 1
+            else "keine Personenzahl angegeben: 'solo' ergaenzt (fuer mehrere Personen z. B. 2girls angeben)")
+    return ("solo, " + prompt if prompt else "solo"), ", ".join(x for x in (negative, MULTI_NEGATIVE) if x), hint
 
 
-def figur_namen(wert):
+OUTFIT_ALIAS = {"standard": "default", "keins": "none", "keine": "none", "ohne": "none"}
+
+
+def character_names(value):
     """'figur_a' oder mehrere: 'figur_a, figur_b' / 'figur_a + figur_b' / 'figur_a und figur_b'."""
-    teile = wert if isinstance(wert, list) else re.split(r"\s*(?:,|\+|&|\bund\b|\band\b)\s*", str(wert))
-    return [t.strip() for t in teile if str(t).strip()]
+    parts = value if isinstance(value, list) else re.split(r"\s*(?:,|\+|&|\bund\b|\band\b)\s*", str(value))
+    return [t.strip() for t in parts if str(t).strip()]
 
 
-def apply_figur(wf, r, args):
+def apply_character(wf, r, args):
     """Figur(en) einsetzen: passende LoRA + Ausloesewoerter, sonst Beschreibung. Gibt (tags, info) zurueck.
     Mehrere Figuren in einem Bild: jede LoRA wird nur einmal geladen (z. B. eine LoRA fuer zwei Figuren)."""
-    figs = [find_figur(n) for n in figur_namen(args["figur"])]
+    figs = [find_character(n) for n in character_names(args["character"])]
     for f in figs:
-        if r.get("nsfw") and not f.get("erwachsen"):
-            raise RuntimeError(f"Die Figur {f.get('anzeige', f['name'])} ist nicht als erwachsen freigegeben und "
+        if r.get("nsfw") and not f.get("adult"):
+            raise RuntimeError(f"Die Figur {f.get('display_name', f['name'])} ist nicht als erwachsen freigegeben und "
                                "wird in NSFW-Rezepten nicht verwendet.")
-    fam = familie(r)
-    mehrere = len(figs) > 1
-    outfit = str(args.get("outfit") or "standard").strip().lower()
-    tags, infos, geladen = [], [], set()
-    if mehrere:
+    fam = family(r)
+    multiple = len(figs) > 1
+    outfit = str(args.get("outfit") or "default").strip().lower()
+    outfit = OUTFIT_ALIAS.get(outfit, outfit)
+    tags, infos, loaded = [], [], set()
+    if multiple:
         tags.append(f"{len(figs)}girls, multiple girls")
     for f in figs:
         lo = (f.get("loras") or {}).get(fam)
-        teil = []
-        if lo and lora_vorhanden(lo["datei"]):
-            if lo["datei"] not in geladen:
-                inject_lora(wf, lo["datei"], lo.get("staerke", 0.9))
-                geladen.add(lo["datei"])
-            teil.append(lo.get("trigger", ""))
-            infos.append(f"{f.get('anzeige', f['name'])} per LoRA {lo['datei']} ({lo.get('staerke', 0.9)})")
+        part = []
+        if lo and lora_exists(lo["file"]):
+            if lo["file"] not in loaded:
+                inject_lora(wf, lo["file"], lo.get("strength", 0.9))
+                loaded.add(lo["file"])
+            part.append(lo.get("trigger", ""))
+            infos.append(f"{f.get('display_name', f['name'])} per LoRA {lo['file']} ({lo.get('strength', 0.9)})")
         else:
-            beschr = f.get("beschreibung", "")
-            if mehrere:
-                beschr = re.sub(r"\b1girl,?\s*", "", beschr)
-            teil.append(beschr)
-            grund = "LoRA-Datei fehlt noch" if lo else f"keine LoRA fuer Modellfamilie '{fam}'"
-            infos.append(f"{f.get('anzeige', f['name'])} OHNE LoRA ({grund}), nur ueber Beschreibung - "
+            desc = f.get("description", "")
+            if multiple:
+                desc = re.sub(r"\b1girl,?\s*", "", desc)
+            part.append(desc)
+            reason = "LoRA-Datei fehlt noch" if lo else f"keine LoRA fuer Modellfamilie '{fam}'"
+            infos.append(f"{f.get('display_name', f['name'])} OHNE LoRA ({reason}), nur ueber Beschreibung - "
                          "Aehnlichkeit begrenzt. Dem Nutzer das sagen.")
-        if outfit != "keins":
+        if outfit != "none":
             outfits = f.get("outfits") or {}
             o = outfits.get(outfit)
-            if o is None and outfit != "standard":
-                if not mehrere:
+            if o is None and outfit != "default":
+                if not multiple:
                     raise RuntimeError(f"Outfit '{outfit}' gibt es bei {f['name']} nicht. Moeglich: "
-                                       + ", ".join(outfits) + ", keins")
-                o = outfits.get("standard")
-            if o and args.get("_ausschnitt") in ("oberkoerper", "schulter", "kopf"):
-                weg = UNTENRUM if args["_ausschnitt"] == "oberkoerper" else HUEFTE
-                o = ", ".join(x for x in (t.strip() for t in o.split(",")) if x and not weg.search(x))
+                                       + ", ".join(outfits) + ", none")
+                o = outfits.get("default")
+            if o and args.get("_crop") in ("upper_body", "shoulders", "head"):
+                drop = BELOW_WAIST if args["_crop"] == "upper_body" else HIP
+                o = ", ".join(x for x in (t.strip() for t in o.split(",")) if x and not drop.search(x))
             if o:
                 # "extra:french_maid_dress, white thighhighs" -> Kleidungs-LoRA einsetzen, Rest als Tags
                 rest = []
                 for t in (x.strip() for x in o.split(",")):
                     if t.lower().startswith("extra:"):
-                        trig = extra_anwenden(wf, r, find_extra(t[6:]))
+                        trig = apply_extra(wf, r, find_extra(t[6:]))
                         if trig:
                             rest.append(trig)
                     elif t:
                         rest.append(t)
-                teil.append(", ".join(rest))
-        tags.append(", ".join(t for t in teil if t))
-    if mehrere:
+                part.append(", ".join(rest))
+        tags.append(", ".join(t for t in part if t))
+    if multiple:
         infos.append("Mehrere Figuren: Kleidung/Pose pro Figur am besten im Prompt beschreiben")
     return ", ".join(t for t in tags if t), "; ".join(infos)
 
 
-def figuren_liste(args):
-    fig = load_figuren()
-    if not fig:
-        return [{"type": "text", "text": f"Keine Figuren in {FIGUR_DIR}"}]
-    zeilen = []
-    for f in fig.values():
-        teile = []
+def list_characters(args):
+    chars = load_characters()
+    if not chars:
+        return [{"type": "text", "text": f"Keine Figuren in {CHARACTER_DIR}"}]
+    lines = []
+    for f in chars.values():
+        parts = []
         for fam, lo in (f.get("loras") or {}).items():
-            teile.append(f"{fam}: {'bereit' if lora_vorhanden(lo['datei']) else 'Datei fehlt (' + lo['datei'] + ')'}")
-        zeilen.append(f"- {f['name']} ({f.get('anzeige', '')}), Aliase: {', '.join(f.get('aliase', [])) or '-'}; "
-                      f"LoRAs: {'; '.join(teile) or 'keine'}; Outfits: {', '.join(f.get('outfits') or {}) or '-'}; "
-                      f"NSFW: {'ja' if f.get('erwachsen') else 'nein'}")
-    zeilen.append("Mit LoRA passt eine Figur zu allen Rezepten dieser Modellfamilie (anima-*, illustrious-*, ...). "
+            parts.append(f"{fam}: {'bereit' if lora_exists(lo['file']) else 'Datei fehlt (' + lo['file'] + ')'}")
+        lines.append(f"- {f['name']} ({f.get('display_name', '')}), Aliase: {', '.join(f.get('aliases', [])) or '-'}; "
+                      f"LoRAs: {'; '.join(parts) or 'keine'}; Outfits: {', '.join(f.get('outfits') or {}) or '-'}; "
+                      f"NSFW: {'ja' if f.get('adult') else 'nein'}")
+    lines.append("Mit LoRA passt eine Figur zu allen Rezepten dieser Modellfamilie (anima-*, illustrious-*, ...). "
                   "Andere Rezepte bekommen nur die Beschreibung.")
-    return [{"type": "text", "text": "\n".join(zeilen)}]
+    return [{"type": "text", "text": "\n".join(lines)}]
 
 
 # ---------------------------------------------------------------- Workflow fuellen
 
 # Bildausschnitt fuer Sticker-Rezepte: (Tags fuer anima/illustrious, Text fuer Flux)
-AUSSCHNITTE = {
-    "ganzkoerper": ("full body", "full body, the whole character visible from head to toe"),
-    "oberkoerper": ("upper body", "upper body only, from the waist up"),
-    "schulter": ("portrait, head and shoulders", "head and shoulders only, cropped at the shoulders"),
-    "kopf": ("face, close-up", "close-up of the head and face only"),
+CROPS = {
+    "full_body": ("full body", "full body, the whole character visible from head to toe"),
+    "upper_body": ("upper body", "upper body only, from the waist up"),
+    "shoulders": ("portrait, head and shoulders", "head and shoulders only, cropped at the shoulders"),
+    "head": ("face, close-up", "close-up of the head and face only"),
 }
-AUSSCHNITT_ALIAS = {"ganz": "ganzkoerper", "full body": "ganzkoerper", "koerper": "ganzkoerper",
-                    "oberkörper": "oberkoerper", "upper body": "oberkoerper", "taille": "oberkoerper",
-                    "schultern": "schulter", "brust": "schulter", "portrait": "schulter", "portraet": "schulter",
-                    "emoji": "schulter", "büste": "schulter", "buste": "schulter",
-                    "gesicht": "kopf", "face": "kopf", "close-up": "kopf"}
+# deutsche Namen bleiben gueltig
+CROP_ALIAS = {"ganzkoerper": "full_body", "ganz": "full_body", "full body": "full_body", "koerper": "full_body",
+              "oberkoerper": "upper_body", "oberkörper": "upper_body", "upper body": "upper_body", "taille": "upper_body",
+              "schulter": "shoulders", "schultern": "shoulders", "shoulder": "shoulders", "brust": "shoulders",
+              "portrait": "shoulders", "portraet": "shoulders", "emoji": "shoulders", "büste": "shoulders",
+              "buste": "shoulders", "kopf": "head", "gesicht": "head", "face": "head", "close-up": "head"}
 # Kleidung unterhalb der Taille: faellt bei engem Ausschnitt aus dem Outfit (sonst malt das Modell
 # Schuhe/Hose irgendwohin, z. B. als zweite kleine Figur vor dem Bild)
-UNTENRUM = re.compile(r"\b(footwear|boots?|shoes?|sandals?|socks?|kneehighs?|thighhighs?|pantyhose|legwear|"
-                      r"leggings|pants|trousers|shorts|skirt|jeans|loafers|sneakers)\b", re.I)
+BELOW_WAIST = re.compile(r"\b(footwear|boots?|shoes?|sandals?|socks?|kneehighs?|thighhighs?|pantyhose|legwear|"
+                         r"leggings|pants|trousers|shorts|skirt|jeans|loafers|sneakers)\b", re.I)
 # bei Kopf/Schultern zusaetzlich alles an der Huefte
-HUEFTE = re.compile(UNTENRUM.pattern[:-3] + r"|sash|belt|pouch|bag|holster)\b", re.I)
+HIP = re.compile(BELOW_WAIST.pattern[:-3] + r"|sash|belt|pouch|bag|holster)\b", re.I)
 # Hintergrundfarbe zum Freistellen (Chroma-Key): eine Farbe, die in der Figur nicht vorkommt
-HINTERGRUENDE = {"gruen": ("green background", "bright green"), "blau": ("blue background", "bright blue")}
+BACKGROUNDS = {"green": ("green background", "bright green"), "blue": ("blue background", "bright blue")}
 
-NUM_PH = re.compile(r"^%(ZIEL_W|ZIEL_H|EDIT_W|EDIT_H|STAERKE)(?::([0-9.]+))?%$")
-MNZ_KEYS = ("farben", "detail", "palette", "titel")
+NUM_PH = re.compile(r"^%(TARGET_W|TARGET_H|EDIT_W|EDIT_H|STRENGTH)(?::([0-9.]+))?%$")
+PBN_KEYS = ("colors", "detail", "palette", "title")
+# deutsche Werte fuer den Malen-nach-Zahlen-Knoten bleiben gueltig (der Knoten selbst kennt nur die englischen)
+PBN_VALUE_ALIAS = {"detail": {"sehr-fein": "very_fine", "fein": "fine", "mittel": "medium", "grob": "coarse"},
+                   "palette": {"keine": "none"}}
 MODEL_LOADERS = ("UNETLoader", "CheckpointLoaderSimple")
 
 
@@ -548,26 +563,27 @@ def apply_size_args(wf, width, height):
             inputs["width"], inputs["height"] = int(width), int(height)
 
 
-def fill_workflow(wf, prompt, negative, seed, extra, vals, prompt_pflicht=True):
+def fill_workflow(wf, prompt, negative, seed, extra, vals, prompt_required=True):
     found_prompt = False
     for node in wf.values():
         inputs = node.get("inputs", {}) if isinstance(node, dict) else {}
-        if node.get("class_type") == "MalenNachZahlen":
-            for k in MNZ_KEYS:
+        if node.get("class_type") == "PaintByNumbers":
+            for k in PBN_KEYS:
                 if extra.get(k) not in (None, ""):
-                    inputs[k] = int(extra[k]) if k == "farben" else str(extra[k])
+                    v = str(extra[k]).strip()
+                    inputs[k] = int(v) if k == "colors" else PBN_VALUE_ALIAS.get(k, {}).get(v.lower(), v)
         for key, val in list(inputs.items()):
             if isinstance(val, str):
                 m = NUM_PH.match(val)
                 if m:
                     ph, default = m.group(1), m.group(2)
-                    if ph == "STAERKE":
-                        s = extra.get("staerke")
+                    if ph == "STRENGTH":
+                        s = extra.get("strength")
                         inputs[key] = min(0.9, max(0.05, float(s))) if s not in (None, "") else float(default or 0.3)
                     else:
                         inputs[key] = int(vals[ph])
                     continue
-                if val in ("%BILD%", "%BILD2%"):
+                if val in ("%IMAGE%", "%IMAGE2%"):
                     inputs[key] = vals[val.strip("%")]
                     continue
                 if "%PROMPT%" in val:
@@ -575,25 +591,25 @@ def fill_workflow(wf, prompt, negative, seed, extra, vals, prompt_pflicht=True):
                     found_prompt = True
                 if "%NEGATIVE%" in val:
                     val = val.replace("%NEGATIVE%", negative or "")
-                if "%BESCHREIBUNG%" in val:
-                    val = val.replace("%BESCHREIBUNG%", (extra.get("beschreibung") or "").strip())
-                for ph in ("AUSSCHNITT", "HINTERGRUND"):
-                    val = val.replace(f"%{ph}%", extra.get("_" + ph.lower() + "_wert") or "")
+                if "%DESCRIPTION%" in val:
+                    val = val.replace("%DESCRIPTION%", (extra.get("description") or "").strip())
+                for ph in ("CROP", "BACKGROUND"):
+                    val = val.replace(f"%{ph}%", extra.get("_" + ph.lower() + "_value") or "")
                 val = re.sub(r",(\s*,)+", ",", val)
                 inputs[key] = re.sub(r"(,\s*)+$", "", val.strip())
             if key in ("seed", "noise_seed") and isinstance(val, int):
                 inputs[key] = seed
-    if prompt_pflicht and not found_prompt:
+    if prompt_required and not found_prompt:
         raise RuntimeError("Im Workflow fehlt der Platzhalter %PROMPT%.")
     return wf
 
 
-def inject_lora(wf, datei, staerke, ziel=None):
+def inject_lora(wf, filename, strength, target=None):
     """LoraLoaderModelOnly hinter den (ersten) Modell-Lader haengen."""
-    if any(n.get("class_type") in ("LoraLoaderModelOnly", "LoraLoader") and n.get("inputs", {}).get("lora_name") == datei
+    if any(n.get("class_type") in ("LoraLoaderModelOnly", "LoraLoader") and n.get("inputs", {}).get("lora_name") == filename
            for n in wf.values()):
         return   # schon geladen (z. B. als Stil und als Extra)
-    src = ziel or next((k for k, n in wf.items() if n.get("class_type") in MODEL_LOADERS), None)
+    src = target or next((k for k, n in wf.items() if n.get("class_type") in MODEL_LOADERS), None)
     if not src:
         raise RuntimeError("Im Workflow gibt es keinen Modell-Lader fuer die LoRA.")
     new_id = f"lora{len([k for k in wf if k.startswith('lora')]) + 1}"
@@ -602,7 +618,7 @@ def inject_lora(wf, datei, staerke, ziel=None):
             if v == [src, 0]:
                 n["inputs"][k] = [new_id, 0]
     wf[new_id] = {"class_type": "LoraLoaderModelOnly",
-                  "inputs": {"model": [src, 0], "lora_name": datei, "strength_model": float(staerke)}}
+                  "inputs": {"model": [src, 0], "lora_name": filename, "strength_model": float(strength)}}
 
 
 # ---------------------------------------------------------------- Groessen / Eingabebild
@@ -629,33 +645,33 @@ def _parse_size(v):
     try:
         return int(float(s[:-1]) * 1024) if s.endswith("k") else int(float(s))
     except ValueError:
-        raise RuntimeError(f"zielgroesse '{v}' nicht verstanden (z. B. 4096 oder 4k).")
+        raise RuntimeError(f"target_size '{v}' nicht verstanden (z. B. 4096 oder 4k).")
 
 
-UPLOAD_DIR = os.path.join(OUTPUT_DIR, "_hochgeladen")
+UPLOAD_DIR = os.path.join(OUTPUT_DIR, "_uploads")
 MAX_UPLOAD = 50 * 1024 * 1024
 
 
-def upload_speichern(daten, name):
-    """Hochgeladenes/geschicktes Bild in Data\\Images\\_hochgeladen ablegen; gibt den Dateinamen zurueck."""
-    if not daten:
+def save_upload(data, name):
+    """Hochgeladenes/geschicktes Bild in Data\\Images\\_uploads ablegen; gibt den Dateinamen zurueck."""
+    if not data:
         raise RuntimeError("Leeres Bild.")
-    if len(daten) > MAX_UPLOAD:
+    if len(data) > MAX_UPLOAD:
         raise RuntimeError(f"Bild zu gross (hoechstens {MAX_UPLOAD // 1024 // 1024} MB).")
-    base = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(name or ""))[-60:].lstrip("._") or "bild.png"
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(name or ""))[-60:].lstrip("._") or "image.png"
     if "." not in base:
         base += ".png"
-    datei = f"{uuid.uuid4().hex[:8]}_{base}"
+    filename = f"{uuid.uuid4().hex[:8]}_{base}"
     os.makedirs(UPLOAD_DIR, exist_ok=True)
-    with open(os.path.join(UPLOAD_DIR, datei), "wb") as f:
-        f.write(daten)
-    return datei
+    with open(os.path.join(UPLOAD_DIR, filename), "wb") as f:
+        f.write(data)
+    return filename
 
 
-def bild_aufloesen(wert):
-    """Eingabebild als Pfad auf diesem PC. Erlaubt: Pfad, 'upload:<name>' (POST /hochladen),
+def resolve_image(value):
+    """Eingabebild als Pfad auf diesem PC. Erlaubt: Pfad, 'upload:<name>' (POST /upload),
     http(s)-Link, Data-URL (data:image/png;base64,...) oder reines Base64."""
-    v = str(wert or "").strip().strip('"')
+    v = str(value or "").strip().strip('"')
     if not v:
         return v
     if v.lower().startswith("upload:"):
@@ -667,33 +683,33 @@ def bild_aufloesen(wert):
         req = urllib.request.Request(v, headers={"User-Agent": "comfy-mcp"})
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
-                daten = resp.read(MAX_UPLOAD + 1)
+                data = resp.read(MAX_UPLOAD + 1)
         except (urllib.error.URLError, OSError) as e:
             raise RuntimeError(f"Bild-Link nicht geladen ({v}): {e}")
         name = os.path.basename(urllib.parse.urlparse(v).path) or "link.png"
-        return os.path.join(UPLOAD_DIR, upload_speichern(daten, name))
-    endung, b64 = None, None
+        return os.path.join(UPLOAD_DIR, save_upload(data, name))
+    ext, b64 = None, None
     if v.lower().startswith("data:"):
-        kopf, _, b64 = v.partition(",")
-        m = re.search(r"image/(\w+)", kopf)
-        endung = m.group(1) if m else "png"
+        header, _, b64 = v.partition(",")
+        m = re.search(r"image/(\w+)", header)
+        ext = m.group(1) if m else "png"
     elif len(v) > 256 and re.fullmatch(r"[A-Za-z0-9+/=\s]+", v):
-        b64, endung = v, "png"
+        b64, ext = v, "png"
     if b64 is not None:
         try:
-            daten = base64.b64decode(re.sub(r"\s+", "", b64), validate=True)
+            data = base64.b64decode(re.sub(r"\s+", "", b64), validate=True)
         except ValueError:
             raise RuntimeError("Bild als Base64 nicht lesbar.")
-        return os.path.join(UPLOAD_DIR, upload_speichern(daten, "bild." + endung.replace("jpeg", "jpg")))
+        return os.path.join(UPLOAD_DIR, save_upload(data, "image." + ext.replace("jpeg", "jpg")))
     return v
 
 
-def prepare_image(path, quadrat=False):
+def prepare_image(path, square=False):
     """Bild einlesen (Drehung aus EXIF, Transparenz -> weiss), als PNG nach ComfyUI\\input legen.
-    quadrat: mit weissem Rand quadratisch machen (z. B. fuer Wan-Animationen)."""
+    square: mit weissem Rand quadratisch machen (z. B. fuer Wan-Animationen)."""
     path = (path or "").strip().strip('"')
     if not path or not os.path.isfile(path):
-        raise RuntimeError(f"Bild nicht gefunden: {path or '(kein Pfad angegeben, Parameter bild)'}")
+        raise RuntimeError(f"Bild nicht gefunden: {path or '(kein Pfad angegeben, Parameter image)'}")
     from io import BytesIO
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS = 400_000_000
@@ -705,7 +721,7 @@ def prepare_image(path, quadrat=False):
         im = bg
     else:
         im = im.convert("RGB")
-    if quadrat and im.width != im.height:
+    if square and im.width != im.height:
         q = Image.new("RGB", (max(im.size),) * 2, (255, 255, 255))
         q.paste(im, ((q.width - im.width) // 2, (q.height - im.height) // 2))
         im = q
@@ -743,31 +759,31 @@ def _skip_upscalers(wf):
                 wf.pop(loader[0], None)
 
 
-def plan_sizes(wf, args, edit_mp=None, ziel_min=1024, basis="bild"):
+def plan_sizes(wf, args, edit_mp=None, target_min=1024, size_from="image"):
     text = json.dumps(wf)
     edit_mp = edit_mp or EDIT_MP
     vals, info = {}, []
-    if "%BILD%" in text:
-        name, (bw, bh) = prepare_image(args.get("bild"), quadrat=bool(args.get("_quadrat")))
-        vals["BILD"] = name
+    if "%IMAGE%" in text:
+        name, (bw, bh) = prepare_image(args.get("image"), square=bool(args.get("_square")))
+        vals["IMAGE"] = name
         info.append(f"Eingabe {bw}x{bh}")
-        if "%BILD2%" in text:
-            if not args.get("bild2"):
-                raise RuntimeError("Dieses Rezept braucht ein zweites Bild (Parameter bild2 = absoluter Pfad).")
-            vals["BILD2"], (b2w, b2h) = prepare_image(args.get("bild2"))
+        if "%IMAGE2%" in text:
+            if not args.get("image2"):
+                raise RuntimeError("Dieses Rezept braucht ein zweites Bild (Parameter image2 = absoluter Pfad).")
+            vals["IMAGE2"], (b2w, b2h) = prepare_image(args.get("image2"))
             info.append(f"Bild 2 {b2w}x{b2h}")
     else:
         lat = next((n["inputs"] for n in wf.values() if _is_empty_latent(n)
                     and isinstance(n.get("inputs", {}).get("width"), int)), None)
         bw, bh = (lat["width"], lat["height"]) if lat else (1024, 1024)
-        if "%ZIEL_W%" not in text:
+        if "%TARGET_W%" not in text:
             info.append(f"Groesse {bw}x{bh}")
     src_w, src_h = bw, bh
     if "%EDIT_W%" in text:
         src_w, src_h = _scale_mp(bw, bh, edit_mp)
         vals["EDIT_W"], vals["EDIT_H"] = src_w, src_h
         info.append(f"Bearbeitung {src_w}x{src_h}")
-    if basis == "latent":  # Ausgabegroesse kommt vom leeren Latent (z. B. Referenz-Rezepte)
+    if size_from == "latent":  # Ausgabegroesse kommt vom leeren Latent (z. B. Referenz-Rezepte)
         lat = next((n["inputs"] for n in wf.values() if _is_empty_latent(n)
                     and isinstance(n.get("inputs", {}).get("width"), int)), None)
         if lat:
@@ -777,14 +793,14 @@ def plan_sizes(wf, args, edit_mp=None, ziel_min=1024, basis="bild"):
         if n.get("class_type") == "ImageScaleBy":
             f = float(n["inputs"].get("scale_by", 1))
             src_w, src_h = int(src_w * f), int(src_h * f)
-    if "%ZIEL_W%" in text:
-        ziel = _parse_size(args.get("zielgroesse"))
-        if not ziel:
-            ziel = max(2048, max(bw, bh)) if "%BILD%" in text else 4096
-        ziel = min(MAX_SEITE, max(ziel_min, ziel))
-        vals["ZIEL_W"], vals["ZIEL_H"] = _scale_long(bw, bh, ziel)
-        info.append(f"Ausgabe {vals['ZIEL_W']}x{vals['ZIEL_H']}")
-        if ziel / float(max(src_w, src_h)) <= 1.05:
+    if "%TARGET_W%" in text:
+        target = _parse_size(args.get("target_size"))
+        if not target:
+            target = max(2048, max(bw, bh)) if "%IMAGE%" in text else 4096
+        target = min(MAX_SIDE, max(target_min, target))
+        vals["TARGET_W"], vals["TARGET_H"] = _scale_long(bw, bh, target)
+        info.append(f"Ausgabe {vals['TARGET_W']}x{vals['TARGET_H']}")
+        if target / float(max(src_w, src_h)) <= 1.05:
             _skip_upscalers(wf)
     return vals, info
 
@@ -799,30 +815,30 @@ MODEL_DIRS = {"UNETLoader": ("unet_name", ("diffusion_models", "unet")),
               "LoraLoader": ("lora_name", ("loras",)),
               "LoadBackgroundRemovalModel": ("bg_removal_name", ("background_removal",))}
 CUSTOM_NODES = {"ApplyTiledDiffusion": "ComfyUI-MooshieTiledDiffusion",
-                "MalenNachZahlen": "comfyui-malen-nach-zahlen"}
+                "PaintByNumbers": "comfyui-paint-by-numbers", "MalenNachZahlen": "comfyui-paint-by-numbers"}
 
 
-def load_modellliste():
-    """Download-Quellen der Modelldateien: modelle.json (Repo) + modelle.lokal.json (privat, z. B. eigene Rezepte)."""
-    liste = dict((_load_json(os.path.join(HERE, "modelle.json"), {}) or {}).get("dateien", {}))
-    liste.update((_load_json(os.path.join(HERE, "modelle.lokal.json"), {}) or {}).get("dateien", {}))
-    return liste
+def load_model_list():
+    """Download-Quellen der Modelldateien: models.json (Repo) + models.local.json (privat, z. B. eigene Rezepte)."""
+    entries = dict((_load_json(os.path.join(HERE, "models.json"), {}) or {}).get("files", {}))
+    entries.update((_load_json(os.path.join(HERE, "models.local.json"), {}) or {}).get("files", {}))
+    return entries
 
 
-def benoetigte_dateien(wf):
+def required_files(wf):
     """(Dateiname, Ordner unter models, moegliche Ordner) aller Modelldateien eines Workflows."""
-    erg = []
+    result = []
     for n in wf.values():
         ct = n.get("class_type")
         if ct in MODEL_DIRS:
             key, dirs = MODEL_DIRS[ct]
             fname = n.get("inputs", {}).get(key)
             if isinstance(fname, str) and not fname.startswith("%"):
-                erg.append((fname, dirs[0], dirs))
-    return erg
+                result.append((fname, dirs[0], dirs))
+    return result
 
 
-def _vorhanden(fname, dirs):
+def _exists(fname, dirs):
     models = os.path.join(COMFY_DIR, "models")
     return any(os.path.isfile(os.path.join(models, d, fname.replace("\\", os.sep))) for d in dirs)
 
@@ -830,12 +846,12 @@ def _vorhanden(fname, dirs):
 def missing_files(wf):
     if not os.path.isdir(os.path.join(COMFY_DIR, "models")):
         return []
-    quellen = load_modellliste()
+    sources = load_model_list()
     missing = []
-    for fname, ordner, dirs in benoetigte_dateien(wf):
-        if not _vorhanden(fname, dirs):
-            hinweis = "; laden: Local KI Manager -> Bilder & Rezepte" if os.path.basename(fname) in quellen else ""
-            missing.append(f"{fname} (gehoert nach models\\{ordner}{hinweis})")
+    for fname, folder, dirs in required_files(wf):
+        if not _exists(fname, dirs):
+            hint = "; laden: Local KI Manager -> Bilder & Rezepte" if os.path.basename(fname) in sources else ""
+            missing.append(f"{fname} (gehoert nach models\\{folder}{hint})")
     for n in wf.values():
         ct = n.get("class_type")
         if ct in CUSTOM_NODES and not os.path.isdir(os.path.join(COMFY_DIR, "custom_nodes", CUSTOM_NODES[ct])):
@@ -843,34 +859,9 @@ def missing_files(wf):
     return sorted(set(missing))
 
 
-def fehlende_modelle():
-    """Fuer den Local KI Manager (Aufruf --fehlende-modelle): je Rezept die fehlenden Dateien und deren Quellen."""
-    quellen = load_modellliste()
-    rezepte, dateien = [], {}
-    for r in sorted(load_rezepte().values(), key=lambda x: (x.get("bereich", ""), x["name"])):
-        if r.get("status") == "geplant":
-            continue
-        wfs = [r.get("workflow", "workflow.json")] + [w for w in (r.get("workflow_bei") or {}).values() if not w.startswith("!")]
-        fehlt = set()
-        for w in wfs:
-            try:
-                wf = load_wf(r, w)
-            except RuntimeError:
-                continue
-            for fname, ordner, dirs in benoetigte_dateien(wf):
-                name = os.path.basename(fname.replace("\\", "/"))
-                eintrag = dateien.setdefault(name, dict(quellen.get(name, {}), datei=fname, ordner=ordner,
-                                                         vorhanden=_vorhanden(fname, dirs), quelle_bekannt=name in quellen))
-                if not eintrag["vorhanden"]:
-                    fehlt.add(name)
-        rezepte.append({"name": r["name"], "bereich": r.get("bereich"), "titel": r.get("titel", ""),
-                        "nsfw": bool(r.get("nsfw")), "fehlt": sorted(fehlt)})
-    return {"models_ordner": os.path.join(COMFY_DIR, "models"), "rezepte": rezepte, "dateien": dateien}
-
-
 def _wf_file(r, args):
-    """Workflow-Datei waehlen; workflow_bei = {"param=wert": "datei.json" | "!Fehlertext"}."""
-    for cond, target in (r.get("workflow_bei") or {}).items():
+    """Workflow-Datei waehlen; workflow_when = {"param=wert": "datei.json" | "!Fehlertext"}."""
+    for cond, target in (r.get("workflow_when") or {}).items():
         p, _, v = cond.partition("=")
         if str(args.get(p, "")).strip().lower() == v.strip().lower():
             if target.startswith("!"):
@@ -880,141 +871,141 @@ def _wf_file(r, args):
 
 
 def load_wf(r, fname):
-    path = os.path.join(r["_ordner"], fname)
+    path = os.path.join(r["_folder"], fname)
     wf = _load_json(path)
     if wf is None:
         raise RuntimeError(f"Workflow {path} fehlt.")
     if "nodes" in wf and "links" in wf:
         raise RuntimeError(f"{path} ist im normalen Format. In ComfyUI mit 'Export (API)' speichern.")
-    # eigene Sampler-Werte aus rezepte.lokal.json (nur vorhandene, feste Werte - keine Platzhalter)
-    for kid, werte in ((r.get("_knoten") or {}).get(fname) or {}).items():
-        knoten = wf.get(kid)
-        if not isinstance(knoten, dict):
+    # eigene Sampler-Werte aus recipes.local.json (nur vorhandene, feste Werte - keine Platzhalter)
+    for kid, values in ((r.get("_nodes") or {}).get(fname) or {}).items():
+        node = wf.get(kid)
+        if not isinstance(node, dict):
             continue
-        for k, v in werte.items():
-            alt = knoten.get("inputs", {}).get(k)
-            if k in SAMPLER_FELDER and alt is not None and not (isinstance(alt, str) and alt.startswith("%")):
-                knoten["inputs"][k] = v
+        for k, v in values.items():
+            prev = node.get("inputs", {}).get(k)
+            if k in SAMPLER_FIELDS and prev is not None and not (isinstance(prev, str) and prev.startswith("%")):
+                node["inputs"][k] = v
     return wf
 
 
-SAMPLER_FELDER = ("steps", "cfg", "sampler_name", "scheduler", "denoise")
-MODELL_ENDUNGEN = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft", ".onnx")
+SAMPLER_FIELDS = ("steps", "cfg", "sampler_name", "scheduler", "denoise")
+MODEL_EXTENSIONS = (".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft", ".onnx")
 
 
-def verwaltung():
-    """Fuer den Local KI Manager (Aufruf --verwaltung): Rezepte samt Modelldateien und Sampler-Werten,
+def catalog():
+    """Fuer den Local KI Manager (Aufruf --catalog): Rezepte samt Modelldateien und Sampler-Werten,
     alle Modelldateien unter models (mit Nutzung und Quelle) und die Figuren."""
     models = os.path.join(COMFY_DIR, "models")
-    quellen = load_modellliste()
-    lokal = load_rezept_lokal()
-    dateien = {}
+    sources = load_model_list()
+    local = load_recipes_local()
+    files = {}
 
-    def eintrag(ordner, rel):
+    def entry(folder, rel):
         rel = rel.replace("\\", "/")
-        key = ordner + "/" + rel
-        e = dateien.get(key)
+        key = folder + "/" + rel
+        e = files.get(key)
         if e is None:
-            pfad = os.path.join(models, ordner, rel.replace("/", os.sep))
-            q = quellen.get(os.path.basename(rel), {})
-            e = dateien[key] = {"ordner": ordner, "datei": rel, "pfad": pfad, "vorhanden": os.path.isfile(pfad),
-                                "groesse": os.path.getsize(pfad) if os.path.isfile(pfad) else q.get("groesse", 0),
-                                "url": q.get("url"), "seite": q.get("seite"), "lizenz": q.get("lizenz"),
-                                "sha256": q.get("sha256"), "rezepte": [], "figuren": [], "extras": []}
+            path = os.path.join(models, folder, rel.replace("/", os.sep))
+            q = sources.get(os.path.basename(rel), {})
+            e = files[key] = {"folder": folder, "file": rel, "path": path, "exists": os.path.isfile(path),
+                              "size": os.path.getsize(path) if os.path.isfile(path) else q.get("size", 0),
+                              "url": q.get("url"), "page": q.get("page"), "license": q.get("license"),
+                              "sha256": q.get("sha256"), "recipes": [], "characters": [], "extras": []}
         return e
 
     # alles, was auf der Platte liegt
     if os.path.isdir(models):
-        for wurzel, _, namen in os.walk(models):
-            rel_ordner = os.path.relpath(wurzel, models)
-            if rel_ordner == ".":
+        for root, _, names in os.walk(models):
+            rel_folder = os.path.relpath(root, models)
+            if rel_folder == ".":
                 continue
-            teile = rel_ordner.replace("\\", "/").split("/")
-            for n in namen:
-                if n.lower().endswith(MODELL_ENDUNGEN):
-                    eintrag(teile[0], "/".join(teile[1:] + [n]))
+            parts = rel_folder.replace("\\", "/").split("/")
+            for n in names:
+                if n.lower().endswith(MODEL_EXTENSIONS):
+                    entry(parts[0], "/".join(parts[1:] + [n]))
 
-    rezepte = []
-    for r in sorted(load_rezepte().values(), key=lambda x: (x.get("bereich", ""), x["name"])):
-        if r.get("status") == "geplant" and not r.get("_aus"):
+    recipes = []
+    for r in sorted(load_recipes().values(), key=lambda x: (x.get("area", ""), x["name"])):
+        if r.get("status") == "planned" and not r.get("_disabled"):
             continue
-        roh = _load_json(os.path.join(r["_ordner"], "steckbrief.json"), {}) or {}
-        wfs = [r.get("workflow", "workflow.json")] + [w for w in (r.get("workflow_bei") or {}).values() if not w.startswith("!")]
-        benoetigt, sampler, zusatz = [], [], []
+        raw = _load_json(os.path.join(r["_folder"], "recipe.json"), {}) or {}
+        wfs = [r.get("workflow", "workflow.json")] + [w for w in (r.get("workflow_when") or {}).values() if not w.startswith("!")]
+        needed, sampler, missing_nodes = [], [], []
         for w in dict.fromkeys(wfs):
             try:
-                wf = _load_json(os.path.join(r["_ordner"], w))
+                wf = _load_json(os.path.join(r["_folder"], w))
             except RuntimeError:
                 continue
             if not isinstance(wf, dict):
                 continue
-            for fname, ordner, dirs in benoetigte_dateien(wf):
+            for fname, folder, dirs in required_files(wf):
                 rel = fname.replace("\\", "/")
-                da = next((d for d in dirs if os.path.isfile(os.path.join(models, d, rel.replace("/", os.sep)))), dirs[0])
-                e = eintrag(da, rel)
-                if r["name"] not in e["rezepte"]:
-                    e["rezepte"].append(r["name"])
-                k = da + "/" + rel
-                if k not in benoetigt:
-                    benoetigt.append(k)
-            for ct, ordner in CUSTOM_NODES.items():
-                if any(n.get("class_type") == ct for n in wf.values()) and not os.path.isdir(os.path.join(COMFY_DIR, "custom_nodes", ordner)):
-                    zusatz.append(ordner)
+                dir_found = next((d for d in dirs if os.path.isfile(os.path.join(models, d, rel.replace("/", os.sep)))), dirs[0])
+                e = entry(dir_found, rel)
+                if r["name"] not in e["recipes"]:
+                    e["recipes"].append(r["name"])
+                k = dir_found + "/" + rel
+                if k not in needed:
+                    needed.append(k)
+            for ct, folder in CUSTOM_NODES.items():
+                if any(n.get("class_type") == ct for n in wf.values()) and not os.path.isdir(os.path.join(COMFY_DIR, "custom_nodes", folder)):
+                    missing_nodes.append(folder)
             for kid, n in sorted(wf.items(), key=lambda x: str(x[0])):
                 inp = n.get("inputs", {}) if isinstance(n, dict) else {}
-                werte = {k: inp[k] for k in SAMPLER_FELDER
-                         if k in inp and isinstance(inp[k], (int, float, str)) and not (isinstance(inp[k], str) and inp[k].startswith("%"))}
-                if werte:
-                    titel = (n.get("_meta") or {}).get("title") or n.get("class_type")
-                    sampler.append({"workflow": w, "id": str(kid), "typ": n.get("class_type"), "titel": titel, "werte": werte,
-                                    "lokal": ((lokal.get(r["name"]) or {}).get("knoten") or {}).get(w, {}).get(str(kid), {})})
-        rezepte.append({
-            "name": r["name"], "ordner": r["_ordner"], "bereich": r.get("bereich"), "titel": r.get("titel", ""),
-            "wofuer": r.get("wofuer", ""), "prompt_hinweis": r.get("prompt_hinweis", ""), "modell": r.get("modell"),
-            "familie": familie(r), "stufe": r.get("stufe"), "status": roh.get("status", ""), "nsfw": bool(r.get("nsfw")),
-            "standard_rezept": bool(roh.get("standard")), "standard": bool(r.get("standard")), "aus": bool(r.get("_aus")),
-            "eingabebild": bool(r.get("eingabebild")), "stile": sorted((r.get("stile") or {}).keys()),
-            "eigene_stile": r.get("_eigene_stile") or [], "standard_stil": r.get("standard_stil") or "",
-            "standard_stil_rezept": roh.get("standard_stil") or "",
-            "eigen": bool(roh.get("_eigen")),
-            "dateien": benoetigt, "zusatz_fehlt": sorted(set(zusatz)), "sampler": sampler})
+                values = {k: inp[k] for k in SAMPLER_FIELDS
+                          if k in inp and isinstance(inp[k], (int, float, str)) and not (isinstance(inp[k], str) and inp[k].startswith("%"))}
+                if values:
+                    title = (n.get("_meta") or {}).get("title") or n.get("class_type")
+                    sampler.append({"workflow": w, "id": str(kid), "type": n.get("class_type"), "title": title, "values": values,
+                                    "local": ((local.get(r["name"]) or {}).get("nodes") or {}).get(w, {}).get(str(kid), {})})
+        recipes.append({
+            "name": r["name"], "folder": r["_folder"], "area": r.get("area"), "title": r.get("title", ""),
+            "usage": r.get("usage", ""), "prompt_hint": r.get("prompt_hint", ""), "model": r.get("model"),
+            "family": family(r), "tier": r.get("tier"), "status": raw.get("status", ""), "nsfw": bool(r.get("nsfw")),
+            "default_recipe": bool(raw.get("default")), "default": bool(r.get("default")), "disabled": bool(r.get("_disabled")),
+            "input_image": bool(r.get("input_image")), "styles": sorted((r.get("styles") or {}).keys()),
+            "own_styles": r.get("_own_styles") or [], "default_style": r.get("default_style") or "",
+            "default_style_recipe": raw.get("default_style") or "",
+            "own": bool(raw.get("_own")),
+            "files": needed, "missing_nodes": sorted(set(missing_nodes)), "sampler": sampler})
 
-    figuren = []
-    for f in sorted(load_figuren().values(), key=lambda x: x["name"]):
+    characters = []
+    for f in sorted(load_characters().values(), key=lambda x: x["name"]):
         loras = {}
         for fam, l in (f.get("loras") or {}).items():
-            if not isinstance(l, dict) or not l.get("datei"):
+            if not isinstance(l, dict) or not l.get("file"):
                 continue
-            e = eintrag("loras", l["datei"])
-            if f["name"] not in e["figuren"]:
-                e["figuren"].append(f["name"])
-            loras[fam] = dict(l, vorhanden=e["vorhanden"], schluessel="loras/" + e["datei"])
-            if l.get("_quelle") and not e.get("seite"):
-                e["seite"] = l["_quelle"]
-        ref = next((os.path.join(f["_ordner"], n) for n in ("referenz.png", "referenz.jpg", "referenz.webp")
-                    if os.path.isfile(os.path.join(f["_ordner"], n))), None)
-        figuren.append({"name": f["name"], "ordner": f["_ordner"], "anzeige": f.get("anzeige", f["name"]),
-                        "loras": loras, "referenz": ref})
+            e = entry("loras", l["file"])
+            if f["name"] not in e["characters"]:
+                e["characters"].append(f["name"])
+            loras[fam] = dict(l, exists=e["exists"], key="loras/" + e["file"])
+            if l.get("_source") and not e.get("page"):
+                e["page"] = l["_source"]
+        ref = next((os.path.join(f["_folder"], n) for n in ("reference.png", "reference.jpg", "reference.webp")
+                    if os.path.isfile(os.path.join(f["_folder"], n))), None)
+        characters.append({"name": f["name"], "folder": f["_folder"], "display_name": f.get("display_name", f["name"]),
+                           "loras": loras, "reference": ref})
 
     extras = []
     for x in sorted(load_extras().values(), key=lambda x: x["name"]):
         loras = {}
         for fam, l in (x.get("loras") or {}).items():
-            if not isinstance(l, dict) or not l.get("datei"):
+            if not isinstance(l, dict) or not l.get("file"):
                 continue
-            e = eintrag("loras", l["datei"])
+            e = entry("loras", l["file"])
             if x["name"] not in e["extras"]:
                 e["extras"].append(x["name"])
-            if l.get("_quelle") and not e.get("seite"):
-                e["seite"] = l["_quelle"]
-            loras[fam] = dict(l, vorhanden=e["vorhanden"], schluessel="loras/" + e["datei"])
-        extras.append({"name": x["name"], "ordner": x["_ordner"], "anzeige": x.get("anzeige", x["name"]),
-                       "art": x.get("art", "sonstiges"), "loras": loras})
+            if l.get("_source") and not e.get("page"):
+                e["page"] = l["_source"]
+            loras[fam] = dict(l, exists=e["exists"], key="loras/" + e["file"])
+        extras.append({"name": x["name"], "folder": x["_folder"], "display_name": x.get("display_name", x["name"]),
+                       "kind": x.get("kind", "other"), "loras": loras})
 
-    bereiche = {k: (v.get("beschreibung") or "") for k, v in load_bereiche().items()}
-    return {"models_ordner": models, "comfy_da": os.path.isdir(models), "bereiche": bereiche,
-            "rezepte": rezepte, "dateien": dateien, "figuren": figuren, "extras": extras,
-            "extra_arten": EXTRA_ARTEN}
+    areas = {k: (v.get("description") or "") for k, v in load_areas().items()}
+    return {"models_folder": models, "comfy_present": os.path.isdir(models), "areas": areas,
+            "recipes": recipes, "files": files, "characters": characters, "extras": extras,
+            "extra_kinds": EXTRA_KINDS}
 
 
 # ---------------------------------------------------------------- Erzeugen
@@ -1035,15 +1026,15 @@ def _chat_image(data, max_side=1200):
         return data
 
 
-def _stile(r, stil_text):
+def _styles(r, style_text):
     """Stil-Tabelle anwenden. Gibt (tags, negativ, loras, namen) zurueck."""
-    if not stil_text:
+    if not style_text:
         return "", "", [], []
-    table = r.get("stile") or {}
-    verboten = {s.lower() for s in r.get("verbotene_stile", [])}
+    table = r.get("styles") or {}
+    forbidden = {s.lower() for s in r.get("forbidden_styles", [])}
     tags, neg, loras, names = [], [], [], []
-    for s in [x.strip().lower() for x in re.split(r"[+,/]", str(stil_text)) if x.strip()]:
-        if s in verboten:
+    for s in [x.strip().lower() for x in re.split(r"[+,/]", str(style_text)) if x.strip()]:
+        if s in forbidden:
             raise RuntimeError(f"Stil '{s}' ist in Rezept {r['name']} nicht erlaubt.")
         e = table.get(s)
         if e is None:
@@ -1051,22 +1042,22 @@ def _stile(r, stil_text):
         names.append(s)
         if e.get("tags"):
             tags.append(e["tags"])
-        if e.get("negativ"):
-            neg.append(e["negativ"])
+        if e.get("negative"):
+            neg.append(e["negative"])
         if e.get("lora"):
             loras.append(e["lora"])
         if e.get("extra"):   # Stil aus einer Extra-LoRA (Datei passend zur Familie des Rezepts)
             x = find_extra(e["extra"])
-            lo = (x.get("loras") or {}).get(familie(r))
-            if not (lo and lora_vorhanden(lo["datei"])):
-                raise RuntimeError(f"Stil '{s}' braucht die LoRA {x['name']} fuer die Familie {familie(r)} - Datei fehlt.")
-            loras.append({"datei": lo["datei"], "staerke": e.get("staerke", lo.get("staerke", 0.8))})
+            lo = (x.get("loras") or {}).get(family(r))
+            if not (lo and lora_exists(lo["file"])):
+                raise RuntimeError(f"Stil '{s}' braucht die LoRA {x['name']} fuer die Familie {family(r)} - Datei fehlt.")
+            loras.append({"file": lo["file"], "strength": e.get("strength", lo.get("strength", 0.8))})
             if lo.get("trigger"):
                 tags.append(lo["trigger"])
     return ", ".join(tags), ", ".join(neg), loras, names
 
 
-NSFW_SPERRE = re.compile(
+NSFW_BLOCK = re.compile(
     r"\b(child|children|kid|kids|"
     r"toddler|baby|infant|preteen|"
     r"young\s*boy|kinder|"
@@ -1076,13 +1067,13 @@ NSFW_SPERRE = re.compile(
 
 def nsfw_guard(text):
     """NSFW nur mit erwachsenen Figuren: Begriffe, die auf Minderjaehrige hindeuten, werden abgelehnt."""
-    m = NSFW_SPERRE.search(text or "")
+    m = NSFW_BLOCK.search(text or "")
     if m:
         raise RuntimeError(f"NSFW-Anfrage abgelehnt: '{m.group(0)}' deutet auf eine minderjaehrige Person hin. "
                            "NSFW-Rezepte zeigen nur Erwachsene.")
 
 
-def _chroma_freistellen(im):
+def _chroma_cutout(im):
     """Hintergrund (vom Rezept als kraeftiges Gruen/Blau angefordert) restlos entfernen - auch zwischen
     Haarstraehnen und dort, wo die Hintergrund-KI ihn stehen laesst. Die Farbe wird gemessen: Malt das Modell
     statt Gruen ein Grau-Oliv, wird nur entfernt, was zusammenhaengend an den Hintergrund grenzt
@@ -1091,188 +1082,188 @@ def _chroma_freistellen(im):
     from PIL import Image, ImageFilter
     a = np.asarray(im.convert("RGBA")).astype(np.float32)
     rgb, alpha = a[..., :3], a[..., 3]
-    aussen = alpha < 25
-    probe = rgb[aussen] if aussen.sum() > 500 else np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
-    bg = np.median(probe, axis=0)
-    abstand = np.sqrt(((rgb - bg) ** 2).sum(-1))
-    streu = float(np.percentile(np.sqrt(((probe - bg) ** 2).sum(-1)), 95))   # Verlauf/Rauschen im Hintergrund
+    outside = alpha < 25
+    sample = rgb[outside] if outside.sum() > 500 else np.concatenate([rgb[0], rgb[-1], rgb[:, 0], rgb[:, -1]])
+    bg = np.median(sample, axis=0)
+    dist = np.sqrt(((rgb - bg) ** 2).sum(-1))
+    spread = float(np.percentile(np.sqrt(((sample - bg) ** 2).sum(-1)), 95))   # Verlauf/Rauschen im Hintergrund
     ch = int(np.argmax(bg))
-    andere = [c for c in range(3) if c != ch]
-    bunt = bg[ch] - bg[andere].max() > 40
-    if bunt:
+    others = [c for c in range(3) if c != ch]
+    vivid = bg[ch] - bg[others].max() > 40
+    if vivid:
         # kraeftige Farbe kommt in der Figur nicht vor -> ueberall entfernen, weich am Rand
-        vorrang = rgb[..., ch] - rgb[..., andere].max(-1)
-        deckung = np.clip((abstand - max(30.0, streu + 6)) / 65, 0, 1)
-        neu = np.where((vorrang > 25) & (abstand < 110), np.minimum(alpha, deckung * 255), alpha)
-        rand = Image.fromarray(((neu < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))
-        rand = np.asarray(rand) > 0
-        grenze = rgb[..., andere].max(-1)
-        rgb[..., ch] = np.where(rand & (rgb[..., ch] > grenze), grenze, rgb[..., ch])   # Farbsaum weg
+        dominance = rgb[..., ch] - rgb[..., others].max(-1)
+        coverage = np.clip((dist - max(30.0, spread + 6)) / 65, 0, 1)
+        new = np.where((dominance > 25) & (dist < 110), np.minimum(alpha, coverage * 255), alpha)
+        edge = Image.fromarray(((new < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))
+        edge = np.asarray(edge) > 0
+        limit = rgb[..., others].max(-1)
+        rgb[..., ch] = np.where(edge & (rgb[..., ch] > limit), limit, rgb[..., ch])   # Farbsaum weg
     else:
         # gedeckte Farbe: nur zusammenhaengende Flaechen nahe der Hintergrundfarbe, die an "aussen" grenzen
-        neu = alpha.copy()
+        new = alpha.copy()
         try:
             from scipy import ndimage
-            nah = abstand < float(np.clip(streu + 10, 18, 40))
-            nah = ndimage.binary_opening(nah, iterations=2)            # duenne Linien/Kanten der Figur bleiben
-            teile, n = ndimage.label(nah | aussen)
-            groesse = np.bincount(teile.ravel())
+            near = dist < float(np.clip(spread + 10, 18, 40))
+            near = ndimage.binary_opening(near, iterations=2)            # duenne Linien/Kanten der Figur bleiben
+            parts, n = ndimage.label(near | outside)
+            size = np.bincount(parts.ravel())
             # weg: alles, was mit "aussen" zusammenhaengt, und eingeschlossene Hintergrund-Inseln (z. B. zwischen
             # Haarstraehnen), sofern sie gross genug sind, um kein Detail der Figur zu sein
-            behalten = np.unique(teile[aussen])
-            insel = np.nonzero(groesse >= max(300, teile.size // 4000))[0]
-            weg = np.isin(teile, np.union1d(behalten, insel)) & (teile > 0)
-            weich = np.asarray(Image.fromarray((~weg * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8)),
+            keep = np.unique(parts[outside])
+            islands = np.nonzero(size >= max(300, parts.size // 4000))[0]
+            drop = np.isin(parts, np.union1d(keep, islands)) & (parts > 0)
+            soft = np.asarray(Image.fromarray((~drop * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.8)),
                                dtype=np.float32)
-            neu = np.minimum(alpha, np.where(weg, 0, weich))
+            new = np.minimum(alpha, np.where(drop, 0, soft))
         except ImportError:
             pass
-    return Image.fromarray(np.dstack([rgb, neu]).clip(0, 255).astype(np.uint8), "RGBA")
+    return Image.fromarray(np.dstack([rgb, new]).clip(0, 255).astype(np.uint8), "RGBA")
 
 
-def nachbearbeitung(r, args, pngs):
-    """Sticker/Icons: zusaetzliche Formate (WebP 512, ICO). ausgabe = z. B. 'png,webp,ico'."""
-    art = r.get("nachbearbeitung")
-    if not art or not pngs:
+def post_process(r, args, pngs):
+    """Sticker/Icons: zusaetzliche Formate (WebP 512, ICO). output = z. B. 'png,webp,ico'."""
+    kind = r.get("post_processing")
+    if not kind or not pngs:
         return []
-    if art == "animation":
-        return animation_bauen(r, args, pngs)
+    if kind == "animation":
+        return build_animation(r, args, pngs)
     from PIL import Image
-    wunsch = [x.strip().lower() for x in str(args.get("ausgabe") or r.get("standard_ausgabe", "png,webp")).split(",")]
-    neu = []
+    wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "png,webp")).split(",")]
+    new = []
     for p in pngs:
         im = Image.open(p).convert("RGBA")
-        if r.get("freistellen") == "chroma":
-            im = _chroma_freistellen(im)
+        if r.get("cutout") == "chroma":
+            im = _chroma_cutout(im)
         bbox = im.getchannel("A").getbbox()
-        if r.get("freistellen") == "chroma":
+        if r.get("cutout") == "chroma":
             (im.crop(bbox) if bbox else im).save(p)   # auch das PNG ohne Hintergrundreste
         if bbox:
             im = im.crop(bbox)
         base = os.path.splitext(p)[0]
-        if "webp" in wunsch:
+        if "webp" in wanted:
             w = im.copy()
-            if art == "sticker" and r.get("stufe") != "high":
+            if kind == "sticker" and r.get("tier") != "high":
                 w.thumbnail((512, 512), Image.LANCZOS)   # Messenger: eine Seite 512 px
                 if max(w.size) < 512:
                     f = 512 / max(w.size)
                     w = w.resize((round(w.width * f), round(w.height * f)), Image.LANCZOS)
             w.save(base + ".webp", "WEBP", quality=90, method=4)
-            neu.append(base + ".webp")
-        if "emoji" in wunsch:   # Telegram-Emoji: 100 x 100 px, transparent
+            new.append(base + ".webp")
+        if "emoji" in wanted:   # Telegram-Emoji: 100 x 100 px, transparent
             q = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
             e = im.copy()
             e.thumbnail((100, 100), Image.LANCZOS)
             q.alpha_composite(e, ((100 - e.width) // 2, (100 - e.height) // 2))
             q.save(base + "_emoji.webp", "WEBP", lossless=True)
             q.save(base + "_emoji.png")
-            neu += [base + "_emoji.webp", base + "_emoji.png"]
-        if "ico" in wunsch:
+            new += [base + "_emoji.webp", base + "_emoji.png"]
+        if "ico" in wanted:
             q = Image.new("RGBA", (max(im.size),) * 2, (0, 0, 0, 0))
             q.alpha_composite(im, ((q.width - im.width) // 2, (q.height - im.height) // 2))
             q.resize((256, 256), Image.LANCZOS).save(base + ".ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48),
                                                                          (64, 64), (128, 128), (256, 256)])
-            neu.append(base + ".ico")
-    return neu
+            new.append(base + ".ico")
+    return new
 
 
-def _run_varianten(bereich, r, args):
+def _run_variants(area, r, args):
     """Sticker-Set: dasselbe Rezept je Variante (Gefuehl/Pose) einmal ausfuehren."""
-    liste = args["varianten"]
-    if isinstance(liste, str):
-        liste = [v.strip() for v in re.split(r"[,;\n]", liste) if v.strip()]
-    if not liste:
-        raise RuntimeError("varianten ist leer.")
-    if len(liste) > 16:
+    entries = args["variants"]
+    if isinstance(entries, str):
+        entries = [v.strip() for v in re.split(r"[,;\n]", entries) if v.strip()]
+    if not entries:
+        raise RuntimeError("variants ist leer.")
+    if len(entries) > 16:
         raise RuntimeError("Hoechstens 16 Varianten pro Aufruf.")
-    texte, bilder, fehler = [], [], []
-    for v in liste:
-        a = dict(args, rezept=r["name"], varianten=None,
+    texts, images, errors = [], [], []
+    for v in entries:
+        a = dict(args, recipe=r["name"], variants=None,
                  prompt=f"Expression/pose: {v}. " + (args.get("prompt") or "").strip())
         try:
-            res = run_recipe(bereich, a)
-            texte.append(f"== {v} ==\n" + res[0]["text"])
-            bilder += res[1:2]
+            res = run_recipe(area, a)
+            texts.append(f"== {v} ==\n" + res[0]["text"])
+            images += res[1:2]
         except RuntimeError as e:
-            fehler.append(f"{v}: {e}")
-    kopf = f"Sticker-Set: {len(liste) - len(fehler)} von {len(liste)} fertig."
-    if fehler:
-        kopf += "\nFehler: " + " | ".join(fehler)
-    return [{"type": "text", "text": kopf + "\n\n" + "\n\n".join(texte)}] + bilder[:6]
+            errors.append(f"{v}: {e}")
+    header = f"Sticker-Set: {len(entries) - len(errors)} von {len(entries)} fertig."
+    if errors:
+        header += "\nFehler: " + " | ".join(errors)
+    return [{"type": "text", "text": header + "\n\n" + "\n\n".join(texts)}] + images[:6]
 
 
-def animation_bauen(r, args, pngs):
+def build_animation(r, args, pngs):
     """Einzelbilder (z. B. Wan 2.2) -> WEBM/GIF/WebP; die Einzelbilder kommen in einen Unterordner."""
     if HERE not in sys.path:
         sys.path.insert(0, HERE)
     import sticker_animation as sa
-    wunsch = [x.strip().lower() for x in str(args.get("ausgabe") or r.get("standard_ausgabe", "webm,gif,webp")).split(",")]
+    wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "webm,gif,webp")).split(",")]
     pngs = sorted(pngs)
     base = os.path.splitext(os.path.basename(pngs[0]))[0].rstrip("_0123456789") + time.strftime("_%Y%m%d-%H%M%S")
-    erg, hinw = sa.aus_frames(pngs, wunsch, base=base, ffmpeg=_pfad(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
-    ordner =os.path.join(os.path.dirname(pngs[0]), base + "_einzelbilder")
-    os.makedirs(ordner, exist_ok=True)
+    result, notes = sa.from_frames(pngs, wanted, base=base, ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
+    folder = os.path.join(os.path.dirname(pngs[0]), base + "_frames")
+    os.makedirs(folder, exist_ok=True)
     for p in pngs:
         try:
-            os.replace(p, os.path.join(ordner, os.path.basename(p)))
+            os.replace(p, os.path.join(folder, os.path.basename(p)))
         except OSError:
             pass
-    args["_animation_hinweise"] = hinw + [f"{len(pngs)} Einzelbilder in {ordner}"]
-    return list(erg.values())
+    args["_animation_hints"] = notes + [f"{len(pngs)} Einzelbilder in {folder}"]
+    return list(result.values())
 
 
-def run_recipe(bereich, args):
-    rez = load_rezepte()
+def run_recipe(area, args):
+    recipes = load_recipes()
     hint = {}
-    r = resolve(rez, bereich, args.get("rezept"), hint)
-    if r.get("varianten") and args.get("varianten"):
-        return _run_varianten(bereich, r, args)
-    if r.get("eingabe_quadrat"):
-        args["_quadrat"] = True
-    if hint.get("zielgroesse") and not args.get("zielgroesse"):
-        args["zielgroesse"] = hint["zielgroesse"]
-    if r.get("nsfw") and (args.get("bild") or args.get("bild2")):
+    r = resolve(recipes, area, args.get("recipe"), hint)
+    if r.get("variants") and args.get("variants"):
+        return _run_variants(area, r, args)
+    if r.get("square_input"):
+        args["_square"] = True
+    if hint.get("target_size") and not args.get("target_size"):
+        args["target_size"] = hint["target_size"]
+    if r.get("nsfw") and (args.get("image") or args.get("image2")):
         raise RuntimeError("NSFW-Rezepte nehmen kein Eingabebild an.")
     prompt = (args.get("prompt") or "").strip()
     if r.get("nsfw"):
-        nsfw_guard(prompt + " " + str(args.get("stil") or ""))
-    if args.get("cm") and not args.get("zielgroesse"):  # Druckgroesse in cm bei 300 dpi
-        args["zielgroesse"] = int(round(float(args["cm"]) / 2.54 * 300))
-    if r.get("eingabebild") and not args.get("bild") and args.get("figur"):
-        f0 = find_figur(figur_namen(args["figur"])[0])  # Referenzbild der (ersten) Figur
-        ref = f0.get("referenzbild")
-        ref = ref and os.path.join(f0["_ordner"], ref)
+        nsfw_guard(prompt + " " + str(args.get("style") or ""))
+    if args.get("cm") and not args.get("target_size"):  # Druckgroesse in cm bei 300 dpi
+        args["target_size"] = int(round(float(args["cm"]) / 2.54 * 300))
+    if r.get("input_image") and not args.get("image") and args.get("character"):
+        f0 = find_character(character_names(args["character"])[0])  # Referenzbild der (ersten) Figur
+        ref = f0.get("reference_image")
+        ref = ref and os.path.join(f0["_folder"], ref)
         if ref and os.path.isfile(ref):
-            args["bild"] = ref
-    pflicht = r.get("prompt_pflicht", True)
-    if pflicht and not prompt:
+            args["image"] = ref
+    required = r.get("prompt_required", True)
+    if required and not prompt:
         raise RuntimeError(f"Rezept {r['name']} braucht einen Prompt.")
-    if r.get("eingabebild") and not args.get("bild"):
-        raise RuntimeError(f"Rezept {r['name']} braucht ein Eingabebild (Parameter bild = Pfad oder upload:<name>).")
+    if r.get("input_image") and not args.get("image"):
+        raise RuntimeError(f"Rezept {r['name']} braucht ein Eingabebild (Parameter image = Pfad oder upload:<name>).")
 
     fname = _wf_file(r, args)
     wf = load_wf(r, fname)
-    ausschnitt = None
-    if r.get("ausschnitt"):
-        a = str(args.get("ausschnitt") or r.get("standard_ausschnitt") or "ganzkoerper").strip().lower()
-        ausschnitt = AUSSCHNITT_ALIAS.get(a, a)
-        if ausschnitt not in AUSSCHNITTE:
-            raise RuntimeError(f"Ausschnitt '{a}' unbekannt. Moeglich: {', '.join(AUSSCHNITTE)}")
-        args["_ausschnitt"] = ausschnitt
-        args["_ausschnitt_wert"] = AUSSCHNITTE[ausschnitt][1 if r.get("prompt_art") == "text" else 0]
-    tags, sneg, loras, stilnamen = _stile(r, args.get("stil") or r.get("standard_stil"))
-    figur_info = ""
-    if args.get("figur"):
-        ftags, figur_info = apply_figur(wf, r, args)
+    crop = None
+    if r.get("crop"):
+        a = str(args.get("crop") or r.get("default_crop") or "full_body").strip().lower()
+        crop = CROP_ALIAS.get(a, a)
+        if crop not in CROPS:
+            raise RuntimeError(f"Ausschnitt '{a}' unbekannt. Moeglich: {', '.join(CROPS)}")
+        args["_crop"] = crop
+        args["_crop_value"] = CROPS[crop][1 if r.get("prompt_type") == "text" else 0]
+    tags, sneg, loras, style_names = _styles(r, args.get("style") or r.get("default_style"))
+    char_info = ""
+    if args.get("character"):
+        ftags, char_info = apply_character(wf, r, args)
         tags = ", ".join(x for x in (ftags, tags) if x)
     for lo in loras:
-        inject_lora(wf, lo["datei"], lo.get("staerke", 0.8), lo.get("ziel"))
+        inject_lora(wf, lo["file"], lo.get("strength", 0.8), lo.get("target"))
     for lo in (args.get("loras") or []):  # spaeter: Charakter-LoRAs
-        inject_lora(wf, lo["datei"], lo.get("staerke", 0.8))
+        inject_lora(wf, lo["file"], lo.get("strength", 0.8))
     if args.get("extras"):
-        etags, enamen = apply_extras(wf, r, args)
+        etags, enames = apply_extras(wf, r, args)
         tags = ", ".join(x for x in (tags, etags) if x)
-        stilnamen = stilnamen + [f"extra {n}" for n in enamen]
+        style_names = style_names + [f"extra {n}" for n in enames]
     missing = missing_files(wf)
     if missing:
         raise RuntimeError(f"Rezept {r['name']}: es fehlt noch: " + "; ".join(missing))
@@ -1281,48 +1272,48 @@ def run_recipe(bereich, args):
     fmt = FORMAT_ALIAS.get(fmt, fmt)
     w, h = args.get("width"), args.get("height")
     if fmt and not (w and h):
-        if fmt not in FORMATE:
-            raise RuntimeError(f"Format '{args.get('format')}' unbekannt. Moeglich: {', '.join(FORMATE)}")
-        w, h = FORMATE[fmt]
+        if fmt not in FORMATS:
+            raise RuntimeError(f"Format '{args.get('format')}' unbekannt. Moeglich: {', '.join(FORMATS)}")
+        w, h = FORMATS[fmt]
         if r.get("megapixel"):  # Modelle mit hoeherer Grundaufloesung (z. B. Krea 2: 2 MP)
             f = math.sqrt(float(r["megapixel"]) * 1_000_000 / (w * h))
             w, h = _r16(w * f), _r16(h * f)
     apply_size_args(wf, w, h)
-    timeout = HIRES_TIMEOUT if "%ZIEL_W%" in json.dumps(wf) else TIMEOUT_SEC
-    vals, size_info = plan_sizes(wf, args, r.get("edit_megapixel"), int(r.get("ziel_min", 1024)),
-                                 r.get("groesse_von", "bild"))
+    timeout = HIRES_TIMEOUT if "%TARGET_W%" in json.dumps(wf) else TIMEOUT_SEC
+    vals, size_info = plan_sizes(wf, args, r.get("edit_megapixel"), int(r.get("target_min", 1024)),
+                                 r.get("size_from", "image"))
     seed = int(args["seed"]) if args.get("seed") not in (None, "") else random.randint(0, 2**48)
     full_prompt = ", ".join(x for x in (tags, prompt) if x)
     negative = ", ".join(x for x in (args.get("negative") or "", sneg) if x)
-    if ausschnitt and ausschnitt != "ganzkoerper" and r.get("prompt_art") != "text":
+    if crop and crop != "full_body" and r.get("prompt_type") != "text":
         negative = ", ".join(x for x in (negative, "full body, chibi inset, reference sheet") if x)
-    full_prompt, negative, zahl_hinweis = _personenzahl(r, wf, full_prompt, negative, args)
-    if zahl_hinweis:
-        args["_hinweise"] = args.get("_hinweise", []) + ["Personenzahl – " + zahl_hinweis]
-    if r.get("freistellen") == "chroma":   # Hintergrundfarbe, die in der Figur nicht vorkommt
-        farbe = "blau" if re.search(r"\bgreen\b|gruen|grün", full_prompt, re.I) else "gruen"
-        args["_hintergrund_wert"] = HINTERGRUENDE[farbe][1 if r.get("prompt_art") == "text" else 0]
-    fill_workflow(wf, full_prompt, negative, seed, args, vals, pflicht)
+    full_prompt, negative, count_hint = _person_count(r, wf, full_prompt, negative, args)
+    if count_hint:
+        args["_hints"] = args.get("_hints", []) + ["Personenzahl – " + count_hint]
+    if r.get("cutout") == "chroma":   # Hintergrundfarbe, die in der Figur nicht vorkommt
+        color = "blue" if re.search(r"\bgreen\b|gruen|grün", full_prompt, re.I) else "green"
+        args["_background_value"] = BACKGROUNDS[color][1 if r.get("prompt_type") == "text" else 0]
+    fill_workflow(wf, full_prompt, negative, seed, args, vals, required)
 
-    modelle = sorted({n["inputs"].get(MODEL_DIRS[n["class_type"]][0]) for n in wf.values()
-                      if n.get("class_type") in ("UNETLoader", "CheckpointLoaderSimple", "ControlNetLoader", "UpscaleModelLoader")})
+    models = sorted({n["inputs"].get(MODEL_DIRS[n["class_type"]][0]) for n in wf.values()
+                     if n.get("class_type") in ("UNETLoader", "CheckpointLoaderSimple", "ControlNetLoader", "UpscaleModelLoader")})
     lora_list = [f"{n['inputs']['lora_name']} ({n['inputs'].get('strength_model')})" for n in wf.values()
                  if n.get("class_type") in ("LoraLoaderModelOnly", "LoraLoader")]
     started = time.time()
-    stat = {"rezept": r["name"], "bereich": r.get("bereich") or bereich, "variante": fname, "modell": modelle,
-            "loras": lora_list, "stil": " + ".join(stilnamen) or "ohne", "figur": figur_info or "keine",
-            "groesse": ", ".join(size_info), "seed": seed, "start": started}
-    status_schreiben(zustand="laeuft", **stat)
+    stat = {"recipe": r["name"], "area": r.get("area") or area, "variant": fname, "models": models,
+            "loras": lora_list, "style": " + ".join(style_names) or "ohne", "character": char_info or "keine",
+            "size": ", ".join(size_info), "seed": seed, "start": started}
+    write_status(state="running", **stat)
     try:
-        return _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora_list, stilnamen,
-                                  figur_info, size_info, seed)
+        return _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_list, style_names,
+                                  char_info, size_info, seed)
     except Exception as e:
-        status_schreiben(zustand="fehler", ende=time.time(), fehler=str(e)[:300], **stat)
+        write_status(state="error", end=time.time(), error=str(e)[:300], **stat)
         raise
 
 
-def _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora_list, stilnamen,
-                       figur_info, size_info, seed):
+def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_list, style_names,
+                       char_info, size_info, seed):
     log(f"sende Auftrag (Rezept {r['name']}, {fname}) ... ComfyUI wird ggf. erst gestartet")
     # ohne client_id: ComfyUI meldet den Fortschritt dann an alle (z. B. an das Tray-Programm)
     res = http("POST", "/prompt", {"prompt": wf}, timeout=timeout)
@@ -1351,8 +1342,8 @@ def _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora
     os.makedirs(out_dir, exist_ok=True)
     saved, content, infos = [], [], []
     for out in entry.get("outputs", {}).values():
-        infos += [t for t in out.get("mnz_info", []) if isinstance(t, str)]
-        files = out.get("mnz_files", []) + [i for i in out.get("images", []) if i.get("type") in (None, "output")]
+        infos += [t for t in out.get("pbn_info", []) if isinstance(t, str)]
+        files = out.get("pbn_files", []) + [i for i in out.get("images", []) if i.get("type") in (None, "output")]
         for f in files:
             q = urllib.parse.urlencode({"filename": f["filename"], "subfolder": f.get("subfolder", ""),
                                         "type": f.get("type", "output")})
@@ -1371,8 +1362,8 @@ def _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora
     if not saved:
         raise RuntimeError("Fertig, aber ComfyUI hat kein Bild ausgegeben (fehlt ein SaveImage-Knoten?).")
 
-    extra = nachbearbeitung(r, args, [p for p in saved if p.lower().endswith(".png")])
-    if r.get("nachbearbeitung") == "animation":
+    extra = post_process(r, args, [p for p in saved if p.lower().endswith(".png")])
+    if r.get("post_processing") == "animation":
         saved = extra
         content = content[:1]
         gif = next((p for p in extra if p.lower().endswith(".gif")), None)
@@ -1381,21 +1372,21 @@ def _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora
                 content = [{"type": "image", "mimeType": "image/gif", "data": base64.b64encode(fh.read()).decode("ascii")}]
     else:
         saved += extra
-    status_schreiben(zustand="fertig", ende=time.time(), dateien=saved, **stat)
+    write_status(state="done", end=time.time(), files=saved, **stat)
     lines = [f"Fertig nach {int(time.time() - started)}s.",
              f"Rezept: {r['name']}" + (f" (Variante {fname})" if fname != r.get("workflow", "workflow.json") else ""),
-             "Modell: " + ", ".join(modelle),
+             "Modell: " + ", ".join(models),
              "LoRAs: " + (", ".join(lora_list) or "keine"),
-             "Stil: " + (" + ".join(stilnamen) or "ohne"),
-             "Figur: " + (figur_info or "keine"),
+             "Stil: " + (" + ".join(style_names) or "ohne"),
+             "Figur: " + (char_info or "keine"),
              "Groesse: " + ", ".join(size_info),
              f"Seed: {seed}"]
     if infos:
         lines.append("Malen nach Zahlen: " + " | ".join(infos))
-    if args.get("_animation_hinweise"):
-        lines.append("Animation: " + " | ".join(args["_animation_hinweise"]))
-    if args.get("_hinweise"):
-        lines.append("Hinweis: " + " | ".join(args["_hinweise"]))
+    if args.get("_animation_hints"):
+        lines.append("Animation: " + " | ".join(args["_animation_hints"]))
+    if args.get("_hints"):
+        lines.append("Hinweis: " + " | ".join(args["_hints"]))
     lines.append("Gespeichert:\n" + "\n".join(saved))
     lines.append("Bitte dem Nutzer Rezept, Modell, LoRAs, Figur, Stil, Groesse und Seed nennen.")
     return [{"type": "text", "text": "\n".join(lines)}] + content
@@ -1403,26 +1394,28 @@ def _run_recipe_senden(r, args, wf, fname, timeout, started, stat, modelle, lora
 
 # ---------------------------------------------------------------- Malen nach Zahlen (vorhandenes Bild)
 
-def image_to_mnz(args):
-    path = (args.get("bild") or "").strip().strip('"')
+def image_to_pbn(args):
+    path = (args.get("image") or "").strip().strip('"')
     if not path or not os.path.isfile(path):
         raise RuntimeError(f"Bild nicht gefunden: {path}")
-    if not os.path.isfile(os.path.join(MNZ_DIR, "malen_nach_zahlen.py")):
-        raise RuntimeError(f"malen_nach_zahlen.py nicht gefunden in {MNZ_DIR}")
-    if MNZ_DIR not in sys.path:  # Python laeuft mit -I, daher Pfad selbst eintragen
-        sys.path.insert(0, MNZ_DIR)
-    import malen_nach_zahlen as mnz
+    if not os.path.isfile(os.path.join(PBN_DIR, "paint_by_numbers.py")):
+        raise RuntimeError(f"paint_by_numbers.py nicht gefunden in {PBN_DIR}")
+    if PBN_DIR not in sys.path:  # Python laeuft mit -I, daher Pfad selbst eintragen
+        sys.path.insert(0, PBN_DIR)
+    import paint_by_numbers as pbn
     pal = args.get("palette")
-    if pal and pal != "keine" and not os.path.isfile(pal):
-        pal = os.path.join(MNZ_DIR, "paletten", pal if pal.endswith(".json") else pal + ".json")
-    res = mnz.convert(path, args.get("save_to"), int(args.get("farben") or 20), args.get("detail") or "fein",
-                      None if pal in (None, "", "keine") else pal, args.get("titel"))
-    f = res["dateien"]
-    text = (f"Rezept: werkzeug-malen_nach_zahlen\nMalen nach Zahlen fertig: {res['flaechen']} Flaechen, "
-            f"{res['farben']} Farben.\nOrdner: {res['ordner']}\nDrucken: {f['pdf']}\nPalette: "
+    if pal in ("keine", "none", ""):
+        pal = None
+    if pal and not os.path.isfile(pal):
+        pal = os.path.join(PBN_DIR, "palettes", pal if pal.endswith(".json") else pal + ".json")
+    res = pbn.convert(path, args.get("save_to"), int(args.get("colors") or 20), args.get("detail") or "fine",
+                      pal, args.get("title"))
+    f = res["files"]
+    text = (f"Rezept: tool-paint_by_numbers\nMalen nach Zahlen fertig: {res['regions']} Flaechen, "
+            f"{res['colors']} Farben.\nOrdner: {res['folder']}\nDrucken: {f['pdf']}\nPalette: "
             + ", ".join(f"{r['nr']}={r['name']} {r['hex']}" for r in res["palette"]))
     content = [{"type": "text", "text": text}]
-    for k in ("vorlage", "vorschau", "palette"):
+    for k in ("template", "preview", "palette"):
         with open(f[k], "rb") as fh:
             content.append({"type": "image", "mimeType": "image/png",
                             "data": base64.b64encode(_chat_image(fh.read())).decode("ascii")})
@@ -1431,55 +1424,56 @@ def image_to_mnz(args):
 
 # ---------------------------------------------------------------- Sticker animieren (ohne KI)
 
-def sticker_animieren(args):
+def animate_sticker(args):
     if HERE not in sys.path:  # Python laeuft mit -I, daher Pfad selbst eintragen
         sys.path.insert(0, HERE)
     import sticker_animation as sa
-    bild = (args.get("bild") or "").strip().strip('"')
-    if not os.path.isfile(bild):
-        raise RuntimeError(f"Bild nicht gefunden: {bild}")
-    formate = [x.strip().lower() for x in str(args.get("formate") or "webm,gif,webp").split(",") if x.strip()]
-    erg, hinw = sa.animieren(bild, (args.get("art") or "huepfen").lower(), args.get("dauer") or 2.0, formate,
-                             args.get("save_to"), ffmpeg=_pfad(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
-    text = ("Rezept: werkzeug-sticker_animiert\nBewegung: " + (args.get("art") or "huepfen")
-            + "\nGespeichert:\n" + "\n".join(erg.values()) + ("\n" + "\n".join(hinw) if hinw else ""))
+    motion = (args.get("motion") or "bounce").strip().lower()
+    image = (args.get("image") or "").strip().strip('"')
+    if not os.path.isfile(image):
+        raise RuntimeError(f"Bild nicht gefunden: {image}")
+    formats = [x.strip().lower() for x in str(args.get("formats") or "webm,gif,webp").split(",") if x.strip()]
+    result, notes = sa.animate(image, (args.get("motion") or "bounce").lower(), args.get("duration") or 2.0, formats,
+                               args.get("save_to"), ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
+    text = ("Rezept: tool-sticker_animated\nBewegung: " + sa.MOTION_ALIAS.get(motion, motion)
+            + "\nGespeichert:\n" + "\n".join(result.values()) + ("\n" + "\n".join(notes) if notes else ""))
     content = [{"type": "text", "text": text}]
-    if erg.get("gif"):
-        with open(erg["gif"], "rb") as fh:
+    if result.get("gif"):
+        with open(result["gif"], "rb") as fh:
             content.append({"type": "image", "mimeType": "image/gif", "data": base64.b64encode(fh.read()).decode("ascii")})
     return content
 
 
 # ---------------------------------------------------------------- Rezeptliste
 
-def rezepte_liste(args):
-    rez = load_rezepte()
-    bereich = (args.get("bereich") or "").strip().lower()
-    zeilen = []
-    for r in sorted(rez.values(), key=lambda x: (x.get("bereich", ""), x["name"])):
-        if bereich and r.get("bereich") != bereich:
+def list_recipes(args):
+    recipes = load_recipes()
+    area = (args.get("area") or "").strip().lower()
+    lines = []
+    for r in sorted(recipes.values(), key=lambda x: (x.get("area", ""), x["name"])):
+        if area and r.get("area") != area:
             continue
         try:
-            fehlt = missing_files(load_wf(r, r.get("workflow", "workflow.json")))
+            missing = missing_files(load_wf(r, r.get("workflow", "workflow.json")))
         except RuntimeError as e:
-            fehlt = [str(e)]
-        status = "bereit" if not fehlt else "fehlt: " + "; ".join(fehlt)
-        if r.get("_aus"):
+            missing = [str(e)]
+        status = "bereit" if not missing else "fehlt: " + "; ".join(missing)
+        if r.get("_disabled"):
             status = "ausgeschaltet (Local KI Manager)"
-        elif r.get("status") == "geplant":
+        elif r.get("status") == "planned":
             status = "geplant"
-        zeilen.append(f"- {r['name']} [{r.get('bereich')}] {r.get('titel', '')} -> {status}")
-    return [{"type": "text", "text": "\n".join(zeilen) or "Keine Rezepte gefunden."}]
+        lines.append(f"- {r['name']} [{r.get('area')}] {r.get('title', '')} -> {status}")
+    return [{"type": "text", "text": "\n".join(lines) or "Keine Rezepte gefunden."}]
 
 
 # ---------------------------------------------------------------- MCP-Werkzeuge
 
 BASE_PROPS = {
     "prompt": {"type": "string", "description": "Bildbeschreibung bzw. Anweisung (Englisch)"},
-    "rezept": {"type": "string", "description": "Voller Rezeptname oder Namensteile (z. B. 'illustrious', "
+    "recipe": {"type": "string", "description": "Voller Rezeptname oder Namensteile (z. B. 'illustrious', "
                                                 "'anima high', '4k'). Leer = Standard des Bereichs"},
-    "stil": {"type": "string", "description": "Stil(e) aus der Stil-Tabelle, mehrere mit + (z. B. 'chibi+kemonomimi')"},
-    "format": {"type": "string", "description": "quadrat, hoch, quer, 16:9, 9:16 oder 21:9"},
+    "style": {"type": "string", "description": "Stil(e) aus der Stil-Tabelle, mehrere mit + (z. B. 'chibi+kemonomimi')"},
+    "format": {"type": "string", "description": "square, portrait, landscape, 16:9, 9:16 oder 21:9"},
     "negative": {"type": "string", "description": "Was nicht im Bild sein soll"},
     "width": {"type": "integer", "description": "Breite in Pixeln (statt format)"},
     "height": {"type": "integer", "description": "Hoehe in Pixeln (statt format)"},
@@ -1487,158 +1481,159 @@ BASE_PROPS = {
     "save_to": {"type": "string", "description": "Optionaler Zielordner (absoluter Pfad)"},
 }
 OPT_PROPS = {
-    "zielgroesse": {"type": "integer", "description": "Nur Stufe high: lange Bildseite in Pixeln (2048-8192, Standard 4096)"},
-    "bild": {"type": "string", "description": "Eingabebild: absoluter Pfad auf dem PC mit ComfyUI, ODER 'upload:<name>' "
-                                              "(vorher per POST /hochladen geschickt, z. B. vom Notebook), ODER "
+    "target_size": {"type": "integer", "description": "Nur Stufe high: lange Bildseite in Pixeln (2048-8192, Standard 4096)"},
+    "image": {"type": "string", "description": "Eingabebild: absoluter Pfad auf dem PC mit ComfyUI, ODER 'upload:<name>' "
+                                              "(vorher per POST /upload geschickt, z. B. vom Notebook), ODER "
                                               "http(s)-Link, ODER Data-URL/Base64. Liegt das Bild auf einem anderen "
                                               "Rechner, erst hochladen: curl -H \"Authorization: Bearer $env:LLAMA_SWAP_KEY\" "
-                                              "--data-binary \"@datei.png\" \"<MCP-Adresse ohne /mcp>/hochladen?name=datei.png\" "
-                                              "-> Antwort enthaelt den Wert fuer bild"},
-    "staerke": {"type": "number", "description": "Wie stark veraendert/nachgeschliffen wird (0.15-0.6)"},
-    "beschreibung": {"type": "string", "description": "Anima-Tags des Ergebnisses fuer den Nachschliff"},
-    "farben": {"type": "integer", "description": "Malen nach Zahlen: Anzahl Farben (12 einfach, 20 Standard, 30 sehr detailreich)"},
-    "detail": {"type": "string", "enum": ["grob", "mittel", "fein", "sehr-fein"], "description": "Malen nach Zahlen: Detailstufe"},
-    "palette": {"type": "string", "description": "Malen nach Zahlen: eigene Farbpalette, z. B. acryl-24-beispiel"},
-    "titel": {"type": "string", "description": "Malen nach Zahlen: Titel auf den Druckseiten"},
-    "bild2": {"type": "string", "description": "Zweites Bild (Mehrfach-Referenz), Angabe wie bei bild"},
-    "ausgabe": {"type": "string", "description": "Zusatzformate, kommagetrennt: png, webp, ico, emoji. Sticker "
+                                              "--data-binary \"@datei.png\" \"<MCP-Adresse ohne /mcp>/upload?name=datei.png\" "
+                                              "-> Antwort enthaelt den Wert fuer image"},
+    "strength": {"type": "number", "description": "Wie stark veraendert/nachgeschliffen wird (0.15-0.6)"},
+    "description": {"type": "string", "description": "Anima-Tags des Ergebnisses fuer den Nachschliff"},
+    "colors": {"type": "integer", "description": "Malen nach Zahlen: Anzahl Farben (12 einfach, 20 Standard, 30 sehr detailreich)"},
+    "detail": {"type": "string", "enum": ["coarse", "medium", "fine", "very_fine"], "description": "Malen nach Zahlen: Detailstufe"},
+    "palette": {"type": "string", "description": "Malen nach Zahlen: eigene Farbpalette, z. B. acrylic-24-example"},
+    "title": {"type": "string", "description": "Malen nach Zahlen: Titel auf den Druckseiten"},
+    "image2": {"type": "string", "description": "Zweites Bild (Mehrfach-Referenz), Angabe wie bei image"},
+    "output": {"type": "string", "description": "Zusatzformate, kommagetrennt: png, webp, ico, emoji. Sticker "
                                                  "haben immer PNG + WebP 512 px (normaler Telegram-Sticker, auch wenn "
                                                  "der Nutzer 'Emoji' sagt). emoji (100x100 px) NUR, wenn ausdruecklich ein "
                                                  "Telegram-Emoji-Set bzw. Premium-Emoji verlangt wird."},
-    "ausschnitt": {"type": "string", "enum": ["ganzkoerper", "oberkoerper", "schulter", "kopf"],
-                   "description": "Bildausschnitt: ganzkoerper (Standard), oberkoerper (ab Taille), schulter "
-                                  "(Kopf und Schultern, z. B. Emoji-Sticker/Profilbild), kopf (nur Gesicht). Den Ausschnitt "
-                                  "hier setzen und im Prompt nicht widersprechen."},
+    "crop": {"type": "string", "enum": ["full_body", "upper_body", "shoulders", "head"],
+             "description": "Bildausschnitt: full_body (Standard), upper_body (ab Taille), shoulders "
+                            "(Kopf und Schultern, z. B. Emoji-Sticker/Profilbild), head (nur Gesicht). Den Ausschnitt "
+                            "hier setzen und im Prompt nicht widersprechen."},
     "cm": {"type": "number", "description": "Druckgroesse der langen Seite in cm (300 dpi), z. B. 8"},
-    "varianten": {"type": "string", "description": "Sticker-Set: Gefuehle/Posen kommagetrennt, z. B. 'happy, sad, "
+    "variants": {"type": "string", "description": "Sticker-Set: Gefuehle/Posen kommagetrennt, z. B. 'happy, sad, "
                                                    "angry, thumbs up' (je Variante ein Sticker, max. 16)"},
 }
 
 
 def build_tools():
-    rez = load_rezepte()
-    bereiche = load_bereiche()
+    recipes = load_recipes()
+    areas = load_areas()
     tools = []
-    for key, b in bereiche.items():
-        pool = [r for r in rez.values() if r.get("bereich") == key and r.get("status") != "geplant"]
-        bereit = []
+    for key, b in areas.items():
+        pool = [r for r in recipes.values() if r.get("area") == key and r.get("status") != "planned"]
+        ready = []
         for r in pool:
             try:
                 if not missing_files(load_wf(r, r.get("workflow", "workflow.json"))):
-                    bereit.append(r)
+                    ready.append(r)
             except RuntimeError:
                 pass
-        if not bereit:
+        if not ready:
             continue
-        bereit.sort(key=lambda r: (not r.get("standard"), r["name"]))
-        lines = [b.get("beschreibung", ""), "",
-                 "Rezepte (Parameter rezept = voller Name oder Namensteile; * = Standard, wenn nichts passt):"]
-        hinweise, stile, props = {}, set(), dict(BASE_PROPS)
-        for r in bereit:
-            star = "*" if r.get("standard") else ""
-            extra = f" Nicht fuer: {r['nicht_fuer']}" if r.get("nicht_fuer") else ""
-            lines.append(f"- {r['name']}{star}: {r.get('wofuer', '')}{extra}")
-            if r.get("prompt_hinweis"):
-                hinweise.setdefault(r["prompt_hinweis"], []).append(r.get("modell", r["name"]))
-            stile |= set((r.get("stile") or {}).keys())
-            text = json.dumps(_load_json(os.path.join(r["_ordner"], r.get("workflow", "workflow.json"))) or {})
-            for alt in (r.get("workflow_bei") or {}).values():
-                if not alt.startswith("!"):
-                    text += json.dumps(_load_json(os.path.join(r["_ordner"], alt)) or {})
-            if r.get("stufe") == "high" or "%ZIEL_W%" in text:
-                props["zielgroesse"] = OPT_PROPS["zielgroesse"]
-            if "%BILD%" in text:
-                props["bild"] = OPT_PROPS["bild"]
-            if "%BILD2%" in text:
-                props["bild2"] = OPT_PROPS["bild2"]
-            if r.get("nachbearbeitung"):
-                props["ausgabe"] = OPT_PROPS["ausgabe"]
-            if r.get("druck"):
+        ready.sort(key=lambda r: (not r.get("default"), r["name"]))
+        lines = [b.get("description", ""), "",
+                 "Rezepte (Parameter recipe = voller Name oder Namensteile; * = Standard, wenn nichts passt):"]
+        hints, styles, props = {}, set(), dict(BASE_PROPS)
+        for r in ready:
+            star = "*" if r.get("default") else ""
+            extra = f" Nicht fuer: {r['not_for']}" if r.get("not_for") else ""
+            lines.append(f"- {r['name']}{star}: {r.get('usage', '')}{extra}")
+            if r.get("prompt_hint"):
+                hints.setdefault(r["prompt_hint"], []).append(r.get("model", r["name"]))
+            styles |= set((r.get("styles") or {}).keys())
+            text = json.dumps(_load_json(os.path.join(r["_folder"], r.get("workflow", "workflow.json"))) or {})
+            for alt_wf in (r.get("workflow_when") or {}).values():
+                if not alt_wf.startswith("!"):
+                    text += json.dumps(_load_json(os.path.join(r["_folder"], alt_wf)) or {})
+            if r.get("tier") == "high" or "%TARGET_W%" in text:
+                props["target_size"] = OPT_PROPS["target_size"]
+            if "%IMAGE%" in text:
+                props["image"] = OPT_PROPS["image"]
+            if "%IMAGE2%" in text:
+                props["image2"] = OPT_PROPS["image2"]
+            if r.get("post_processing"):
+                props["output"] = OPT_PROPS["output"]
+            if r.get("print"):
                 props["cm"] = OPT_PROPS["cm"]
-            if r.get("varianten"):
-                props["varianten"] = OPT_PROPS["varianten"]
-            if r.get("ausschnitt"):
-                props["ausschnitt"] = OPT_PROPS["ausschnitt"]
-            if "%STAERKE" in text:
-                props["staerke"] = OPT_PROPS["staerke"]
-            if "%BESCHREIBUNG%" in text:
-                props["beschreibung"] = OPT_PROPS["beschreibung"]
-            if "MalenNachZahlen" in text:
-                for k in ("farben", "detail", "palette", "titel"):
+            if r.get("variants"):
+                props["variants"] = OPT_PROPS["variants"]
+            if r.get("crop"):
+                props["crop"] = OPT_PROPS["crop"]
+            if "%STRENGTH" in text:
+                props["strength"] = OPT_PROPS["strength"]
+            if "%DESCRIPTION%" in text:
+                props["description"] = OPT_PROPS["description"]
+            if "PaintByNumbers" in text:
+                for k in ("colors", "detail", "palette", "title"):
                     props[k] = OPT_PROPS[k]
-            for cond in (r.get("workflow_bei") or {}):
+            for cond in (r.get("workflow_when") or {}):
                 p, _, v = cond.partition("=")
                 props.setdefault(p, {"type": "string", "description": f"Variante ({p})"})
                 props[p]["description"] = props[p]["description"].rstrip(")") + f", {v})"
-        if hinweise:
+        if hints:
             lines.append("Prompt-Regeln (Prompt immer Englisch):")
-            for text, mods in hinweise.items():
+            for text, mods in hints.items():
                 lines.append(f"- {'/'.join(sorted(set(mods)))}: {text}")
-        figs = [f for f in load_figuren().values() if key != "nsfw" or f.get("erwachsen")]
+        figs = [f for f in load_characters().values() if key != "nsfw" or f.get("adult")]
         if figs:
-            props["figur"] = {"type": "string", "description": "Figur (Charakter-LoRA) aus dem Figuren-Ordner, "
-                              "mehrere in einem Bild mit Komma (z. B. 'figur_a, figur_b'): "
-                              + ", ".join(f"{f['name']} = {f.get('anzeige', '')}" for f in figs)}
-            props["outfit"] = {"type": "string", "description": "Outfit der Figur (Standard 'standard', 'keins' = "
+            props["character"] = {"type": "string", "description": "Figur (Charakter-LoRA) aus dem Figuren-Ordner, "
+                                  "mehrere in einem Bild mit Komma (z. B. 'figur_a, figur_b'): "
+                                  + ", ".join(f"{f['name']} = {f.get('display_name', '')}" for f in figs)}
+            props["outfit"] = {"type": "string", "description": "Outfit der Figur (Standard 'default', 'none' = "
                                "Kleidung frei im Prompt)"}
-            lines.append("Figuren (Parameter figur, Ausloesewoerter werden automatisch gesetzt): "
+            lines.append("Figuren (Parameter character, Ausloesewoerter werden automatisch gesetzt): "
                          + ", ".join(f["name"] for f in figs))
-        fams = {familie(r) for r in bereit}
+        fams = {family(r) for r in ready}
         extras = []
         for x in load_extras().values():
-            hat = sorted(f for f, l in (x.get("loras") or {}).items() if f in fams and lora_vorhanden(l.get("datei", "")))
-            if hat or x.get("tags"):
-                art = EXTRA_ARTEN.get(x.get("art", ""), x.get("art", ""))
-                extras.append(f"{x['name']} ({art}" + (f", nur {'/'.join(hat)}" if hat and len(hat) < len(fams) else "")
-                              + (f": {x['beschreibung']}" if x.get("beschreibung") else "") + ")")
+            has = sorted(f for f, l in (x.get("loras") or {}).items() if f in fams and lora_exists(l.get("file", "")))
+            if has or x.get("tags"):
+                kind = EXTRA_KINDS.get(x.get("kind", ""), x.get("kind", ""))
+                extras.append(f"{x['name']} ({kind}" + (f", nur {'/'.join(has)}" if has and len(has) < len(fams) else "")
+                              + (f": {x['description']}" if x.get("description") else "") + ")")
         if extras:
             props["extras"] = {"type": "string", "description": "Zusatz-LoRAs (Kleidung, Pose, Gebaeude, Stil ...), mehrere mit "
                                "Komma. Nur nehmen, wenn der Nutzer so etwas will; Ausloesewoerter kommen automatisch. "
                                "'nur X' = gibt es nur fuer Rezepte der Familie X: " + "; ".join(extras)}
             lines.append("Extras (Parameter extras): " + "; ".join(extras))
-        if stile:
-            lines.append("Stile (Parameter stil): " + ", ".join(sorted(stile)))
+        if styles:
+            lines.append("Stile (Parameter style): " + ", ".join(sorted(styles)))
         else:
-            props.pop("stil", None)
-        lines.append(b.get("auswahl", "Nennt der Nutzer ein Modell, einen Zweck oder ein Rezept, genau das nehmen. "
-                                       "Sonst selbst das passendste Rezept waehlen."))
+            props.pop("style", None)
+        lines.append(b.get("selection", "Nennt der Nutzer ein Modell, einen Zweck oder ein Rezept, genau das nehmen. "
+                                        "Sonst selbst das passendste Rezept waehlen."))
         lines.append("Personenzahl: Bittet der Nutzer um EINE Person/Figur, genau eine erzeugen (Tags: 1girl bzw. 1boy + solo; "
                      "Saetze: 'a single woman, alone'). Nennt er mehrere oder zaehlt Personen auf, die Zahl angeben "
                      "(2girls / 1girl, 1boy / 3girls bzw. 'two women', 'three friends') und jede Person einzeln beschreiben.")
         lines.append("Nach dem Bild dem Nutzer Rezept, Modell, LoRAs, Stil, Groesse und Seed nennen. "
                      "Dauert inkl. Laden 1-5 Minuten (high laenger). Waehrend der Erzeugung keine weiteren Anfragen.")
-        required = ["prompt"] if all(r.get("prompt_pflicht", True) for r in bereit) else []
-        tools.append({"name": b.get("werkzeug", "bild_" + key), "_bereich": key,
+        required = ["prompt"] if all(r.get("prompt_required", True) for r in ready) else []
+        tools.append({"name": b.get("tool", "image_" + key), "_area": key,
                       "description": "\n".join(lines),
                       "inputSchema": {"type": "object", "properties": props, "required": required}})
-    tools.append({"name": "malen_nach_zahlen_aus_bild", "_bereich": None,
-                  "description": ("Rezept werkzeug-malen_nach_zahlen: macht aus einem vorhandenen Bild (Parameter bild) "
+    tools.append({"name": "paint_by_numbers_from_image", "_area": None,
+                  "description": ("Rezept tool-paint_by_numbers: macht aus einem vorhandenen Bild (Parameter image) "
                                   "eine Malen-nach-Zahlen-Vorlage mit Farbpalette, Vorschau und PDF. Ohne ComfyUI, "
                                   "dauert Sekunden."),
                   "inputSchema": {"type": "object", "properties": {
-                      "bild": OPT_PROPS["bild"], "farben": OPT_PROPS["farben"], "detail": OPT_PROPS["detail"],
-                      "palette": OPT_PROPS["palette"], "titel": OPT_PROPS["titel"],
-                      "save_to": {"type": "string", "description": "Zielordner (Standard: BILDNAME_mnz neben dem Bild)"}},
-                      "required": ["bild"]}})
-    tools.append({"name": "sticker_animieren", "_bereich": None,
-                  "description": ("Rezept werkzeug-sticker_animiert: macht aus einem freigestellten Sticker (PNG mit "
-                                  "Transparenz, Parameter bild) einen animierten Sticker als nahtlose Schleife. Ohne KI, "
+                      "image": OPT_PROPS["image"], "colors": OPT_PROPS["colors"], "detail": OPT_PROPS["detail"],
+                      "palette": OPT_PROPS["palette"], "title": OPT_PROPS["title"],
+                      "save_to": {"type": "string", "description": "Zielordner (Standard: BILDNAME_pbn neben dem Bild)"}},
+                      "required": ["image"]}})
+    tools.append({"name": "animate_sticker", "_area": None,
+                  "description": ("Rezept tool-sticker_animated: macht aus einem freigestellten Sticker (PNG mit "
+                                  "Transparenz, Parameter image) einen animierten Sticker als nahtlose Schleife. Ohne KI, "
                                   "dauert Sekunden. Ausgabe: webm (Telegram-Videosticker), gif, webp (animiert)."),
                   "inputSchema": {"type": "object", "properties": {
-                      "bild": OPT_PROPS["bild"],
-                      "art": {"type": "string", "enum": ["huepfen", "wackeln", "pulsieren", "schweben"],
-                              "description": "Bewegung (Standard huepfen)"},
-                      "dauer": {"type": "number", "description": "Sekunden, 0.5-3 (Standard 2)"},
-                      "formate": {"type": "string", "description": "Kommagetrennt: webm, gif, webp (Standard alle)"},
+                      "image": OPT_PROPS["image"],
+                      "motion": {"type": "string", "enum": ["bounce", "wiggle", "pulse", "float"],
+                                 "description": "Bewegung: bounce = huepfen (Standard), wiggle = wackeln, "
+                                                "pulse = pulsieren, float = schweben"},
+                      "duration": {"type": "number", "description": "Sekunden, 0.5-3 (Standard 2)"},
+                      "formats": {"type": "string", "description": "Kommagetrennt: webm, gif, webp (Standard alle)"},
                       "save_to": {"type": "string", "description": "Zielordner (Standard: neben dem Bild)"}},
-                      "required": ["bild"]}})
-    tools.append({"name": "figuren_liste", "_bereich": None,
+                      "required": ["image"]}})
+    tools.append({"name": "list_characters", "_area": None,
                   "description": "Listet die Figuren (Charakter-LoRAs) mit passenden Modellfamilien, Outfits und Status.",
                   "inputSchema": {"type": "object", "properties": {}}})
-    tools.append({"name": "rezepte_liste", "_bereich": None,
+    tools.append({"name": "list_recipes", "_area": None,
                   "description": "Listet alle Bild-Rezepte mit Bereich und Status (bereit / was noch fehlt).",
                   "inputSchema": {"type": "object", "properties": {
-                      "bereich": {"type": "string", "description": "Optional nur dieser Bereich"}}}})
+                      "area": {"type": "string", "description": "Optional nur dieser Bereich"}}}})
     return tools
 
 
@@ -1655,19 +1650,19 @@ def handle(msg):
         params = msg.get("params", {})
         name, args = params.get("name"), dict(params.get("arguments") or {})
         try:
-            for k in ("bild", "bild2"):   # Upload-Name, Link oder Base64 -> Pfad auf diesem PC
+            for k in ("image", "image2"):   # Upload-Name, Link oder Base64 -> Pfad auf diesem PC
                 if args.get(k):
-                    args[k] = bild_aufloesen(args[k])
-            if name == "malen_nach_zahlen_aus_bild":
-                return {"content": image_to_mnz(args), "isError": False}
-            if name == "rezepte_liste":
-                return {"content": rezepte_liste(args), "isError": False}
-            if name == "figuren_liste":
-                return {"content": figuren_liste(args), "isError": False}
-            if name == "sticker_animieren":
-                return {"content": sticker_animieren(args), "isError": False}
-            bereiche = load_bereiche()
-            key = next((k for k, b in bereiche.items() if b.get("werkzeug", "bild_" + k) == name), None)
+                    args[k] = resolve_image(args[k])
+            if name == "paint_by_numbers_from_image":
+                return {"content": image_to_pbn(args), "isError": False}
+            if name == "list_recipes":
+                return {"content": list_recipes(args), "isError": False}
+            if name == "list_characters":
+                return {"content": list_characters(args), "isError": False}
+            if name == "animate_sticker":
+                return {"content": animate_sticker(args), "isError": False}
+            areas = load_areas()
+            key = next((k for k, b in areas.items() if b.get("tool", "image_" + k) == name), None)
             if key is None:
                 raise RuntimeError(f"Unbekanntes Werkzeug: {name}")
             return {"content": run_recipe(key, args), "isError": False}
@@ -1677,7 +1672,7 @@ def handle(msg):
     raise KeyError(method)
 
 
-def antwort(msg):
+def respond(msg):
     """Eine JSON-RPC-Nachricht beantworten; None bei Benachrichtigungen und Antworten des Clients."""
     if not isinstance(msg, dict) or "id" not in msg or "method" not in msg:
         return None
@@ -1696,8 +1691,8 @@ def send(obj):
     sys.stdout.buffer.flush()
 
 
-def stdio_dienst():
-    log(f"bereit. weg={WEG} comfy={COMFY} rezepte={REZEPT_DIR} key={'ja' if KEY else 'nein'}")
+def stdio_service():
+    log(f"bereit. route={ROUTE} comfy={COMFY} recipes={RECIPE_DIR} key={'ja' if KEY else 'nein'}")
     for line in sys.stdin.buffer:
         line = line.strip()
         if not line:
@@ -1707,28 +1702,28 @@ def stdio_dienst():
         except ValueError:
             send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
             continue
-        a = antwort(msg)
+        a = respond(msg)
         if a:
             send(a)
 
 
 # ---------------------------------------------------------------- HTTP-Dienst
 
-def download_links(result, basis):
+def download_links(result, base):
     """Gespeicherte Dateien im Bilder-Ordner als Download-Adressen anhaengen (fuer das Notebook)."""
     content = result.get("content") if isinstance(result, dict) else None
     if not content:
         return
     root = os.path.abspath(OUTPUT_DIR)
-    muster = re.compile(re.escape(root) + r"[\\/][^\r\n|]*", re.I)
+    pattern = re.compile(re.escape(root) + r"[\\/][^\r\n|]*", re.I)
     urls = []
     for c in list(content):
         if c.get("type") != "text":
             continue
-        for treffer in muster.findall(c.get("text", "")):
-            p = treffer.strip().rstrip(".,;)")
+        for match in pattern.findall(c.get("text", "")):
+            p = match.strip().rstrip(".,;)")
             if os.path.isfile(p):
-                url = basis + "/bilder/" + urllib.parse.quote(os.path.relpath(p, root).replace(os.sep, "/"))
+                url = base + "/images/" + urllib.parse.quote(os.path.relpath(p, root).replace(os.sep, "/"))
                 if url not in urls:
                     urls.append(url)
     if urls:
@@ -1736,34 +1731,34 @@ def download_links(result, basis):
                                                 "Benutzer beliebig, Passwort = API-Key):\n" + "\n".join(urls)})
 
 
-def _comfy_fortschritt():
-    """ComfyUI-Fortschritt, den der Local KI Manager schreibt (comfy_fortschritt.json); None wenn alt/fehlt."""
+def _comfy_progress():
+    """ComfyUI-Fortschritt, den der Local KI Manager schreibt (comfy_progress.json); None wenn alt/fehlt."""
     try:
-        f = _load_json(os.path.join(HERE, "comfy_fortschritt.json"), None)
+        f = _load_json(os.path.join(HERE, "comfy_progress.json"), None)
     except Exception:   # wird gerade geschrieben
         return None
-    if not isinstance(f, dict) or time.time() - float(f.get("zeit") or 0) > 10:
+    if not isinstance(f, dict) or time.time() - float(f.get("time") or 0) > 10:
         return None
     return f
 
 
-def _fortschritt_text(f, sek):
+def _progress_text(f, sec):
     if not f:
-        return f"läuft seit {sek} s"
-    if f.get("comfy") == "aus":
-        return f"ComfyUI wird gestartet … ({sek} s)"
-    if f.get("comfy") == "lädt":
-        return f"ComfyUI lädt … ({sek} s)"
-    if f.get("rechnet") and f.get("schritt") is not None and f.get("max"):
-        teil = f" · Teil {f['durchgang']}" if (f.get("durchgang") or 0) > 1 else ""
-        warte = f" · {f['wartend']} weitere in der Warteschlange" if f.get("wartend") else ""
-        return f"Schritt {f['schritt']}/{f['max']}{teil}{warte} · {sek} s"
-    if f.get("rechnet"):
-        return f"rechnet … ({sek} s)"
-    return f"bereitet vor … ({sek} s)"
+        return f"läuft seit {sec} s"
+    if f.get("comfy") == "off":
+        return f"ComfyUI wird gestartet … ({sec} s)"
+    if f.get("comfy") == "loading":
+        return f"ComfyUI lädt … ({sec} s)"
+    if f.get("computing") and f.get("step") is not None and f.get("max"):
+        part = f" · Teil {f['pass']}" if (f.get("pass") or 0) > 1 else ""
+        queue = f" · {f['queued']} weitere in der Warteschlange" if f.get("queued") else ""
+        return f"Schritt {f['step']}/{f['max']}{part}{queue} · {sec} s"
+    if f.get("computing"):
+        return f"rechnet … ({sec} s)"
+    return f"bereitet vor … ({sec} s)"
 
 
-def http_dienst(host, port):
+def http_service(host, port):
     import hmac
     import mimetypes
     import shutil
@@ -1778,12 +1773,12 @@ def http_dienst(host, port):
     def key_ok(headers):
         if not MCP_KEY:
             return True
-        art, _, wert = (headers.get("Authorization") or "").strip().partition(" ")
-        if art.lower() == "bearer":
-            k = wert.strip()
-        elif art.lower() == "basic":   # Browser-Anmeldung: Benutzer egal, Passwort = Key
+        kind, _, value = (headers.get("Authorization") or "").strip().partition(" ")
+        if kind.lower() == "bearer":
+            k = value.strip()
+        elif kind.lower() == "basic":   # Browser-Anmeldung: Benutzer egal, Passwort = Key
             try:
-                k = base64.b64decode(wert.strip()).decode("utf-8", "replace").partition(":")[2]
+                k = base64.b64decode(value.strip()).decode("utf-8", "replace").partition(":")[2]
             except ValueError:
                 return False
         else:
@@ -1794,27 +1789,27 @@ def http_dienst(host, port):
         server_version = "comfy-mcp/" + SERVER_INFO["version"]
 
         def log_message(self, fmt, *a):
-            if not self.path.startswith("/gesund"):
+            if not self.path.startswith("/health"):
                 log(self.address_string(), fmt % a)
 
-        def _senden(self, code, daten=b"", typ="application/json; charset=utf-8", extra=None):
+        def _send(self, code, data=b"", content_type="application/json; charset=utf-8", extra=None):
             self.send_response(code)
-            self.send_header("Content-Type", typ)
-            self.send_header("Content-Length", str(len(daten)))
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
-            if daten:
-                self.wfile.write(daten)
+            if data:
+                self.wfile.write(data)
 
         def _json(self, code, obj, extra=None):
-            self._senden(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), extra=extra)
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), extra=extra)
 
-        def _verweigert(self, browser=False):
-            art = 'Basic realm="LokalKI Bild-MCP", charset="UTF-8"' if browser else "Bearer"
-            self._json(401, {"fehler": "API-Key fehlt oder ist falsch"}, {"WWW-Authenticate": art})
+        def _deny(self, browser=False):
+            kind = 'Basic realm="LokalKI Bild-MCP", charset="UTF-8"' if browser else "Bearer"
+            self._json(401, {"error": "API-Key fehlt oder ist falsch"}, {"WWW-Authenticate": kind})
 
-        def _basis(self):
+        def _base_url(self):
             return "http://" + (self.headers.get("Host") or f"127.0.0.1:{port}")
 
         def _origin_ok(self):
@@ -1823,37 +1818,37 @@ def http_dienst(host, port):
             if not o:
                 return True
             h = (urllib.parse.urlparse(o).hostname or "").lower()
-            eigen = (urllib.parse.urlparse("http://" + (self.headers.get("Host") or "")).hostname or "").lower()
-            return h in ("127.0.0.1", "localhost", "::1") or (h and h == eigen)
+            own = (urllib.parse.urlparse("http://" + (self.headers.get("Host") or "")).hostname or "").lower()
+            return h in ("127.0.0.1", "localhost", "::1") or (h and h == own)
 
         def do_GET(self):
-            pfad = urllib.parse.urlparse(self.path).path
-            if pfad == "/gesund":
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/health":
                 return self._json(200, {"ok": True, "name": SERVER_INFO["name"], "version": SERVER_INFO["version"],
                                         "key": bool(MCP_KEY)})
-            if pfad == "/mcp":   # keine vom Server angestossenen Nachrichten
-                return self._senden(405, extra={"Allow": "POST"})
-            if pfad.startswith("/bilder/"):
+            if path == "/mcp":   # keine vom Server angestossenen Nachrichten
+                return self._send(405, extra={"Allow": "POST"})
+            if path.startswith("/images/"):
                 if not key_ok(self.headers):
-                    return self._verweigert(browser=True)
-                return self._datei(urllib.parse.unquote(pfad[len("/bilder/"):]))
-            self._json(404, {"fehler": "Unbekannte Adresse. Moeglich: POST /mcp, POST /hochladen, GET /bilder/..."})
+                    return self._deny(browser=True)
+                return self._file(urllib.parse.unquote(path[len("/images/"):]))
+            self._json(404, {"error": "Unbekannte Adresse. Moeglich: POST /mcp, POST /upload, GET /images/..."})
 
         def do_DELETE(self):
-            self._senden(405, extra={"Allow": "POST"})
+            self._send(405, extra={"Allow": "POST"})
 
-        def _datei(self, rel):
+        def _file(self, rel):
             root = os.path.realpath(OUTPUT_DIR)
             p = os.path.realpath(os.path.join(root, rel.replace("/", os.sep)))
             try:
-                drin = os.path.commonpath([root, p]) == root
+                inside = os.path.commonpath([root, p]) == root
             except ValueError:   # anderes Laufwerk
-                drin = False
-            if not drin or not os.path.isfile(p):
-                return self._json(404, {"fehler": "Datei nicht gefunden"})
-            typ = mimetypes.guess_type(p)[0] or "application/octet-stream"
+                inside = False
+            if not inside or not os.path.isfile(p):
+                return self._json(404, {"error": "Datei nicht gefunden"})
+            content_type = mimetypes.guess_type(p)[0] or "application/octet-stream"
             self.send_response(200)
-            self.send_header("Content-Type", typ)
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(os.path.getsize(p)))
             self.send_header("Content-Disposition",
                              "inline; filename*=UTF-8''" + urllib.parse.quote(os.path.basename(p)))
@@ -1862,38 +1857,38 @@ def http_dienst(host, port):
                 shutil.copyfileobj(f, self.wfile)
 
         def do_POST(self):
-            teile = urllib.parse.urlparse(self.path)
-            if teile.path not in ("/mcp", "/hochladen"):
-                return self._json(404, {"fehler": "Unbekannte Adresse"})
+            parts = urllib.parse.urlparse(self.path)
+            if parts.path not in ("/mcp", "/upload"):
+                return self._json(404, {"error": "Unbekannte Adresse"})
             if not self._origin_ok():
-                return self._json(403, {"fehler": "Fremde Herkunft (Origin) abgelehnt"})
+                return self._json(403, {"error": "Fremde Herkunft (Origin) abgelehnt"})
             if not key_ok(self.headers):
-                return self._verweigert()
-            laenge = int(self.headers.get("Content-Length") or 0)
-            if laenge > MAX_UPLOAD * 2:
-                return self._json(413, {"fehler": "Anfrage zu gross"})
-            body = self.rfile.read(laenge) if laenge else b""
-            if teile.path == "/hochladen":
-                return self._hochladen(body, teile.query)
+                return self._deny()
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_UPLOAD * 2:
+                return self._json(413, {"error": "Anfrage zu gross"})
+            body = self.rfile.read(length) if length else b""
+            if parts.path == "/upload":
+                return self._upload(body, parts.query)
             try:
                 msg = json.loads(body.decode("utf-8"))
             except ValueError:
                 return self._json(400, {"jsonrpc": "2.0", "id": None,
                                         "error": {"code": -32700, "message": "Parse error"}})
             if isinstance(msg, list):   # mehrere Nachrichten auf einmal
-                liste = [a for a in (self._antwort(m) for m in msg) if a]
-                return self._json(200, liste) if liste else self._senden(202)
+                entries = [a for a in (self._respond(m) for m in msg) if a]
+                return self._json(200, entries) if entries else self._send(202)
             if not isinstance(msg, dict) or "id" not in msg or "method" not in msg:
-                return self._senden(202)   # Benachrichtigung (z. B. notifications/initialized)
+                return self._send(202)   # Benachrichtigung (z. B. notifications/initialized)
             if msg.get("method") == "tools/call" and "text/event-stream" in (self.headers.get("Accept") or ""):
                 return self._stream(msg)
-            self._json(200, self._antwort(msg))
+            self._json(200, self._respond(msg))
 
-        def _antwort(self, msg):
-            a = antwort(msg)
+        def _respond(self, msg):
+            a = respond(msg)
             if a and "result" in a and msg.get("method") == "tools/call":
                 try:
-                    download_links(a["result"], self._basis())
+                    download_links(a["result"], self._base_url())
                 except Exception as e:
                     log("Download-Links:", e)
             return a
@@ -1908,11 +1903,11 @@ def http_dienst(host, port):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
-            erg = {}
-            t = threading.Thread(target=lambda: erg.setdefault("a", self._antwort(msg)), daemon=True)
+            result = {}
+            t = threading.Thread(target=lambda: result.setdefault("a", self._respond(msg)), daemon=True)
             t.start()
             token = ((msg.get("params") or {}).get("_meta") or {}).get("progressToken")
-            start, n, letzt, gesendet = time.time(), 0, None, 0.0
+            start, n, last, sent = time.time(), 0, None, 0.0
             while True:
                 t.join(2)
                 if not t.is_alive():
@@ -1920,55 +1915,55 @@ def http_dienst(host, port):
                 try:
                     if token is not None:
                         # ComfyUI-Fortschritt vom Local KI Manager (Schritt x/y, Teil, Warteschlange) mitschicken
-                        f = _comfy_fortschritt()
-                        sek = int(time.time() - start)
-                        stand = (f.get("comfy"), f.get("schritt"), f.get("max"), f.get("durchgang"), f.get("wartend")) if f else None
-                        if stand != letzt or time.time() - gesendet >= 15:
+                        f = _comfy_progress()
+                        sec = int(time.time() - start)
+                        state_now = (f.get("comfy"), f.get("step"), f.get("max"), f.get("pass"), f.get("queued")) if f else None
+                        if state_now != last or time.time() - sent >= 15:
                             n += 1
-                            params = {"progressToken": token, "progress": n, "message": _fortschritt_text(f, sek), "sekunden": sek}
+                            params = {"progressToken": token, "progress": n, "message": _progress_text(f, sec), "seconds": sec}
                             if f:
-                                params.update({k: f.get(k) for k in ("comfy", "schritt", "max", "durchgang", "wartend")})
+                                params.update({k: f.get(k) for k in ("comfy", "step", "max", "pass", "queued")})
                             self._sse({"jsonrpc": "2.0", "method": "notifications/progress", "params": params})
-                            letzt, gesendet = stand, time.time()
-                    elif time.time() - gesendet >= 15:
+                            last, sent = state_now, time.time()
+                    elif time.time() - sent >= 15:
                         self.wfile.write(b": laeuft\n\n")
                         self.wfile.flush()
-                        gesendet = time.time()
+                        sent = time.time()
                 except OSError:
                     log("Verbindung abgebrochen - der Auftrag laeuft trotzdem zu Ende")
                     t.join()
                     return
-            a = erg.get("a") or {"jsonrpc": "2.0", "id": msg["id"],
+            a = result.get("a") or {"jsonrpc": "2.0", "id": msg["id"],
                                  "error": {"code": -32603, "message": "Keine Antwort erzeugt"}}
             try:
                 self._sse(a)
             except OSError:
                 log("Ergebnis nicht zugestellt (Verbindung weg)")
 
-        def _hochladen(self, body, query):
-            typ = self.headers.get("Content-Type") or ""
-            name = (urllib.parse.parse_qs(query).get("name") or [self.headers.get("X-Dateiname") or "bild.png"])[0]
-            daten = body
-            if typ.lower().startswith("multipart/form-data"):
+        def _upload(self, body, query):
+            content_type = self.headers.get("Content-Type") or ""
+            name = (urllib.parse.parse_qs(query).get("name") or [self.headers.get("X-Filename") or "image.png"])[0]
+            data = body
+            if content_type.lower().startswith("multipart/form-data"):
                 from email import policy
                 from email.parser import BytesParser
-                teil_msg = BytesParser(policy=policy.HTTP).parsebytes(
-                    b"Content-Type: " + typ.encode("latin-1") + b"\r\n\r\n" + body)
-                daten = None
-                for teil in (teil_msg.iter_parts() if teil_msg.is_multipart() else []):
-                    if teil.get_filename() or teil.get_content_type().startswith("image/"):
-                        daten = teil.get_payload(decode=True)
-                        name = teil.get_filename() or name
+                part_msg = BytesParser(policy=policy.HTTP).parsebytes(
+                    b"Content-Type: " + content_type.encode("latin-1") + b"\r\n\r\n" + body)
+                data = None
+                for part in (part_msg.iter_parts() if part_msg.is_multipart() else []):
+                    if part.get_filename() or part.get_content_type().startswith("image/"):
+                        data = part.get_payload(decode=True)
+                        name = part.get_filename() or name
                         break
-                if daten is None:
-                    return self._json(400, {"fehler": "Kein Bild im Formular (Feld mit Datei fehlt)"})
+                if data is None:
+                    return self._json(400, {"error": "Kein Bild im Formular (Feld mit Datei fehlt)"})
             try:
-                datei = upload_speichern(daten, name)
+                filename = save_upload(data, name)
             except RuntimeError as e:
-                return self._json(400, {"fehler": str(e)})
-            log("hochgeladen:", datei, f"{len(daten) // 1024} KB")
-            self._json(200, {"bild": "upload:" + datei, "groesse": len(daten),
-                             "hinweis": "Beim Bild-Werkzeug als Parameter bild angeben."})
+                return self._json(400, {"error": str(e)})
+            log("hochgeladen:", filename, f"{len(data) // 1024} KB")
+            self._json(200, {"image": "upload:" + filename, "size": len(data),
+                             "hint": "Beim Bild-Werkzeug als Parameter image angeben."})
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True
@@ -1979,8 +1974,8 @@ def http_dienst(host, port):
     except OSError as e:
         log(f"Port {port} nicht verfuegbar ({e}). Laeuft der Dienst schon?")
         sys.exit(2)
-    log(f"HTTP bereit: http://{host}:{port}/mcp  key={'ja' if MCP_KEY else 'nein'} weg={WEG} comfy={COMFY} "
-        f"rezepte={REZEPT_DIR}")
+    log(f"HTTP bereit: http://{host}:{port}/mcp  key={'ja' if MCP_KEY else 'nein'} route={ROUTE} comfy={COMFY} "
+        f"recipes={RECIPE_DIR}")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
@@ -1989,17 +1984,14 @@ def http_dienst(host, port):
 
 def main():
     a = sys.argv[1:]
-    if "--verwaltung" in a:   # fuer den Local KI Manager (Fenster "Bilder & Rezepte")
-        sys.stdout.buffer.write(json.dumps(verwaltung(), ensure_ascii=False).encode("utf-8"))
-        return
-    if "--fehlende-modelle" in a:   # aeltere Manager-Versionen ("Bildmodelle laden …")
-        sys.stdout.buffer.write(json.dumps(fehlende_modelle(), ensure_ascii=False).encode("utf-8"))
+    if "--catalog" in a:   # fuer den Local KI Manager (Fenster "Bilder & Rezepte")
+        sys.stdout.buffer.write(json.dumps(catalog(), ensure_ascii=False).encode("utf-8"))
         return
     if "--http" in a:
-        def wert(name, standard):
-            return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else standard
-        return http_dienst(wert("--host", "0.0.0.0"), int(wert("--port", HTTP_PORT)))
-    stdio_dienst()
+        def value(name, default):
+            return a[a.index(name) + 1] if name in a and a.index(name) + 1 < len(a) else default
+        return http_service(value("--host", "0.0.0.0"), int(value("--port", HTTP_PORT)))
+    stdio_service()
 
 
 if __name__ == "__main__":

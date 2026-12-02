@@ -1,0 +1,142 @@
+{
+  "44": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "anima-base-v1.0.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "45": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen_3_06b_base.safetensors",
+      "type": "stable_diffusion",
+      "device": "default"
+    }
+  },
+  "15": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "qwen_image_vae.safetensors"
+    }
+  },
+  "11": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "masterpiece, best quality, score_7, safe, simple background, %BACKGROUND%, %CROP%, %PROMPT%",
+      "clip": [
+        "45",
+        0
+      ]
+    }
+  },
+  "12": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, detailed background, scenery, text, watermark, grey background, gradient background, white border, white outline, border, frame, multiple views, %NEGATIVE%",
+      "clip": [
+        "45",
+        0
+      ]
+    }
+  },
+  "28": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 896,
+      "height": 896,
+      "batch_size": 1
+    }
+  },
+  "19": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 1,
+      "steps": 20,
+      "cfg": 4.5,
+      "sampler_name": "er_sde",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": [
+        "44",
+        0
+      ],
+      "positive": [
+        "11",
+        0
+      ],
+      "negative": [
+        "12",
+        0
+      ],
+      "latent_image": [
+        "28",
+        0
+      ]
+    }
+  },
+  "8": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "19",
+        0
+      ],
+      "vae": [
+        "15",
+        0
+      ]
+    }
+  },
+  "90": {
+    "class_type": "LoadBackgroundRemovalModel",
+    "inputs": {
+      "bg_removal_name": "birefnet.safetensors"
+    }
+  },
+  "91": {
+    "class_type": "RemoveBackground",
+    "inputs": {
+      "image": [
+        "8",
+        0
+      ],
+      "bg_removal_model": [
+        "90",
+        0
+      ]
+    }
+  },
+  "92": {
+    "class_type": "InvertMask",
+    "inputs": {
+      "mask": [
+        "91",
+        0
+      ]
+    }
+  },
+  "93": {
+    "class_type": "JoinImageWithAlpha",
+    "inputs": {
+      "image": [
+        "8",
+        0
+      ],
+      "alpha": [
+        "92",
+        0
+      ]
+    }
+  },
+  "9": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "filename_prefix": "anima-sticker-fast",
+      "images": [
+        "93",
+        0
+      ]
+    }
+  }
+}

@@ -77,7 +77,7 @@ Ausführlich: **[docs/install.de.md](docs/install.de.md)**.
    - legt `Config\llama-swap\config.yaml` aus der Vorlage an,
    - erzeugt einen API-Key und setzt ihn als Umgebungsvariable `LLAMA_SWAP_KEY`,
    - bietet fehlende Programme zur Installation an: **llama-swap** und **llama.cpp** (Pflicht), **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** (optional).
-4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `rezepte_liste`, was fehlt), Strata-Modell siehe [docs/install.de.md](docs/install.de.md).
+4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `list_recipes`, was fehlt), Strata-Modell siehe [docs/install.de.md](docs/install.de.md).
 
 ## Verwalten
 
@@ -104,7 +104,7 @@ Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-
 | **Figuren** | Charakter-LoRAs: Auslösewörter, Stärke, Outfits, Link zur Quelle |
 | **Extras** | Stil-, Kleidungs-, Pose-, Gebäude-LoRAs … im Chat über `extras` |
 
-**LoRAs von Civitai** holst du in den Reitern Figuren und Extras mit *+ Von Civitai …*; gezeigt wird nur, was zu deinen Modellen passt. Eine LoRA wirkt nur mit Rezepten ihrer Modell-Familie. Eigene Anpassungen bleiben privat (`ComfyUI-MCP\rezepte.lokal.json`, `figuren\`, `extras\`).
+**LoRAs von Civitai** holst du in den Reitern Figuren und Extras mit *+ Von Civitai …*; gezeigt wird nur, was zu deinen Modellen passt. Eine LoRA wirkt nur mit Rezepten ihrer Modell-Familie. Eigene Anpassungen bleiben privat (`ComfyUI-MCP\recipes.local.json`, `characters\`, `extras\`).
 
 ### Zugangsschlüssel
 
@@ -181,26 +181,26 @@ Der Local KI Manager startet den Bild-MCP als Dienst auf Port **9294**, zusammen
 }
 ```
 
-**Eingabebilder von einem anderen Rechner** (Kolorieren, Hochskalieren, Sticker aus Foto …): Der Parameter `bild` nimmt einen Pfad auf dem PC, einen http(s)-Link, Base64 oder `upload:<name>`. Hochladen:
+**Eingabebilder von einem anderen Rechner** (Kolorieren, Hochskalieren, Sticker aus Foto …): Der Parameter `image` nimmt einen Pfad auf dem PC, einen http(s)-Link, Base64 oder `upload:<name>`. Hochladen:
 
 ```powershell
-curl.exe -H "Authorization: Bearer $env:LLAMA_SWAP_KEY" --data-binary "@foto.png" "http://<PC-IP>:9294/hochladen?name=foto.png"
+curl.exe -H "Authorization: Bearer $env:LLAMA_SWAP_KEY" --data-binary "@foto.png" "http://<PC-IP>:9294/upload?name=foto.png"
 ```
 
-Die Antwort enthält den Wert für `bild` (z. B. `upload:3f2a9c1e_foto.png`). Im Agent-Modus erledigt das der Agent selbst. Fertige Bilder kommen als Vorschau in den Chat und als Download-Link `http://<PC-IP>:9294/bilder/…` (Browser-Anmeldung: Benutzer beliebig, Passwort = Key).
+Die Antwort enthält den Wert für `image` (z. B. `upload:3f2a9c1e_foto.png`). Im Agent-Modus erledigt das der Agent selbst. Fertige Bilder kommen als Vorschau in den Chat und als Download-Link `http://<PC-IP>:9294/images/…` (Browser-Anmeldung: Benutzer beliebig, Passwort = Key).
 
 Ohne Manager geht weiterhin der alte Weg über stdio (ein Prozess je Programm, nur auf dem PC): `"type": "stdio"`, `"command": "…\\Tools\\ComfyUI\\python_embeded\\python.exe"`, `"args": ["-I", "…\\ComfyUI-MCP\\comfy_mcp.py"]`.
 
-Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen soll. `rezepte_liste` zeigt alle Rezepte und welche Modelle noch fehlen. Rezepte ohne vorhandene Modelle blendet der MCP aus.
+Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen soll. `list_recipes` zeigt alle Rezepte und welche Modelle noch fehlen. Rezepte ohne vorhandene Modelle blendet der MCP aus.
 
 ## Anpassen
 
 | Was | Wo |
 |---|---|
-| Einstellungen | `ComfyUI-MCP\einstellungen.json`; rechner-eigene Abweichungen in `einstellungen.lokal.json` (wird nicht eingecheckt) |
-| Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\rezepte\` (`steckbrief.json` + ComfyUI-Workflow im API-Format) |
-| Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\bereiche.json`, private Ergänzungen in `bereiche.lokal.json` |
-| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA-Datei …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
+| Einstellungen | `ComfyUI-MCP\settings.json`; rechner-eigene Abweichungen in `settings.local.json` (wird nicht eingecheckt) |
+| Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\recipes\` (`recipe.json` + ComfyUI-Workflow im API-Format) |
+| Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\areas.json`, private Ergänzungen in `areas.local.json` |
+| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\setup-character.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA-Datei …*); Vorlage: `ComfyUI-MCP\characters\_example\character.json` |
 
 ## Hinweise
 

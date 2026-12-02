@@ -54,7 +54,7 @@ Install or update later: status window → **Versionen** (versions) → „fehlt
 | Where | What |
 |---|---|
 | `Data\Models\` | GGUF files for llama.cpp – easiest via **tray → „llama.cpp-Modelle verwalten …“** (manage llama.cpp models; searches and downloads from Hugging Face or takes an existing file, adds the model and shows the VRAM requirement); by hand: place the file and add it to `config.yaml` (`-m ${modelle}/…`) |
-| `Tools\ComfyUI\ComfyUI\models\…` | image models – easiest via **tray → „Bilder & Rezepte verwalten …“** (manage images & recipes; „Alle fehlenden laden“ (load all missing) or per recipe; the Manager downloads the files into the right folder and verifies them via SHA256). The image MCP hides recipes without their models; in the chat, `rezepte_liste` shows what is missing. Sources: `ComfyUI-MCP\modelle.json` (mind the model licenses). For downloads that require a login: set `HF_TOKEN` or `CIVITAI_TOKEN` |
+| `Tools\ComfyUI\ComfyUI\models\…` | image models – easiest via **tray → „Bilder & Rezepte verwalten …“** (manage images & recipes; „Alle fehlenden laden“ (load all missing) or per recipe; the Manager downloads the files into the right folder and verifies them via SHA256). The image MCP hides recipes without their models; in the chat, `list_recipes` shows what is missing. Sources: `ComfyUI-MCP\models.json` (mind the model licenses). For downloads that require a login: set `HF_TOKEN` or `CIVITAI_TOKEN` |
 | `Data\Strata\` | Strata models (only with Strata) |
 
 **Strata (optional):** installed by the Manager (official install script in a console window). Then add models most easily via **tray → „Strata-Modelle verwalten …“** (manage Strata models): this opens the Strata launcher; pick a model there (it gets downloaded) and save it as a preset. After closing, the Manager automatically adds every new preset as a model to `config.yaml` (marked section at the end of `models:` plus GPU group, with a backup in `Data\Backup\config` first) and restarts llama-swap. Deleted presets are hidden.
@@ -98,10 +98,10 @@ In the tray: right click → **Mit Windows starten** (start with Windows) and **
 | Test | Expected |
 |---|---|
 | `Local_KI_Manager.exe` | LED turns green, status window shows the models and „Bild-MCP bereit · Port 9294“ (image MCP ready) |
-| Browser `http://127.0.0.1:9294/gesund` | `{"ok": true, …}` |
+| Browser `http://127.0.0.1:9294/health` | `{"ok": true, …}` |
 | Browser `http://127.0.0.1:9292/ui` | llama-swap UI |
 | VS Code chat with `translategemma`: "Translate into German: good morning" | answer after a few seconds |
-| VS Code agent mode: "Which image recipes are there?" | list via `rezepte_liste` |
+| VS Code agent mode: "Which image recipes are there?" | list via `list_recipes` |
 | "Create an anime image: cat with a hat" | image after 1–5 minutes in `Data\Images` |
 
 ## Python packages (ComfyUI Portable)

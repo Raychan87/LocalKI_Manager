@@ -1,0 +1,36 @@
+{
+  "name": "illustrious-sticker-normal",
+  "area": "sticker",
+  "model": "illustrious",
+  "purpose": "sticker",
+  "tier": "normal",
+  "status": "untested",
+  "post_processing": "sticker",
+  "aliases": [
+    "illu",
+    "wai",
+    "sticker"
+  ],
+  "title": "Sticker bekannter Charaktere",
+  "usage": "freigestellter Sticker bekannter Anime-/Game-Charaktere, komplett transparent ohne weissen Rand (PNG + WebP 512 px)",
+  "prompt_hint": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, laughing, waving, thumbs up). KEINEN Hintergrund und KEINEN Bildausschnitt in den Prompt schreiben: Ausschnitt ueber den Parameter crop (z. B. Emoji/bis zur Schulter = shoulders). 'Emoji' meint meist einen normalen Sticker (512 px, immer dabei); output emoji (100x100) nur fuer ein ausdrueckliches Telegram-Emoji-Set. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
+  "styles": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  },
+  "crop": true,
+  "cutout": "chroma"
+}

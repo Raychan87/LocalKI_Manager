@@ -1,0 +1,19 @@
+{
+  "name": "moss-gui-high",
+  "area": "gui_text",
+  "model": "moss",
+  "purpose": "gui",
+  "tier": "high",
+  "status": "untested",
+  "default": false,
+  "megapixel": 1.8,
+  "aliases": [
+    "moss",
+    "gui",
+    "app",
+    "webseite"
+  ],
+  "title": "GUI-Entwurf mit lesbarem Text in 2K-4K",
+  "usage": "Entwuerfe fuer Desktop-Programme, Webseiten und Handy-Apps mit vielen lesbaren Beschriftungen; Standard 16:9 (format portrait/9:16 fuer Handy). Danach SeedVR2 auf target_size (Text bleibt scharf).",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Art der Oberflaeche (Desktop-App, Webseite, Handy-App), Layout von oben nach unten und links nach rechts, Farben/Theme (dark mode, purple accent), jeder sichtbare Text WOERTLICH in Anfuehrungszeichen (button labeled \"Save\"). Zeilenumbrueche im Text mit \\n."
+}

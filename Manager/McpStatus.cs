@@ -6,12 +6,12 @@ internal sealed record McpStand(string Zustand, string Rezept, string? Bereich, 
                                 string? Stil, string? Figur, string? Groesse, string? Seed,
                                 DateTime Start, DateTime? Ende, string? Fehler)
 {
-    /// <summary>"laeuft" ohne Rückmeldung länger als das höchste Zeitlimit von comfy-mcp: vermutlich abgebrochen.</summary>
-    public bool Haengt => Zustand == "laeuft" && DateTime.Now - Start > TimeSpan.FromSeconds(2500);
-    public bool Laeuft => Zustand == "laeuft" && !Haengt;
+    /// <summary>"running" ohne Rückmeldung länger als das höchste Zeitlimit von comfy-mcp: vermutlich abgebrochen.</summary>
+    public bool Haengt => Zustand == "running" && DateTime.Now - Start > TimeSpan.FromSeconds(2500);
+    public bool Laeuft => Zustand == "running" && !Haengt;
 }
 
-/// <summary>Liest comfy-mcp\status.json (schreibt comfy-mcp bei jedem Bild-Rezept).</summary>
+/// <summary>Liest ComfyUI-MCP\status.json (schreibt comfy-mcp bei jedem Bild-Rezept).</summary>
 internal static class McpStatus
 {
     private static readonly DateTime programmStart = DateTime.Now;
@@ -42,18 +42,18 @@ internal static class McpStatus
             using JsonDocument doc = JsonDocument.Parse(text);
             JsonElement e = doc.RootElement;
             letzter = new McpStand(
-                Json.Text(e, "zustand") ?? "?",
-                Json.Text(e, "rezept") ?? "?",
-                Json.Text(e, "bereich"),
-                Json.Liste(e, "modell"),
+                Json.Text(e, "state") ?? "?",
+                Json.Text(e, "recipe") ?? "?",
+                Json.Text(e, "area"),
+                Json.Liste(e, "models"),
                 Json.Liste(e, "loras"),
-                Json.Text(e, "stil"),
-                Json.Text(e, "figur"),
-                Json.Text(e, "groesse"),
+                Json.Text(e, "style"),
+                Json.Text(e, "character"),
+                Json.Text(e, "size"),
                 Json.Text(e, "seed"),
                 Zeit(Json.Zahl(e, "start")) ?? DateTime.Now,
-                Zeit(Json.Zahl(e, "ende")),
-                Json.Text(e, "fehler"));
+                Zeit(Json.Zahl(e, "end")),
+                Json.Text(e, "error"));
             gelesenAm = info.LastWriteTimeUtc;
             return letzter;
         }

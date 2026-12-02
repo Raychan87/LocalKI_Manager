@@ -1,0 +1,22 @@
+{
+  "name": "seedvr2-photo_upscale-high",
+  "area": "edit",
+  "model": "seedvr2",
+  "purpose": "photo_upscale",
+  "tier": "high",
+  "status": "untested",
+  "input_image": true,
+  "prompt_required": false,
+  "old_names": [
+    "seedvr2-foto_hochrechnen-high"
+  ],
+  "aliases": [
+    "seedvr2",
+    "hochrechnen",
+    "upscale",
+    "foto"
+  ],
+  "title": "Foto hochrechnen (SeedVR2)",
+  "usage": "Foto groesser und schaerfer machen, stellt Details wieder her (target_size, Standard Original oder 2048). Bis ca. 4096 px empfohlen, darueber wird es langsam.",
+  "not_for": "Anime/Zeichnungen (dafuer realesrgan-anime_upscale)."
+}

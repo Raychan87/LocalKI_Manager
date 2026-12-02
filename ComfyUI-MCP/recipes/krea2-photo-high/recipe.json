@@ -1,0 +1,21 @@
+{
+  "name": "krea2-photo-high",
+  "area": "photo",
+  "model": "krea2",
+  "purpose": "photo",
+  "tier": "high",
+  "status": "untested",
+  "old_names": [
+    "krea2-foto-high"
+  ],
+  "megapixel": 2.0,
+  "family": "krea2",
+  "title": "Foto mit Krea 2 in 2K-8K",
+  "usage": "anspruchsvolle realistische Fotos (Licht, Details), liefert direkt ca. 2 MP; 2K-8K (target_size).",
+  "prompt_hint": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben.",
+  "aliases": [
+    "krea",
+    "krea2",
+    "foto"
+  ]
+}

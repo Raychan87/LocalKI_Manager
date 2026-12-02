@@ -1,0 +1,32 @@
+{
+  "name": "anima-anime-high",
+  "area": "anime",
+  "model": "anima",
+  "purpose": "anime",
+  "tier": "high",
+  "status": "untested",
+  "old_names": [
+    "anima-hires"
+  ],
+  "title": "Anime-Bild mit Anima in 2K-8K",
+  "usage": "wie anima-anime-normal, aber 2K bis 8K (target_size, Standard 4096).",
+  "prompt_hint": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
+  "styles": {
+    "modern": {
+      "tags": "anime coloring, clean lineart, cel shading, vibrant colors"
+    },
+    "gemalt": {
+      "tags": "painterly, soft shading, digital painting"
+    },
+    "chibi": {
+      "tags": "chibi, cute, super deformed"
+    },
+    "moe": {
+      "tags": "moe, cute, kawaii, soft colors, sparkling eyes"
+    },
+    "kemonomimi": {
+      "tags": "kemonomimi mode, animal ears, tail"
+    }
+  },
+  "knows_characters": "few"
+}

@@ -1,0 +1,21 @@
+{
+  "name": "zimage-photo-normal",
+  "area": "photo",
+  "model": "zimage",
+  "purpose": "photo",
+  "tier": "normal",
+  "status": "tested",
+  "default": true,
+  "aliases": [
+    "z-image",
+    "zimage",
+    "foto"
+  ],
+  "old_names": [
+    "foto",
+    "zimage-foto-normal"
+  ],
+  "title": "Foto mit Z-Image Turbo",
+  "usage": "realistische Fotos von erfundenen Menschen, Orten, Dingen; schnell.",
+  "prompt_hint": "Normale englische Saetze wie eine Fotobeschreibung: Person (Alter, Aussehen, Kleidung, Ausdruck), Pose, Ort, Tageszeit/Licht, Bildausschnitt (portrait, full body). Keine echten, bekannten Personen. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben."
+}

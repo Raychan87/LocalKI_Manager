@@ -1,0 +1,16 @@
+{
+  "name": "ernie-gui-normal",
+  "area": "gui_text",
+  "model": "ernie",
+  "purpose": "gui",
+  "tier": "normal",
+  "status": "tested",
+  "default": false,
+  "old_names": [
+    "gui",
+    "gui-hq"
+  ],
+  "title": "GUI-Entwurf mit ERNIE",
+  "usage": "App-/Programm-/Web-Oberflaechen mit viel korrektem Text. Alternative zu moss-gui (anderer Stil, schneller).",
+  "prompt_hint": "Normale englische Saetze, keine Tags: Art der App (Desktop, Web, Mobil), Layout von oben nach unten (Titelleiste, Seitenleiste, Inhalt, Buttons), Farben/Theme (z. B. dark mode, purple accent), sichtbare Texte in Anfuehrungszeichen (button labeled \"Save\"). Desktop format 16:9, Handy 9:16."
+}

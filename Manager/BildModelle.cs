@@ -9,7 +9,7 @@ namespace LokalKI.Tray;
 internal sealed record BildDatei(string Name, string Ordner, string? Url, long Groesse, string? Sha256, string? Seite, string? Lizenz, bool Vorhanden);
 
 /// <summary>
-/// Bildmodelle für die Rezepte laden (Quellen: ComfyUI-MCP\modelle.json; welche fehlen, sagt BildVerwaltung).
+/// Bildmodelle für die Rezepte laden (Quellen: ComfyUI-MCP\models.json; welche fehlen, sagt BildVerwaltung).
 /// Geladen wird nach Tools\ComfyUI\ComfyUI\models\&lt;Ordner&gt;, erst als .part, mit SHA256-Prüfung.
 /// </summary>
 internal static class BildModelle

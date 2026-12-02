@@ -49,15 +49,15 @@
 # ---- Bild-MCP mit Rezepten, Figuren und eigenen ComfyUI-Knoten
 !/ComfyUI-MCP/
 /ComfyUI-MCP/status.json
-/ComfyUI-MCP/comfy_fortschritt.json
-# rechner-eigene Einstellungen und private Bereiche (z. B. einstellungen.lokal.json, bereiche.lokal.json)
-*.lokal.json
-# Figuren (Charakter-LoRAs) sind privat – nur die Vorlage _beispiel kommt ins Repo
-/ComfyUI-MCP/figuren/*/
-!/ComfyUI-MCP/figuren/_beispiel/
-/ComfyUI-MCP/figuren/_beispiel/*
-!/ComfyUI-MCP/figuren/_beispiel/figur.json
-/ComfyUI-MCP/figuren/Quellen.txt
+/ComfyUI-MCP/comfy_progress.json
+# rechner-eigene Einstellungen und private Ergänzungen (z. B. settings.local.json, areas.local.json, recipes.local.json)
+*.local.json
+# Figuren (Charakter-LoRAs) sind privat – nur die Vorlage _example kommt ins Repo
+/ComfyUI-MCP/characters/*/
+!/ComfyUI-MCP/characters/_example/
+/ComfyUI-MCP/characters/_example/*
+!/ComfyUI-MCP/characters/_example/character.json
+/ComfyUI-MCP/characters/Quellen.txt
 # Extras (Stil-, Kleidungs-, Pose-LoRAs …) sind privat wie die Figuren
 /ComfyUI-MCP/extras/
 

@@ -1,0 +1,22 @@
+{
+  "name": "krea2-anime_scene-high",
+  "area": "scene",
+  "model": "krea2",
+  "purpose": "anime_scene",
+  "tier": "high",
+  "status": "untested",
+  "megapixel": 2.0,
+  "family": "krea2",
+  "title": "Anime-Szene mit mehreren Figuren in 2K-8K",
+  "usage": "mehrere Anime-Figuren mit raeumlicher Logik und Handlung; 2K-8K (target_size).",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben.",
+  "default": false,
+  "old_names": [
+    "krea2-anime_szene-high"
+  ],
+  "aliases": [
+    "krea",
+    "krea2",
+    "szene"
+  ]
+}

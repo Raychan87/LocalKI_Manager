@@ -1,0 +1,22 @@
+{
+  "name": "krea2-photo_scene-high",
+  "area": "scene",
+  "model": "krea2",
+  "purpose": "photo_scene",
+  "tier": "high",
+  "status": "untested",
+  "old_names": [
+    "krea2-foto_szene-high"
+  ],
+  "megapixel": 2.0,
+  "family": "krea2",
+  "title": "Foto-Szene mit mehreren Personen in 2K-8K",
+  "usage": "realistische Szenen mit mehreren erfundenen Personen; 2K-8K (target_size).",
+  "prompt_hint": "Ausfuehrliche englische Saetze: Motiv(e), Anordnung im Raum (links/rechts/vorne/hinten), Aussehen, Kleidung, Handlung, Ort, Licht, Kamerawinkel, Stil. Mehrere Figuren einzeln beschreiben. Kommen Personen vor, ihre Anzahl ausdruecklich nennen: eine Person = \"a single woman/man, alone\"; mehrere = Zahl nennen (\"two women\", \"three friends\") und jede einzeln beschreiben.",
+  "aliases": [
+    "krea",
+    "krea2",
+    "foto",
+    "szene"
+  ]
+}

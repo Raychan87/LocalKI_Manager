@@ -1,0 +1,20 @@
+{
+  "_note": "Zentrale Einstellungen von comfy-mcp. route = llama-swap (ComfyUI wird bei Bedarf von llama-swap gestartet) oder direct (ComfyUI laeuft selbst). Den API-Key NICHT hier eintragen: er kommt aus der Umgebungsvariable LLAMA_SWAP_KEY. Rechner-eigene Abweichungen (oder notfalls der Key) gehoeren in settings.local.json (gleicher Aufbau, nur die geaenderten Werte; kommt nicht ins Git-Repo).",
+  "comfyui": {
+    "route": "llama-swap",
+    "llama_swap_url": "http://127.0.0.1:9292",
+    "api_key_env": "LLAMA_SWAP_KEY",
+    "direct_url": "http://127.0.0.1:8188"
+  },
+  "folders": {
+    "comfyui": "..\\Tools\\ComfyUI\\ComfyUI",
+    "recipes": "recipes",
+    "images": "..\\Data\\Images",
+    "characters": "characters"
+  },
+  "timeout_sec": 900,
+  "timeout_high_sec": 2400,
+  "max_side": 8192,
+  "edit_megapixel": 2.0,
+  "ffmpeg": "..\\Tools\\ffmpeg\\bin\\ffmpeg.exe"
+}
