@@ -13,7 +13,7 @@ where dotnet >nul 2>nul || (
 echo Beende einen laufenden Local KI Chat ...
 taskkill /im Local_KI_Chat.exe /f >nul 2>nul
 echo Baue ...
-dotnet publish LokalKI.Chat.csproj -c Release -r win-x64 --self-contained true ^
+dotnet publish Local_KI_Chat.csproj -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true ^
   -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none ^
   -o "%~dp0bin\publish"

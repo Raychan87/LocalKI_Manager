@@ -1,13 +1,15 @@
 "use strict";
 // Local KI Chat – Oberfläche. Netzwerk/Dateien macht C# (chrome.webview), hier nur Anzeige und Bedienung.
+// Namen, die vom Bild-MCP kommen (Parameter bild, rezept, stil …, Werkzeuge rezepte_liste …, Textfelder „Rezept:“ …),
+// bleiben bis zur Umstellung des ComfyUI-MCP deutsch (siehe docs/todo/comfyui-mcp.md).
 
 const $ = (s, w = document) => w.querySelector(s);
-const el = (tag, klasse, text) => { const e = document.createElement(tag); if (klasse) e.className = klasse; if (text != null) e.textContent = text; return e; };
-const senden = (o) => window.chrome.webview.postMessage(o);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const post = (o) => window.chrome.webview.postMessage(o);
 
-const zustand = {
-  modelle: [], werkzeuge: [], chatId: null, laeuft: false, anhaenge: [], einstellungen: {},
-  laufend: [], galerie: [], bildEingaben: {}, bildLaeuft: false,
+const state = {
+  models: [], tools: [], chatId: null, busy: false, attachments: [], settings: {},
+  running: [], gallery: [], imageInputs: {}, imageBusy: false,
 };
 
 // ------------------------------------------------------------------ Markdown
@@ -16,650 +18,649 @@ marked.setOptions({ gfm: true, breaks: true });
 mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "strict" });
 DOMPurify.addHook("afterSanitizeAttributes", (n) => { if (n.tagName === "A") { n.setAttribute("target", "_blank"); n.setAttribute("rel", "noopener"); } });
 
-function markdown(ziel, text, fertig) {
-  ziel.innerHTML = DOMPurify.sanitize(marked.parse(text || ""));
-  for (const code of ziel.querySelectorAll("pre > code")) {
-    const sprache = (code.className.match(/language-([\w-]+)/) || [])[1] || "";
-    if (sprache === "mermaid" && fertig) {
+function markdown(target, text, finished) {
+  target.innerHTML = DOMPurify.sanitize(marked.parse(text || ""));
+  for (const code of target.querySelectorAll("pre > code")) {
+    const language = (code.className.match(/language-([\w-]+)/) || [])[1] || "";
+    if (language === "mermaid" && finished) {
       const d = el("div", "mermaid"); d.textContent = code.textContent;
       code.parentElement.replaceWith(d);
       continue;
     }
     try { hljs.highlightElement(code); } catch { }
-    const kopf = el("div", "codeKopf");
-    if (sprache) kopf.append(el("span", null, sprache));
+    const header = el("div", "codeHeader");
+    if (language) header.append(el("span", null, language));
     const k = el("button", null, "Kopieren");
-    k.onclick = () => { senden({ typ: "textKopieren", text: code.textContent }); k.textContent = "Kopiert"; setTimeout(() => k.textContent = "Kopieren", 1200); };
-    kopf.append(k);
-    code.parentElement.append(kopf);
+    k.onclick = () => { post({ type: "copyText", text: code.textContent }); k.textContent = "Kopiert"; setTimeout(() => k.textContent = "Kopieren", 1200); };
+    header.append(k);
+    code.parentElement.append(header);
   }
-  if (fertig) {
-    const d = ziel.querySelectorAll(".mermaid");
+  if (finished) {
+    const d = target.querySelectorAll(".mermaid");
     if (d.length) mermaid.run({ nodes: d }).catch((e) => { for (const x of d) if (!x.querySelector("svg")) { x.className = ""; x.innerHTML = "<pre></pre>"; x.firstChild.textContent = "Diagramm-Fehler: " + e.message; } });
   }
-  for (const img of ziel.querySelectorAll("img")) bildBedienen(img, null);
+  for (const img of target.querySelectorAll("img")) setupImage(img, null);
 }
 
 // ------------------------------------------------------------------ Hilfen
 
 function toast(text, ms = 2600) {
   const t = $("#toast"); t.textContent = text; t.hidden = false;
-  clearTimeout(toast.zeit); toast.zeit = setTimeout(() => t.hidden = true, ms);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.hidden = true, ms);
 }
-const unten = () => { const v = $("#verlauf"); return v.scrollHeight - v.scrollTop - v.clientHeight < 80; };
-const nachUnten = (immer) => { const v = $("#verlauf"); if (immer || unten()) v.scrollTop = v.scrollHeight; };
-const zahl = (x, n = 1) => x == null ? null : x.toLocaleString("de-DE", { maximumFractionDigits: n, minimumFractionDigits: n });
+const atBottom = () => { const v = $("#messages"); return v.scrollHeight - v.scrollTop - v.clientHeight < 80; };
+const scrollDown = (always) => { const v = $("#messages"); if (always || atBottom()) v.scrollTop = v.scrollHeight; };
+const number = (x, n = 1) => x == null ? null : x.toLocaleString("de-DE", { maximumFractionDigits: n, minimumFractionDigits: n });
 
-function statistikText(s) {
+function statsText(s) {
   if (!s) return "";
   const t = [];
-  if (s.modell) t.push(s.modell);
-  if (s.tokS != null) t.push(zahl(s.tokS) + " Token/s");
-  if (s.promptTokS != null) t.push("Prompt " + zahl(s.promptTokS, 0) + " Token/s");
-  if (s.tokenAus != null) t.push(s.tokenAus + " Token");
-  if (s.sekunden != null) t.push(zahl(s.sekunden) + " s");
+  if (s.model) t.push(s.model);
+  if (s.tokPerSec != null) t.push(number(s.tokPerSec) + " Token/s");
+  if (s.promptTokPerSec != null) t.push("Prompt " + number(s.promptTokPerSec, 0) + " Token/s");
+  if (s.tokensOut != null) t.push(s.tokensOut + " Token");
+  if (s.seconds != null) t.push(number(s.seconds) + " s");
   return t.join(" · ");
 }
 
-function argKurz(json) {
-  try { const a = JSON.parse(json || "{}"); const w = a.anfrage || a.url || a.prompt || Object.values(a)[0]; return w == null ? "" : String(w); }
+function argSummary(json) {
+  try { const a = JSON.parse(json || "{}"); const w = a.query || a.url || a.prompt || Object.values(a)[0]; return w == null ? "" : String(w); }
   catch { return json; }
 }
 
 // ------------------------------------------------------------------ Verlauf anzeigen
 
-let aktuell = null;   // laufende KI-Antwort {wurzel, inhalt, denken, text, denkText, zeit}
+let current = null;   // laufende KI-Antwort {root, content, thoughts, text, thinkText, start}
 
-function nutzerAnzeigen(n) {
-  $("#willkommen")?.remove();
-  const w = el("div", "nachricht nutzer");
-  const bilder = (n.anhaenge || []).filter((a) => a.art === "bild");
-  const dateien = (n.anhaenge || []).filter((a) => a.art !== "bild");
-  if (bilder.length || dateien.length) {
-    const l = el("div", "anhangListe");
-    for (const a of bilder) { const i = el("img"); i.src = a.url; i.alt = a.name; bildBedienen(i, null); l.append(i); }
-    for (const a of dateien) l.append(el("span", "dateiChip", "📄 " + a.name));
+function showUser(n) {
+  $("#welcome")?.remove();
+  const w = el("div", "message user");
+  const images = (n.attachments || []).filter((a) => a.kind === "image");
+  const files = (n.attachments || []).filter((a) => a.kind !== "image");
+  if (images.length || files.length) {
+    const l = el("div", "attachmentList");
+    for (const a of images) { const i = el("img"); i.src = a.url; i.alt = a.name; setupImage(i, null); l.append(i); }
+    for (const a of files) l.append(el("span", "fileChip", "📄 " + a.name));
     w.append(l);
   }
   w.dataset.text = n.text || "";
-  w.dataset.anhaenge = String((n.anhaenge || []).length);
+  w.dataset.attachments = String((n.attachments || []).length);
   if (n.index != null) w.dataset.index = n.index;
-  if (n.text) w.append(el("div", "blase", n.text));
-  const aktionen = el("div", "nutzerAktionen");
-  if (n.index != null) aktionen.append(loeschKnopf(n.index));
-  w.append(aktionen);
-  $("#verlauf").append(w);
+  if (n.text) w.append(el("div", "bubble", n.text));
+  const actions = el("div", "userActions");
+  if (n.index != null) actions.append(deleteButton(n.index));
+  w.append(actions);
+  $("#messages").append(w);
   return w;
 }
 
 /** "🗑 Löschen" mit Sicherheitsabfrage: erster Klick fragt, zweiter (innerhalb 3 s) löscht. */
-function loeschKnopf(index) {
-  const b = el("button", "loeschKnopf", "🗑 Löschen");
+function deleteButton(index) {
+  const b = el("button", "deleteButton", "🗑 Löschen");
   b.title = "Diese Nachricht aus dem Verlauf löschen";
   b.onclick = () => {
-    if (zustand.laeuft) return;
-    if (b.classList.contains("sicher")) { senden({ typ: "nachrichtLoeschen", index }); return; }
-    b.classList.add("sicher"); b.textContent = "Wirklich löschen?";
-    clearTimeout(b.zeit); b.zeit = setTimeout(() => { b.classList.remove("sicher"); b.textContent = "🗑 Löschen"; }, 3000);
+    if (state.busy) return;
+    if (b.classList.contains("confirm")) { post({ type: "deleteMessage", index }); return; }
+    b.classList.add("confirm"); b.textContent = "Wirklich löschen?";
+    clearTimeout(b.timer); b.timer = setTimeout(() => { b.classList.remove("confirm"); b.textContent = "🗑 Löschen"; }, 3000);
   };
   return b;
 }
 
 /** "✎ Bearbeiten" an der letzten eigenen Nachricht (nur wenn gerade nichts läuft). */
-function bearbeitenKnopf() {
-  document.querySelectorAll(".bearbeitenKnopf").forEach((b) => b.remove());
-  if (zustand.laeuft) return;
-  const alle = document.querySelectorAll(".nachricht.nutzer");
-  const letzte = alle[alle.length - 1];
-  if (!letzte || letzte.querySelector(".bearbeiten")) return;
-  const b = el("button", "bearbeitenKnopf", "✎ Bearbeiten");
+function editButton() {
+  document.querySelectorAll(".editButton").forEach((b) => b.remove());
+  if (state.busy) return;
+  const all = document.querySelectorAll(".message.user");
+  const last = all[all.length - 1];
+  if (!last || last.querySelector(".editBox")) return;
+  const b = el("button", "editButton", "✎ Bearbeiten");
   b.title = "Nachricht ändern und neu senden – alles danach wird ersetzt";
-  b.onclick = () => bearbeitenStarten(letzte);
-  (letzte.querySelector(".nutzerAktionen") || letzte).prepend(b);
+  b.onclick = () => startEdit(last);
+  (last.querySelector(".userActions") || last).prepend(b);
 }
 
-function bearbeitenStarten(w) {
-  if (zustand.laeuft) return;
-  const blase = w.querySelector(".blase");
-  const box = el("div", "bearbeiten");
+function startEdit(w) {
+  if (state.busy) return;
+  const bubble = w.querySelector(".bubble");
+  const box = el("div", "editBox");
   const ta = el("textarea"); ta.value = w.dataset.text || ""; ta.rows = 2;
-  const hoehe = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 320) + "px"; };
-  const knoepfe = el("div", "leiste");
-  const ab = el("button", "knopf flach", "Abbrechen"), los = el("button", "knopf akzent", "Neu senden");
-  knoepfe.append(el("span", "platz"), ab, los);
-  box.append(ta, el("div", "gedimmt klein", "Antworten nach dieser Nachricht werden ersetzt. Enter = senden, Umschalt+Enter = neue Zeile, Esc = abbrechen."), knoepfe);
-  const aktionen = w.querySelector(".nutzerAktionen");
-  if (blase) blase.hidden = true;
-  if (aktionen) aktionen.hidden = true;
-  w.querySelector(".bearbeitenKnopf")?.remove();
+  const resize = () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 320) + "px"; };
+  const buttons = el("div", "bar");
+  const cancel = el("button", "btn flat", "Abbrechen"), go = el("button", "btn accent", "Neu senden");
+  buttons.append(el("span", "spacer"), cancel, go);
+  box.append(ta, el("div", "muted small", "Antworten nach dieser Nachricht werden ersetzt. Enter = senden, Umschalt+Enter = neue Zeile, Esc = abbrechen."), buttons);
+  const actions = w.querySelector(".userActions");
+  if (bubble) bubble.hidden = true;
+  if (actions) actions.hidden = true;
+  w.querySelector(".editButton")?.remove();
   w.append(box);
-  const schliessen = () => { box.remove(); if (blase) blase.hidden = false; if (aktionen) aktionen.hidden = false; bearbeitenKnopf(); };
-  const absenden = () => {
+  const close = () => { box.remove(); if (bubble) bubble.hidden = false; if (actions) actions.hidden = false; editButton(); };
+  const submit = () => {
     const t = ta.value.trim();
-    if (!t && w.dataset.anhaenge === "0") { toast("Die Nachricht ist leer."); return; }
-    if (!zustand.modelle.some((m) => m.id === $("#modell").value)) { toast("Kein Modell verfügbar – Verbindung prüfen."); return; }
-    laufendSetzen(true);
-    senden({ typ: "bearbeiten", text: t, ...optionen() });   // C# zeigt den Chat danach neu an
+    if (!t && w.dataset.attachments === "0") { toast("Die Nachricht ist leer."); return; }
+    if (!state.models.some((m) => m.id === $("#modelSelect").value)) { toast("Kein Modell verfügbar – Verbindung prüfen."); return; }
+    setBusy(true);
+    post({ type: "edit", text: t, ...options() });   // C# zeigt den Chat danach neu an
   };
-  ab.onclick = schliessen;
-  los.onclick = absenden;
-  ta.addEventListener("input", hoehe);
+  cancel.onclick = close;
+  go.onclick = submit;
+  ta.addEventListener("input", resize);
   ta.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); absenden(); }
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); schliessen(); }
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
   });
-  hoehe(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+  resize(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   w.scrollIntoView({ block: "nearest" });
 }
 
-function kiWurzel() {
-  $("#willkommen")?.remove();
-  const w = el("div", "nachricht ki");
-  $("#verlauf").append(w);
+function aiRoot() {
+  $("#welcome")?.remove();
+  const w = el("div", "message ai");
+  $("#messages").append(w);
   return w;
 }
 
-function gedankenBlock(text, sekunden, laeuft) {
-  const d = el("details", "gedanken" + (laeuft ? " denktGerade" : ""));
-  const s = el("summary", null, laeuft ? "denkt …" : `Gedanken${sekunden ? ` (${zahl(sekunden, 0)} s)` : ""}`);
+function thoughtsBlock(text, seconds, thinking) {
+  const d = el("details", "thoughts" + (thinking ? " thinking" : ""));
+  const s = el("summary", null, thinking ? "denkt …" : `Gedanken${seconds ? ` (${number(seconds, 0)} s)` : ""}`);
   const t = el("div", "text", text || "");
   d.append(s, t);
   return d;
 }
 
-function kiAnzeigen(n, wurzel) {
-  const w = wurzel || kiWurzel();
+function showAi(n, root) {
+  const w = root || aiRoot();
   w.innerHTML = "";
-  if (n.fehler) w.classList.add("fehler");
-  if (n.denken) w.append(gedankenBlock(n.denken, n.denkSekunden, false));
-  const inhalt = el("div", "inhalt");
-  markdown(inhalt, n.text, true);
-  if (n.text) w.append(inhalt);
-  for (const a of n.aufrufe || []) w.append(werkzeugKarte(a));
-  const fuss = el("div", "fuss");
-  const st = statistikText(n.statistik);
-  if (st) fuss.append(el("span", null, st));
+  if (n.error) w.classList.add("error");
+  if (n.thinking) w.append(thoughtsBlock(n.thinking, n.thinkingSeconds, false));
+  const content = el("div", "content");
+  markdown(content, n.text, true);
+  if (n.text) w.append(content);
+  for (const a of n.toolCalls || []) w.append(toolCard(a));
+  const footer = el("div", "footer");
+  const st = statsText(n.stats);
+  if (st) footer.append(el("span", null, st));
   if (n.text) {
-    const k = el("button", null, "Kopieren"); k.onclick = () => { senden({ typ: "textKopieren", text: n.text }); toast("Kopiert."); };
-    fuss.append(k);
+    const k = el("button", null, "Kopieren"); k.onclick = () => { post({ type: "copyText", text: n.text }); toast("Kopiert."); };
+    footer.append(k);
   }
-  if (n.index != null) { w.dataset.index = n.index; fuss.append(loeschKnopf(n.index)); }
-  if (fuss.children.length) w.append(fuss);
+  if (n.index != null) { w.dataset.index = n.index; footer.append(deleteButton(n.index)); }
+  if (footer.children.length) w.append(footer);
   return w;
 }
 
-function werkzeugKarte(a) {
-  const d = el("details", "werkzeug"); d.dataset.id = a.id;
+function toolCard(a) {
+  const d = el("details", "tool"); d.dataset.id = a.id;
   const s = el("summary");
-  s.append(el("span", "drehen"), el("span", "name", werkzeugName(a.name)), el("span", "arg", argKurz(a.argumente)));
-  const k = el("div", "koerper");
-  k.append(el("div", "gedimmt klein", "Argumente"), el("pre", null, formatJson(a.argumente)));
+  s.append(el("span", "spinner"), el("span", "name", toolLabel(a.name)), el("span", "arg", argSummary(a.arguments)));
+  const k = el("div", "toolBody");
+  k.append(el("div", "muted small", "Argumente"), el("pre", null, formatJson(a.arguments)));
   d.append(s, k);
   return d;
 }
 
-function werkzeugName(n) { return { websuche: "🔎 Websuche", webseite_lesen: "🌐 Seite lesen" }[n] || "🖼 " + n.replace(/^bild_/, "Bild: ").replace(/_/g, " "); }
+function toolLabel(n) { return { web_search: "🔎 Websuche", web_read: "🌐 Seite lesen" }[n] || "🖼 " + n.replace(/^bild_/, "Bild: ").replace(/_/g, " "); }
 function formatJson(j) { try { return JSON.stringify(JSON.parse(j), null, 2); } catch { return j; } }
 
 /** Kurzinfo unter einem erzeugten Bild aus der Antwort des Bild-MCP: Rezept · Modell · LoRA · Stil · Figur · Seed. */
-function bildInfo(text) {
+function imageInfo(text) {
   if (!text) return null;
-  const feld = (name) => (text.match(new RegExp("^" + name + ": (.*)$", "m")) || [])[1]?.trim();
-  const ohneEndung = (s) => s.split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pth|pt|gguf|bin)\b/gi, "");
-  const teile = [];
-  const rezept = feld("Rezept"); if (rezept) teile.push("Rezept: " + rezept);
-  const modell = feld("Modell"); if (modell) teile.push("Modell: " + modell.split(",").map((m) => ohneEndung(m.trim())).join(", "));
-  const loras = feld("LoRAs"); if (loras && loras !== "keine") teile.push("LoRA: " + loras.split(/,\s*(?![^()]*\))/).map((l) => ohneEndung(l.trim())).join(", "));
-  const stil = feld("Stil"); if (stil && stil !== "ohne") teile.push("Stil: " + stil);
-  const figur = feld("Figur"); if (figur && figur !== "keine") teile.push("Figur: " + figur.split(/ per LoRA| OHNE LoRA|;/)[0]);
-  const seed = feld("Seed"); if (seed) teile.push("Seed: " + seed);
-  return teile.length ? teile.join("  ·  ") : null;
+  const field = (name) => (text.match(new RegExp("^" + name + ": (.*)$", "m")) || [])[1]?.trim();
+  const stripExtension = (s) => s.split(/[\\/]/).pop().replace(/\.(safetensors|ckpt|pth|pt|gguf|bin)\b/gi, "");
+  const parts = [];
+  const recipe = field("Rezept"); if (recipe) parts.push("Rezept: " + recipe);
+  const model = field("Modell"); if (model) parts.push("Modell: " + model.split(",").map((m) => stripExtension(m.trim())).join(", "));
+  const loras = field("LoRAs"); if (loras && loras !== "keine") parts.push("LoRA: " + loras.split(/,\s*(?![^()]*\))/).map((l) => stripExtension(l.trim())).join(", "));
+  const style = field("Stil"); if (style && style !== "ohne") parts.push("Stil: " + style);
+  const character = field("Figur"); if (character && character !== "keine") parts.push("Figur: " + character.split(/ per LoRA| OHNE LoRA|;/)[0]);
+  const seed = field("Seed"); if (seed) parts.push("Seed: " + seed);
+  return parts.length ? parts.join("  ·  ") : null;
 }
 
-function werkzeugErgebnis(n) {
-  const karte = document.querySelector(`details.werkzeug[data-id="${CSS.escape(n.aufrufId || "")}"]`);
-  if (!karte) return;
-  karte.querySelector(".drehen")?.remove();
-  if (n.fehler) karte.classList.add("fehler");
-  const k = karte.querySelector(".koerper");
-  k.querySelector(".fortschritt")?.remove();
-  k.append(el("div", "gedimmt klein", "Ergebnis"), el("pre", null, n.text));
-  if (n.bilder?.length) {
-    const b = el("div", "ergebnisBilder");
-    for (const x of n.bilder) { const i = el("img"); i.src = x.url; bildBedienen(i, x.original); b.append(i); }
-    karte.after(b);   // Bilder groß unter der (zugeklappten) Karte
-    const info = bildInfo(n.text);
-    if (info) b.after(el("div", "bildInfo", info));
+function showToolResult(n) {
+  const card = document.querySelector(`details.tool[data-id="${CSS.escape(n.toolCallId || "")}"]`);
+  if (!card) return;
+  card.querySelector(".spinner")?.remove();
+  if (n.error) card.classList.add("error");
+  const k = card.querySelector(".toolBody");
+  k.append(el("div", "muted small", "Ergebnis"), el("pre", null, n.text));
+  if (n.images?.length) {
+    const b = el("div", "resultImages");
+    for (const x of n.images) { const i = el("img"); i.src = x.url; setupImage(i, x.original); b.append(i); }
+    card.after(b);   // Bilder groß unter der (zugeklappten) Karte
+    const info = imageInfo(n.text);
+    if (info) b.after(el("div", "imageInfo", info));
   }
 }
 
-function chatAnzeigen(c) {
-  zustand.chatId = c.id;
-  const v = $("#verlauf"); v.innerHTML = "";
-  if (!c.nachrichten.length) {
-    v.innerHTML = `<div id="willkommen"><h1>Local KI Chat</h1><p class="gedimmt">Frag etwas, häng Dateien oder Bilder an (📎, Ziehen oder Strg+V) – das Modell kann im Web suchen und Bilder erzeugen.</p></div>`;
+function showChat(c) {
+  state.chatId = c.id;
+  const v = $("#messages"); v.innerHTML = "";
+  if (!c.messages.length) {
+    v.innerHTML = `<div id="welcome"><h1>Local KI Chat</h1><p class="muted">Frag etwas, häng Dateien oder Bilder an (📎, Ziehen oder Strg+V) – das Modell kann im Web suchen und Bilder erzeugen.</p></div>`;
   }
-  let letzteKi = null;
-  for (const n of c.nachrichten) {
-    if (n.rolle === "user") nutzerAnzeigen(n);
-    else if (n.rolle === "assistant") letzteKi = kiAnzeigen(n);
-    else if (n.rolle === "tool") werkzeugErgebnis(n);
+  for (const n of c.messages) {
+    if (n.role === "user") showUser(n);
+    else if (n.role === "assistant") showAi(n);
+    else if (n.role === "tool") showToolResult(n);
   }
-  neuGenerierenKnopf();
-  if (c.modell && zustand.modelle.some((m) => m.id === c.modell)) $("#modell").value = c.modell;
-  chatListeMarkieren();
-  nachUnten(true);
+  regenerateButton();
+  if (c.model && state.models.some((m) => m.id === c.model)) $("#modelSelect").value = c.model;
+  markChatList();
+  scrollDown(true);
 }
 
-function neuGenerierenKnopf() {
-  bearbeitenKnopf();
-  document.querySelectorAll(".neuKnopf").forEach((b) => b.remove());
-  const alle = document.querySelectorAll(".nachricht.ki");
-  const letzte = alle[alle.length - 1];
-  if (!letzte || zustand.laeuft) return;
-  let fuss = letzte.querySelector(".fuss");
-  if (!fuss) { fuss = el("div", "fuss"); letzte.append(fuss); }
-  const b = el("button", "neuKnopf", "↻ Neu generieren");
-  b.onclick = () => { if (!zustand.laeuft) { laufendSetzen(true); senden({ typ: "neuGenerieren", ...optionen() }); } };
-  fuss.append(b);
+function regenerateButton() {
+  editButton();
+  document.querySelectorAll(".regenerateButton").forEach((b) => b.remove());
+  const all = document.querySelectorAll(".message.ai");
+  const last = all[all.length - 1];
+  if (!last || state.busy) return;
+  let footer = last.querySelector(".footer");
+  if (!footer) { footer = el("div", "footer"); last.append(footer); }
+  const b = el("button", "regenerateButton", "↻ Neu generieren");
+  b.onclick = () => { if (!state.busy) { setBusy(true); post({ type: "regenerate", ...options() }); } };
+  footer.append(b);
 }
 
 // ------------------------------------------------------------------ Streaming
 
-function antwortStart() {
-  const w = kiWurzel();
-  const inhalt = el("div", "inhalt cursor");
-  w.append(inhalt);
-  aktuell = { wurzel: w, inhalt, denken: null, text: "", denkText: "", start: Date.now(), offen: false };
-  nachUnten(true);
+function responseStart() {
+  const w = aiRoot();
+  const content = el("div", "content cursor");
+  w.append(content);
+  current = { root: w, content, thoughts: null, text: "", thinkText: "", start: Date.now() };
+  scrollDown(true);
 }
 
-function strom(art, t) {
-  if (!aktuell) antwortStart();
-  const a = aktuell;
-  if (art === "denken") {
-    a.denkText += t;
-    if (!a.denken) { a.denken = gedankenBlock("", 0, true); a.wurzel.insertBefore(a.denken, a.inhalt); }
-    a.denken.querySelector(".text").textContent = a.denkText;
-    a.denken.querySelector("summary").textContent = `denkt … (${Math.round((Date.now() - a.start) / 1000)} s)`;
+function stream(kind, t) {
+  if (!current) responseStart();
+  const a = current;
+  if (kind === "thinking") {
+    a.thinkText += t;
+    if (!a.thoughts) { a.thoughts = thoughtsBlock("", 0, true); a.root.insertBefore(a.thoughts, a.content); }
+    a.thoughts.querySelector(".text").textContent = a.thinkText;
+    a.thoughts.querySelector("summary").textContent = `denkt … (${Math.round((Date.now() - a.start) / 1000)} s)`;
   } else {
-    if (a.denken && a.denken.classList.contains("denktGerade")) {
-      a.denken.classList.remove("denktGerade");
-      a.denken.querySelector("summary").textContent = `Gedanken (${Math.round((Date.now() - a.start) / 1000)} s)`;
+    if (a.thoughts && a.thoughts.classList.contains("thinking")) {
+      a.thoughts.classList.remove("thinking");
+      a.thoughts.querySelector("summary").textContent = `Gedanken (${Math.round((Date.now() - a.start) / 1000)} s)`;
     }
     a.text += t;
-    if (!a.geplant) {
-      a.geplant = true;
-      requestAnimationFrame(() => { a.geplant = false; const u = unten(); markdown(a.inhalt, a.text, false); if (u) nachUnten(true); });
+    if (!a.scheduled) {
+      a.scheduled = true;
+      requestAnimationFrame(() => { a.scheduled = false; const u = atBottom(); markdown(a.content, a.text, false); if (u) scrollDown(true); });
     }
   }
-  if (art === "denken") nachUnten();
+  if (kind === "thinking") scrollDown();
 }
 
-function antwortEnde(n) {
-  const w = aktuell?.wurzel;
-  aktuell = null;
-  kiAnzeigen(n, w);
-  nachUnten();
+function responseEnd(n) {
+  const w = current?.root;
+  current = null;
+  showAi(n, w);
+  scrollDown();
 }
 
 // ------------------------------------------------------------------ Eingabe
 
-const text = $("#text");
-function textHoehe() { text.style.height = "auto"; text.style.height = Math.min(text.scrollHeight, 260) + "px"; }
-text.addEventListener("input", textHoehe);
-text.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); absenden(); }
+const input = $("#messageInput");
+function resizeInput() { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 260) + "px"; }
+input.addEventListener("input", resizeInput);
+input.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
 });
 
-function optionen() {
-  return { modell: $("#modell").value, web: $("#schalterWeb").classList.contains("an"), bilder: $("#schalterBilder").classList.contains("an") };
+function options() {
+  return { model: $("#modelSelect").value, web: $("#toggleWeb").classList.contains("on"), images: $("#toggleImages").classList.contains("on") };
 }
 
-function absenden() {
-  if (zustand.laeuft) return;
-  const t = text.value.trim();
-  if (!t && !zustand.anhaenge.length) return;
-  const modell = zustand.modelle.find((m) => m.id === $("#modell").value);
-  if (!modell) { toast("Kein Modell verfügbar – Verbindung prüfen (Einstellungen)."); return; }
-  const hatBild = zustand.anhaenge.some((a) => a.mime.startsWith("image/"));
-  if (hatBild && !modell.bilder) {
-    const andere = zustand.modelle.filter((m) => m.bilder);
-    if (andere.length) {
-      bildModellFragen(modell, andere).then((wahl) => { if (wahl === "abbrechen") return; if (wahl) $("#modell").value = wahl; wirklichSenden(t); });
+function submit() {
+  if (state.busy) return;
+  const t = input.value.trim();
+  if (!t && !state.attachments.length) return;
+  const model = state.models.find((m) => m.id === $("#modelSelect").value);
+  if (!model) { toast("Kein Modell verfügbar – Verbindung prüfen (Einstellungen)."); return; }
+  const hasImage = state.attachments.some((a) => a.mime.startsWith("image/"));
+  if (hasImage && !model.vision) {
+    const others = state.models.filter((m) => m.vision);
+    if (others.length) {
+      askVisionModel(model, others).then((choice) => { if (choice === "cancel") return; if (choice) $("#modelSelect").value = choice; send(t); });
       return;
     }
   }
-  wirklichSenden(t);
+  send(t);
 }
 
-function wirklichSenden(t) {
-  laufendSetzen(true);
-  senden({ typ: "senden", text: t, anhaenge: zustand.anhaenge.map(({ name, mime, daten }) => ({ name, mime, daten })), ...optionen() });
-  text.value = ""; textHoehe();
-  zustand.anhaenge = []; anhaengeZeigen();
+function send(t) {
+  setBusy(true);
+  post({ type: "send", text: t, attachments: state.attachments.map(({ name, mime, data }) => ({ name, mime, data })), ...options() });
+  input.value = ""; resizeInput();
+  state.attachments = []; showAttachments();
 }
 
-/** Dialog: Modell sieht keine Bilder → zu einem Bild-Modell wechseln? Ergebnis: Modell-ID, "" (trotzdem) oder "abbrechen". */
-function bildModellFragen(modell, andere) {
-  return new Promise((fertig) => {
-    const m = el("div", "modal"); const box = el("div", "modalInhalt");
-    box.append(el("h2", null, "Bild angehängt"), el("p", null, `„${modell.name}“ kann keine Bilder sehen. Für diese Nachricht zu einem Modell mit Bildverständnis wechseln?`));
-    const wahl = el("select"); for (const a of andere) { const o = el("option", null, a.name); o.value = a.id; wahl.append(o); }
-    box.append(wahl);
-    const k = el("div", "dialogKnoepfe");
-    const ab = el("button", "knopf flach", "Abbrechen"), trotz = el("button", "knopf", "Trotzdem senden"), ja = el("button", "knopf akzent", "Wechseln");
-    k.append(ab, trotz, ja); box.append(el("p", "gedimmt klein", "„Trotzdem senden“: das Bild geht an die Bild-Werkzeuge (z. B. bearbeiten), das Modell selbst sieht es nicht."), k);
+/** Dialog: Modell sieht keine Bilder → zu einem Bild-Modell wechseln? Ergebnis: Modell-ID, "" (trotzdem) oder "cancel". */
+function askVisionModel(model, others) {
+  return new Promise((resolve) => {
+    const m = el("div", "modal"); const box = el("div", "modalContent");
+    box.append(el("h2", null, "Bild angehängt"), el("p", null, `„${model.name}“ kann keine Bilder sehen. Für diese Nachricht zu einem Modell mit Bildverständnis wechseln?`));
+    const choice = el("select"); for (const a of others) { const o = el("option", null, a.name); o.value = a.id; choice.append(o); }
+    box.append(choice);
+    const k = el("div", "dialogButtons");
+    const cancel = el("button", "btn flat", "Abbrechen"), anyway = el("button", "btn", "Trotzdem senden"), yes = el("button", "btn accent", "Wechseln");
+    k.append(cancel, anyway, yes); box.append(el("p", "muted small", "„Trotzdem senden“: das Bild geht an die Bild-Werkzeuge (z. B. bearbeiten), das Modell selbst sieht es nicht."), k);
     m.append(box); document.body.append(m);
-    const zu = (w) => { m.remove(); fertig(w); };
-    ab.onclick = () => zu("abbrechen"); trotz.onclick = () => zu(""); ja.onclick = () => zu(wahl.value);
-    ja.focus();
+    const close = (w) => { m.remove(); resolve(w); };
+    cancel.onclick = () => close("cancel"); anyway.onclick = () => close(""); yes.onclick = () => close(choice.value);
+    yes.focus();
   });
 }
 
-function laufendSetzen(an) {
-  zustand.laeuft = an;
-  document.body.classList.toggle("laeuft", an);   // Löschen-Knöpfe ausblenden, solange eine Antwort läuft
-  const b = $("#senden");
-  b.textContent = an ? "■ Stopp" : "Senden";
-  b.classList.toggle("akzent", !an);
-  if (!an) neuGenerierenKnopf(); else document.querySelectorAll(".neuKnopf, .bearbeitenKnopf").forEach((x) => x.remove());
+function setBusy(on) {
+  state.busy = on;
+  document.body.classList.toggle("busy", on);   // Löschen-Knöpfe ausblenden, solange eine Antwort läuft
+  const b = $("#sendButton");
+  b.textContent = on ? "■ Stopp" : "Senden";
+  b.classList.toggle("accent", !on);
+  if (!on) regenerateButton(); else document.querySelectorAll(".regenerateButton, .editButton").forEach((x) => x.remove());
 }
-$("#senden").onclick = () => zustand.laeuft ? senden({ typ: "stopp" }) : absenden();
-for (const s of ["#schalterWeb", "#schalterBilder"])
-  $(s).onclick = (e) => { e.currentTarget.classList.toggle("an"); const o = optionen(); senden({ typ: "werkzeugSchalter", web: o.web, bilder: o.bilder }); };
-$("#modell").onchange = () => statusZeigen();
+$("#sendButton").onclick = () => state.busy ? post({ type: "stop" }) : submit();
+for (const s of ["#toggleWeb", "#toggleImages"])
+  $(s).onclick = (e) => { e.currentTarget.classList.toggle("on"); const o = options(); post({ type: "toolToggles", web: o.web, images: o.images }); };
+$("#modelSelect").onchange = () => showStatus();
 
 // ------------------------------------------------------------------ Anhänge (Datei-Auswahl, Ziehen, Strg+V)
 
 const MAX = 25 * 1024 * 1024;
 // llama.cpp liest nur PNG, JPEG, GIF und BMP – andere Bildformate (WebP, AVIF, …) vorher in PNG umwandeln
-const BILD_OK = ["image/png", "image/jpeg", "image/gif", "image/bmp"];
-async function alsPng(datei) {
-  const bmp = await createImageBitmap(datei);
+const IMAGE_OK = ["image/png", "image/jpeg", "image/gif", "image/bmp"];
+async function toPng(file) {
+  const bmp = await createImageBitmap(file);
   const c = document.createElement("canvas");
   c.width = bmp.width; c.height = bmp.height;
   c.getContext("2d").drawImage(bmp, 0, 0);
   bmp.close();
   const blob = await new Promise((ok) => c.toBlob(ok, "image/png"));
-  const name = (datei.name || "bild").replace(/\.[^.]+$/, "") + ".png";
+  const name = (file.name || "bild").replace(/\.[^.]+$/, "") + ".png";
   return new File([blob], name, { type: "image/png" });
 }
-async function dateiLesen(datei) {
-  if (datei.type.startsWith("image/") && !BILD_OK.includes(datei.type)) {
-    try { datei = await alsPng(datei); } catch { /* nicht lesbar: wie es ist anhängen */ }
+async function readFile(file) {
+  if (file.type.startsWith("image/") && !IMAGE_OK.includes(file.type)) {
+    try { file = await toPng(file); } catch { /* nicht lesbar: wie es ist anhängen */ }
   }
-  return dateiLesenRoh(datei);
+  return readFileRaw(file);
 }
-function dateiLesenRoh(datei) {
-  return new Promise((ok, fehler) => {
-    if (datei.size > MAX) { fehler(new Error(`${datei.name} ist zu groß (max. 25 MB).`)); return; }
+function readFileRaw(file) {
+  return new Promise((ok, fail) => {
+    if (file.size > MAX) { fail(new Error(`${file.name} ist zu groß (max. 25 MB).`)); return; }
     const r = new FileReader();
-    r.onload = () => ok({ name: datei.name || "bild.png", mime: datei.type || "application/octet-stream", daten: String(r.result).split(",")[1] || "", vorschau: datei.type.startsWith("image/") ? r.result : null });
-    r.onerror = () => fehler(r.error);
-    r.readAsDataURL(datei);
+    r.onload = () => ok({ name: file.name || "bild.png", mime: file.type || "application/octet-stream", data: String(r.result).split(",")[1] || "", preview: file.type.startsWith("image/") ? r.result : null });
+    r.onerror = () => fail(r.error);
+    r.readAsDataURL(file);
   });
 }
-async function dateienAnhaengen(liste) {
-  for (const d of liste) { try { zustand.anhaenge.push(await dateiLesen(d)); } catch (e) { toast(e.message); } }
-  anhaengeZeigen(); text.focus();
+async function addAttachments(list) {
+  for (const d of list) { try { state.attachments.push(await readFile(d)); } catch (e) { toast(e.message); } }
+  showAttachments(); input.focus();
 }
-function anhaengeZeigen() {
-  const z = $("#anhaenge"); z.innerHTML = "";
-  zustand.anhaenge.forEach((a, i) => {
-    const v = el("div", "anhangVorschau");
-    if (a.vorschau) { const img = el("img"); img.src = a.vorschau; v.append(img); } else v.append(el("span", null, "📄"));
+function showAttachments() {
+  const z = $("#attachments"); z.innerHTML = "";
+  state.attachments.forEach((a, i) => {
+    const v = el("div", "attachmentPreview");
+    if (a.preview) { const img = el("img"); img.src = a.preview; v.append(img); } else v.append(el("span", null, "📄"));
     v.append(el("span", null, a.name));
-    const x = el("button", null, "✕"); x.title = "Entfernen"; x.onclick = () => { zustand.anhaenge.splice(i, 1); anhaengeZeigen(); };
+    const x = el("button", null, "✕"); x.title = "Entfernen"; x.onclick = () => { state.attachments.splice(i, 1); showAttachments(); };
     v.append(x); z.append(v);
   });
 }
-$("#dateiWahl").onchange = (e) => { dateienAnhaengen([...e.target.files]); e.target.value = ""; };
+$("#fileInput").onchange = (e) => { addAttachments([...e.target.files]); e.target.value = ""; };
 
 document.addEventListener("paste", (e) => {
-  const dateien = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
-  const ziel = e.target;
-  if (!dateien.length) {
+  const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+  const target = e.target;
+  if (!files.length) {
     // Text: wenn nicht schon in einem Eingabefeld, in die Chat-Eingabe
-    if (!(ziel instanceof HTMLTextAreaElement || ziel instanceof HTMLInputElement) && !$("#chatAnsicht").hidden) { text.focus(); }
+    if (!(target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) && !$("#chatView").hidden) { input.focus(); }
     return;
   }
   e.preventDefault();
-  if (!$("#bildAnsicht").hidden) { bildEingabeSetzen(aktivesAblageFeld(), dateien[0]); return; }
-  dateienAnhaengen(dateien);
+  if (!$("#imageView").hidden) { setImageInput(activeDropField(), files[0]); return; }
+  addAttachments(files);
 });
 
-for (const typ of ["dragenter", "dragover"]) document.addEventListener(typ, (e) => { e.preventDefault(); if (!$("#chatAnsicht").hidden) $("#eingabe").classList.add("ziehen"); });
-document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("#eingabe").classList.remove("ziehen"); });
+for (const type of ["dragenter", "dragover"]) document.addEventListener(type, (e) => { e.preventDefault(); if (!$("#chatView").hidden) $("#composer").classList.add("dragOver"); });
+document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("#composer").classList.remove("dragOver"); });
 document.addEventListener("drop", (e) => {
-  e.preventDefault(); $("#eingabe").classList.remove("ziehen");
-  const dateien = [...(e.dataTransfer?.files || [])];
-  if (!dateien.length) return;
-  if (!$("#bildAnsicht").hidden) { const ablage = e.target.closest?.(".ablage"); bildEingabeSetzen(ablage?.dataset.feld || aktivesAblageFeld(), dateien[0]); return; }
-  dateienAnhaengen(dateien);
+  e.preventDefault(); $("#composer").classList.remove("dragOver");
+  const files = [...(e.dataTransfer?.files || [])];
+  if (!files.length) return;
+  if (!$("#imageView").hidden) { const zone = e.target.closest?.(".dropZone"); setImageInput(zone?.dataset.field || activeDropField(), files[0]); return; }
+  addAttachments(files);
 });
 
 // ------------------------------------------------------------------ Bilder: Rechtsklick, Großansicht
 
-function bildBedienen(img, original, extra) {
-  img.addEventListener("click", () => { const l = $("#leuchtkasten"); l.querySelector("img").src = img.src; l.hidden = false; });
+function setupImage(img, original, extra) {
+  img.addEventListener("click", () => { const l = $("#lightbox"); l.querySelector("img").src = img.src; l.hidden = false; });
   img.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    const eintraege = [
-      ["💾 Speichern unter …", () => senden({ typ: "bildSpeichern", url: img.src, original })],
-      ["📋 Bild kopieren", () => senden({ typ: "bildKopieren", url: img.src })],
-      ["💬 Im Chat anhängen", () => { reiterZeigen("chatAnsicht"); senden({ typ: "bildAlsAnhang", url: img.src, ziel: "chat" }); }],
-      ["🖼 Als Eingabebild (Bilder)", () => { reiterZeigen("bildAnsicht"); senden({ typ: "bildAlsAnhang", url: img.src, ziel: "bild" }); }],
+    const entries = [
+      ["💾 Speichern unter …", () => post({ type: "saveImage", url: img.src, original })],
+      ["📋 Bild kopieren", () => post({ type: "copyImage", url: img.src })],
+      ["💬 Im Chat anhängen", () => { showTab("chatView"); post({ type: "imageAsAttachment", url: img.src, target: "chat" }); }],
+      ["🖼 Als Eingabebild (Bilder)", () => { showTab("imageView"); post({ type: "imageAsAttachment", url: img.src, target: "image" }); }],
       ["🔍 Groß anzeigen", () => img.click()],
       ...(extra || []),
     ];
-    menueZeigen(e.clientX, e.clientY, eintraege);
+    showMenu(e.clientX, e.clientY, entries);
   });
 }
-function menueZeigen(x, y, eintraege) {
-  const m = $("#kontextmenue"); m.innerHTML = "";
-  for (const [t, f] of eintraege) { const b = el("button", null, t); b.onclick = () => { m.hidden = true; f(); }; m.append(b); }
+function showMenu(x, y, entries) {
+  const m = $("#contextMenu"); m.innerHTML = "";
+  for (const [t, f] of entries) { const b = el("button", null, t); b.onclick = () => { m.hidden = true; f(); }; m.append(b); }
   m.hidden = false;
   m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + "px";
   m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + "px";
 }
-document.addEventListener("click", (e) => { if (!e.target.closest("#kontextmenue")) $("#kontextmenue").hidden = true; });
-$("#leuchtkasten").onclick = () => $("#leuchtkasten").hidden = true;
+document.addEventListener("click", (e) => { if (!e.target.closest("#contextMenu")) $("#contextMenu").hidden = true; });
+$("#lightbox").onclick = () => $("#lightbox").hidden = true;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { $("#leuchtkasten").hidden = true; $("#kontextmenue").hidden = true; if (zustand.laeuft) senden({ typ: "stopp" }); }
-  if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); neuerChat(); }
+  if (e.key === "Escape") { $("#lightbox").hidden = true; $("#contextMenu").hidden = true; if (state.busy) post({ type: "stop" }); }
+  if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); newChat(); }
 });
 
 // ------------------------------------------------------------------ Seitenleiste
 
-function neuerChat() { if (zustand.laeuft) return; reiterZeigen("chatAnsicht"); senden({ typ: "chatNeu" }); text.focus(); }
-$("#neuerChat").onclick = neuerChat;
+function newChat() { if (state.busy) return; showTab("chatView"); post({ type: "newChat" }); input.focus(); }
+$("#newChat").onclick = newChat;
 
-function chatListeZeigen(liste) {
-  const z = $("#chatListe"); z.innerHTML = "";
-  const heute = new Date().toDateString(), gestern = new Date(Date.now() - 864e5).toDateString();
-  let gruppe = null;
-  for (const c of liste) {
-    const d = new Date(c.geaendert);
-    const g = d.toDateString() === heute ? "Heute" : d.toDateString() === gestern ? "Gestern" : (Date.now() - d < 7 * 864e5 ? "Letzte 7 Tage" : "Älter");
-    if (g !== gruppe) { z.append(el("div", "gruppe", g)); gruppe = g; }
-    const e = el("div", "chatEintrag"); e.dataset.id = c.id;
-    const t = el("span", "titel", c.titel); e.title = c.titel;
-    const um = el("button", "aktion", "✎"); um.title = "Umbenennen";
-    const lo = el("button", "aktion", "🗑"); lo.title = "Löschen";
-    e.append(t, um, lo);
-    e.onclick = (ev) => { if (ev.target === um || ev.target === lo || ev.target.tagName === "INPUT") return; if (!zustand.laeuft) { reiterZeigen("chatAnsicht"); senden({ typ: "chatOeffnen", id: c.id }); } };
-    um.onclick = () => {
-      const i = el("input"); i.value = c.titel; t.replaceWith(i); i.focus(); i.select();
-      const fertig = (ok) => { if (ok && i.value.trim()) senden({ typ: "chatUmbenennen", id: c.id, titel: i.value.trim() }); else i.replaceWith(t); };
-      i.onkeydown = (k) => { if (k.key === "Enter") fertig(true); if (k.key === "Escape") fertig(false); };
-      i.onblur = () => fertig(true);
+function showChatList(list) {
+  const z = $("#chatList"); z.innerHTML = "";
+  const today = new Date().toDateString(), yesterday = new Date(Date.now() - 864e5).toDateString();
+  let group = null;
+  for (const c of list) {
+    const d = new Date(c.modified);
+    const g = d.toDateString() === today ? "Heute" : d.toDateString() === yesterday ? "Gestern" : (Date.now() - d < 7 * 864e5 ? "Letzte 7 Tage" : "Älter");
+    if (g !== group) { z.append(el("div", "group", g)); group = g; }
+    const e = el("div", "chatEntry"); e.dataset.id = c.id;
+    const t = el("span", "title", c.title); e.title = c.title;
+    const rename = el("button", "action", "✎"); rename.title = "Umbenennen";
+    const del = el("button", "action", "🗑"); del.title = "Löschen";
+    e.append(t, rename, del);
+    e.onclick = (ev) => { if (ev.target === rename || ev.target === del || ev.target.tagName === "INPUT") return; if (!state.busy) { showTab("chatView"); post({ type: "openChat", id: c.id }); } };
+    rename.onclick = () => {
+      const i = el("input"); i.value = c.title; t.replaceWith(i); i.focus(); i.select();
+      const done = (ok) => { if (ok && i.value.trim()) post({ type: "renameChat", id: c.id, title: i.value.trim() }); else i.replaceWith(t); };
+      i.onkeydown = (k) => { if (k.key === "Enter") done(true); if (k.key === "Escape") done(false); };
+      i.onblur = () => done(true);
     };
-    lo.onclick = () => { if (confirm(`„${c.titel}“ löschen?`)) senden({ typ: "chatLoeschen", id: c.id }); };
+    del.onclick = () => { if (confirm(`„${c.title}“ löschen?`)) post({ type: "deleteChat", id: c.id }); };
     z.append(e);
   }
-  chatListeMarkieren();
+  markChatList();
 }
-function chatListeMarkieren() { for (const e of document.querySelectorAll(".chatEintrag")) e.classList.toggle("aktiv", e.dataset.id === zustand.chatId); }
+function markChatList() { for (const e of document.querySelectorAll(".chatEntry")) e.classList.toggle("active", e.dataset.id === state.chatId); }
 
 // ------------------------------------------------------------------ Reiter, Status
 
-function reiterZeigen(ziel) {
-  for (const r of document.querySelectorAll(".reiter")) r.classList.toggle("aktiv", r.dataset.ziel === ziel);
-  for (const a of document.querySelectorAll(".ansicht")) a.hidden = a.id !== ziel;
+function showTab(target) {
+  for (const r of document.querySelectorAll(".tab")) r.classList.toggle("active", r.dataset.target === target);
+  for (const a of document.querySelectorAll(".view")) a.hidden = a.id !== target;
 }
-for (const r of document.querySelectorAll(".reiter")) r.onclick = () => reiterZeigen(r.dataset.ziel);
+for (const r of document.querySelectorAll(".tab")) r.onclick = () => showTab(r.dataset.target);
 
-function modelleZeigen(liste, letztes) {
-  const s = $("#modell"); const alt = s.value; s.innerHTML = "";
-  for (const m of liste) { const o = el("option", null, (m.bilder ? "👁 " : "") + m.name); o.value = m.id; o.title = m.id + (m.bilder ? " – versteht Bilder" : ""); s.append(o); }
-  if (!liste.length) { const o = el("option", null, "keine Modelle"); o.value = ""; s.append(o); }
-  s.value = liste.some((m) => m.id === alt) ? alt : liste.some((m) => m.id === letztes) ? letztes : (liste[0]?.id || "");
+function showModels(list, last) {
+  const s = $("#modelSelect"); const previous = s.value; s.innerHTML = "";
+  for (const m of list) { const o = el("option", null, (m.vision ? "👁 " : "") + m.name); o.value = m.id; o.title = m.id + (m.vision ? " – versteht Bilder" : ""); s.append(o); }
+  if (!list.length) { const o = el("option", null, "keine Modelle"); o.value = ""; s.append(o); }
+  s.value = list.some((m) => m.id === previous) ? previous : list.some((m) => m.id === last) ? last : (list[0]?.id || "");
 }
 
 // Oben rechts: was llama-swap gerade geladen hat – wie im Manager unter "Modelle (llama-swap)"
-const ZUSTAENDE = { ready: "bereit", starting: "lädt …", stopping: "wird beendet …", stopped: "gestoppt", shutdown: "heruntergefahren" };
-function statusZeigen() {
-  const z = $("#modellStatus"); z.innerHTML = "";
-  if (!zustand.verbunden) return;
-  if (!zustand.laufend.length) { z.append(el("span", "gedimmt", "kein Modell geladen – Grafikkarte frei")); return; }
-  for (const m of zustand.laufend) {
-    const bereit = m.zustand === "ready";
-    const e = el("span", "modell");
-    e.append(el("span", "punkt " + (bereit ? "ok" : "lädt")), el("span", null, m.name || name(m.id)),
-             el("span", "zustand" + (bereit ? "" : " lädt"), ZUSTAENDE[m.zustand] || m.zustand));
+const STATES = { ready: "bereit", starting: "lädt …", stopping: "wird beendet …", stopped: "gestoppt", shutdown: "heruntergefahren" };
+function showStatus() {
+  const z = $("#modelStatus"); z.innerHTML = "";
+  if (!state.connected) return;
+  if (!state.running.length) { z.append(el("span", "muted", "kein Modell geladen – Grafikkarte frei")); return; }
+  for (const m of state.running) {
+    const ready = m.state === "ready";
+    const e = el("span", "model");
+    e.append(el("span", "dot " + (ready ? "ok" : "loading")), el("span", null, m.name || modelName(m.id)),
+             el("span", "state" + (ready ? "" : " loading"), STATES[m.state] || m.state));
     z.append(e);
   }
 }
-const name = (id) => id === "comfyui_auto" ? "ComfyUI" : (zustand.modelle.find((m) => m.id === id)?.name || id);
+const modelName = (id) => id === "comfyui_auto" ? "ComfyUI" : (state.models.find((m) => m.id === id)?.name || id);
 
 // ------------------------------------------------------------------ Live-Anzeige (rechts neben den Reitern)
 
-const live = { an: false };
+const live = { on: false };
 function liveStart() {
-  Object.assign(live, { an: true, start: Date.now(), erster: null, token: 0, werkzeug: null });
-  clearInterval(live.uhr); live.uhr = setInterval(liveZeigen, 250); liveZeigen();
+  Object.assign(live, { on: true, start: Date.now(), first: null, tokens: 0, tool: null });
+  clearInterval(live.timer); live.timer = setInterval(liveShow, 250); liveShow();
 }
-function liveToken() { if (!live.an) return; if (!live.erster) live.erster = Date.now(); live.token++; }
-function liveWerkzeug(n) { live.an = true; live.werkzeug = werkzeugName(n); clearInterval(live.uhr); live.uhr = setInterval(liveZeigen, 500); liveZeigen(); }
-function liveTeile(...teile) {
+function liveToken() { if (!live.on) return; if (!live.first) live.first = Date.now(); live.tokens++; }
+function liveTool(n) { live.on = true; live.tool = toolLabel(n); clearInterval(live.timer); live.timer = setInterval(liveShow, 500); liveShow(); }
+function liveParts(...parts) {
   const z = $("#live"); z.innerHTML = "";
-  for (const t of teile) { if (!t) continue; const s = el("span"); for (const [txt, art] of t) s.append(art ? el(art === "a" ? "span" : "b", art === "a" ? "akzent" : null, txt) : document.createTextNode(txt)); z.append(s); }
+  for (const t of parts) { if (!t) continue; const s = el("span"); for (const [txt, kind] of t) s.append(kind ? el(kind === "a" ? "span" : "b", kind === "a" ? "accent" : null, txt) : document.createTextNode(txt)); z.append(s); }
 }
-function liveZeigen() {
-  if (!live.an) return;
+function liveShow() {
+  if (!live.on) return;
   const s = (Date.now() - live.start) / 1000;
-  if (live.werkzeug) { liveTeile([[live.werkzeug + " läuft …", null]]); return; }
-  if (!live.erster) { liveTeile([["liest Prompt … ", null], [zahl(s, 0) + " s", "b"]]); return; }
-  const t = (Date.now() - live.erster) / 1000;
-  liveTeile([["⚡ ", null], [t > 0.4 ? zahl(live.token / t) : "…", "a"], [" Token/s", null]], [[String(live.token), "b"], [" Token", null]]);
+  if (live.tool) { liveParts([[live.tool + " läuft …", null]]); return; }
+  if (!live.first) { liveParts([["liest Prompt … ", null], [number(s, 0) + " s", "b"]]); return; }
+  const t = (Date.now() - live.first) / 1000;
+  liveParts([["⚡ ", null], [t > 0.4 ? number(live.tokens / t) : "…", "a"], [" Token/s", null]], [[String(live.tokens), "b"], [" Token", null]]);
 }
 /** Nach der Antwort: Live-Anzeige leeren – die Werte stehen unter jeder Nachricht. */
-function liveFertig() {
-  clearInterval(live.uhr); live.an = false; live.werkzeug = null;
+function liveDone() {
+  clearInterval(live.timer); live.on = false; live.tool = null;
   $("#live").innerHTML = "";
 }
 
 // ------------------------------------------------------------------ Fortschrittsbalken (Bildaufträge)
 
-function fortschrittFuellen(ziel, m) {
-  ziel.innerHTML = "";
-  if (m.schritt != null && m.max) {
-    const zeile = el("div", "balkenZeile"); const b = el("div", "balken"); const f = el("div");
-    f.style.width = Math.min(100, 100 * m.schritt / m.max) + "%"; b.append(f);
-    zeile.append(el("span", "gedimmt", "Schritt"), b, el("span", "wert", `${m.schritt} / ${m.max}` + (m.teil > 1 ? `  (Teil ${m.teil})` : "")));
-    ziel.append(zeile);
-    const info = []; if (m.wartend) info.push(`Warteschlange: ${m.wartend} weitere`); if (m.sekunden != null) info.push(`${m.sekunden} s`);
-    if (info.length) ziel.append(el("div", "gedimmt klein", info.join(" · ")));
-  } else ziel.append(el("div", "gedimmt klein", m.text));
+function fillProgress(target, m) {
+  target.innerHTML = "";
+  if (m.step != null && m.max) {
+    const row = el("div", "progressRow"); const b = el("div", "progressBar"); const f = el("div");
+    f.style.width = Math.min(100, 100 * m.step / m.max) + "%"; b.append(f);
+    row.append(el("span", "muted", "Schritt"), b, el("span", "value", `${m.step} / ${m.max}` + (m.pass > 1 ? `  (Teil ${m.pass})` : "")));
+    target.append(row);
+    const info = []; if (m.queued) info.push(`Warteschlange: ${m.queued} weitere`); if (m.seconds != null) info.push(`${m.seconds} s`);
+    if (info.length) target.append(el("div", "muted small", info.join(" · ")));
+  } else target.append(el("div", "muted small", m.text));
 }
 
-function verbindungZeigen(v) {
-  zustand.verbunden = v.llm;
-  const p = $("#verbindung .punkt"); p.className = "punkt " + (v.llm ? (v.mcp ? "ok" : "lädt") : "fehler");
-  $("#verbindungText").textContent = v.llm
-    ? `${v.server} · ${v.modelle.length} Modelle${v.mcp ? " · Bild-MCP" : " · ohne Bild-MCP"}`
-    : `${v.server}: ${v.llmFehler || "nicht verbunden"}`;
-  $("#schalterBilder").disabled = !v.mcp;
-  if (!v.llm) { toast("Keine Verbindung zu " + v.server + " – " + (v.llmFehler || "") , 5000); if (!v.keyGesetzt) einstellungenOeffnen(); }
+function showConnection(v) {
+  state.connected = v.llm;
+  const p = $("#connection .dot"); p.className = "dot " + (v.llm ? (v.mcp ? "ok" : "loading") : "error");
+  $("#connectionText").textContent = v.llm
+    ? `${v.server} · ${v.models.length} Modelle${v.mcp ? " · Bild-MCP" : " · ohne Bild-MCP"}`
+    : `${v.server}: ${v.llmError || "nicht verbunden"}`;
+  $("#toggleImages").disabled = !v.mcp;
+  if (!v.llm) { toast("Keine Verbindung zu " + v.server + " – " + (v.llmError || ""), 5000); if (!v.keySet) openSettings(); }
 }
 
 // ------------------------------------------------------------------ Einstellungen
 
-function einstellungenOeffnen() {
-  const e = zustand.einstellungen;
-  $("#eServer").value = e.server || "127.0.0.1"; $("#eSwapPort").value = e.swapPort || 9292; $("#eMcpPort").value = e.mcpPort || 9294;
-  $("#eKey").value = ""; $("#eKey").placeholder = e.keyGesetzt ? "gespeichert – leer lassen, um ihn zu behalten" : "Key aus der Datei config.yaml bzw. LLAMA_SWAP_KEY";
-  $("#eKeyLoeschen").checked = false; $("#eSystem").value = e.systemprompt || "";
-  $("#einstellungen").hidden = false; $("#eServer").focus();
+function openSettings() {
+  const e = state.settings;
+  $("#settingsServer").value = e.server || "127.0.0.1"; $("#settingsSwapPort").value = e.swapPort || 9292; $("#settingsMcpPort").value = e.mcpPort || 9294;
+  $("#settingsKey").value = ""; $("#settingsKey").placeholder = e.keySet ? "gespeichert – leer lassen, um ihn zu behalten" : "Key aus der Datei config.yaml bzw. LLAMA_SWAP_KEY";
+  $("#settingsDeleteKey").checked = false; $("#settingsSystemPrompt").value = e.systemPrompt || "";
+  $("#settings").hidden = false; $("#settingsServer").focus();
 }
-$("#einstellungenKnopf").onclick = einstellungenOeffnen;
-$("#eAbbrechen").onclick = () => $("#einstellungen").hidden = true;
-$("#eStandard").onclick = () => $("#eSystem").value = zustand.einstellungen.standardSystemprompt || "";
-$("#eSpeichern").onclick = () => {
-  const e = { typ: "einstellungenSpeichern", server: $("#eServer").value.trim() || "127.0.0.1", swapPort: Number($("#eSwapPort").value) || 9292,
-    mcpPort: Number($("#eMcpPort").value) || 9294, key: $("#eKey").value.trim(), keyLoeschen: $("#eKeyLoeschen").checked, systemprompt: $("#eSystem").value };
-  Object.assign(zustand.einstellungen, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, systemprompt: e.systemprompt, keyGesetzt: zustand.einstellungen.keyGesetzt || !!e.key });
-  senden(e); $("#einstellungen").hidden = true; $("#verbindungText").textContent = "verbinde …";
+$("#settingsButton").onclick = openSettings;
+$("#settingsCancel").onclick = () => $("#settings").hidden = true;
+$("#settingsDefault").onclick = () => $("#settingsSystemPrompt").value = state.settings.defaultSystemPrompt || "";
+$("#settingsSave").onclick = () => {
+  const e = { type: "saveSettings", server: $("#settingsServer").value.trim() || "127.0.0.1", swapPort: Number($("#settingsSwapPort").value) || 9292,
+    mcpPort: Number($("#settingsMcpPort").value) || 9294, key: $("#settingsKey").value.trim(), deleteKey: $("#settingsDeleteKey").checked, systemPrompt: $("#settingsSystemPrompt").value };
+  Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, systemPrompt: e.systemPrompt, keySet: state.settings.keySet || !!e.key });
+  post(e); $("#settings").hidden = true; $("#connectionText").textContent = "verbinde …";
 };
 
 // ------------------------------------------------------------------ Reiter "Bilder" (Bild-MCP direkt)
 
-function bildWerkzeugeZeigen() {
-  const s = $("#bildWerkzeug"); const alt = s.value; s.innerHTML = "";
-  for (const w of zustand.werkzeuge.filter((w) => w.schema?.properties && !["rezepte_liste", "figuren_liste"].includes(w.name))) {
-    const o = el("option", null, werkzeugName(w.name).replace(/^🖼 /, "")); o.value = w.name; s.append(o);
+function showImageTools() {
+  const s = $("#imageTool"); const previous = s.value; s.innerHTML = "";
+  for (const w of state.tools.filter((w) => w.schema?.properties && !["rezepte_liste", "figuren_liste"].includes(w.name))) {
+    const o = el("option", null, toolLabel(w.name).replace(/^🖼 /, "")); o.value = w.name; s.append(o);
   }
   if (!s.options.length) { const o = el("option", null, "Bild-MCP nicht verbunden"); o.value = ""; s.append(o); }
-  if ([...s.options].some((o) => o.value === alt)) s.value = alt;
-  bildFelderZeigen();
+  if ([...s.options].some((o) => o.value === previous)) s.value = previous;
+  showImageFields();
 }
-$("#bildWerkzeug").onchange = bildFelderZeigen;
+$("#imageTool").onchange = showImageFields;
 
 /** Aus der Werkzeugbeschreibung: Rezepte ("- name*: wofür"), Stile ("Stile (Parameter stil): a, b"). */
-function auswahlAus(beschreibung) {
-  const rezepte = [...beschreibung.matchAll(/^- ([\w.-]+)(\*?): (.*)$/gm)].map((m) => ({ name: m[1], standard: !!m[2], text: m[3] }));
-  const stile = (beschreibung.match(/^Stile \(Parameter stil\): (.*)$/m)?.[1] || "").split(",").map((s) => s.trim()).filter(Boolean);
-  return { rezepte, stile };
+function choicesFrom(description) {
+  const recipes = [...description.matchAll(/^- ([\w.-]+)(\*?): (.*)$/gm)].map((m) => ({ name: m[1], isDefault: !!m[2], text: m[3] }));
+  const styles = (description.match(/^Stile \(Parameter stil\): (.*)$/m)?.[1] || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return { recipes, styles };
 }
 
-function bildFelderZeigen() {
-  const w = zustand.werkzeuge.find((x) => x.name === $("#bildWerkzeug").value);
-  const z = $("#bildFelder"); z.innerHTML = ""; zustand.bildEingaben = {};
-  $("#bildBeschreibung").textContent = w ? (w.beschreibung.split("\n")[0] || "") : "";
+function showImageFields() {
+  const w = state.tools.find((x) => x.name === $("#imageTool").value);
+  const z = $("#imageFields"); z.innerHTML = ""; state.imageInputs = {};
+  $("#imageToolDescription").textContent = w ? (w.description.split("\n")[0] || "") : "";
   if (!w) return;
-  const { rezepte, stile } = auswahlAus(w.beschreibung);
-  const pflicht = new Set(w.schema.required || []);
-  const reihenfolge = ["prompt", "bild", "bild2", "rezept", "format", "figur", "outfit", "stil", "ausschnitt", "varianten", "ausgabe", "art", "dauer", "formate"];
+  const { recipes, styles } = choicesFrom(w.description);
+  const required = new Set(w.schema.required || []);
+  // Parameternamen des Bild-MCP (deutsch, siehe oben)
+  const order = ["prompt", "bild", "bild2", "rezept", "format", "figur", "outfit", "stil", "ausschnitt", "varianten", "ausgabe", "art", "dauer", "formate"];
   const props = Object.entries(w.schema.properties).filter(([k]) => k !== "save_to")
-    .sort(([a], [b]) => ((reihenfolge.indexOf(a) + 1 || 99) - (reihenfolge.indexOf(b) + 1 || 99)));
+    .sort(([a], [b]) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)));
   // selten gebrauchte Felder zugeklappt
-  const weitere = el("details"); weitere.append(el("summary", "gedimmt klein", "Weitere Einstellungen"));
-  const weitereFelder = el("div"); weitereFelder.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-top:8px";
-  weitere.append(weitereFelder);
+  const more = el("details"); more.append(el("summary", "muted small", "Weitere Einstellungen"));
+  const moreFields = el("div"); moreFields.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-top:8px";
+  more.append(moreFields);
   for (const [k, p] of props) {
-    const ziel = reihenfolge.includes(k) || pflicht.has(k) ? z : weitereFelder;
+    const target = order.includes(k) || required.has(k) ? z : moreFields;
     const l = el("label"); l.title = p.description || "";
-    l.append(el("span", null, k + (pflicht.has(k) ? " *" : "")));
+    l.append(el("span", null, k + (required.has(k) ? " *" : "")));
     let f;
     if (k === "bild" || k === "bild2") {
-      f = el("div", "ablage", "Bild hierher ziehen, Strg+V oder klicken"); f.dataset.feld = k; f.tabIndex = 0;
-      f.onclick = () => { const i = el("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => i.files[0] && bildEingabeSetzen(k, i.files[0]); i.click(); };
-      f.onfocus = () => zustand.ablageFeld = k;
-      l.append(f); ziel.append(l); continue;
+      f = el("div", "dropZone", "Bild hierher ziehen, Strg+V oder klicken"); f.dataset.field = k; f.tabIndex = 0;
+      f.onclick = () => { const i = el("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => i.files[0] && setImageInput(k, i.files[0]); i.click(); };
+      f.onfocus = () => state.dropField = k;
+      l.append(f); target.append(l); continue;
     }
     if (k === "prompt") { f = el("textarea"); f.rows = 4; f.placeholder = p.description || ""; }
-    else if (k === "rezept" && rezepte.length) {
+    else if (k === "rezept" && recipes.length) {
       f = el("select"); f.append(Object.assign(el("option", null, "(automatisch wählen)"), { value: "" }));
-      for (const r of rezepte) { const o = el("option", null, r.name + (r.standard ? " ★" : "")); o.value = r.name; o.title = r.text; f.append(o); }
+      for (const r of recipes) { const o = el("option", null, r.name + (r.isDefault ? " ★" : "")); o.value = r.name; o.title = r.text; f.append(o); }
     } else if (k === "figur" && /: .+ = /.test(p.description || "")) {
       // "… (z. B. 'figur_a, figur_b'): holo = Holo, bocchi = Bocchi" → Auswahl, mehrere per Komma möglich
-      const namen = [...(p.description.split("): ").pop() || "").matchAll(/([\w.-]+) = ([^,]*)/g)];
-      f = el("input"); f.setAttribute("list", "figurListe"); f.placeholder = "Figur (mehrere mit Komma)";
-      const dl = el("datalist"); dl.id = "figurListe"; for (const [, n, a] of namen) dl.append(Object.assign(el("option", null, a.trim()), { value: n })); l.append(dl);
-    } else if (k === "stil" && stile.length) {
-      f = el("input"); f.setAttribute("list", "stilListe"); f.placeholder = "z. B. " + stile.slice(0, 3).join(", ");
-      const dl = el("datalist"); dl.id = "stilListe"; for (const s of stile) dl.append(Object.assign(el("option"), { value: s })); l.append(dl);
+      const names = [...(p.description.split("): ").pop() || "").matchAll(/([\w.-]+) = ([^,]*)/g)];
+      f = el("input"); f.setAttribute("list", "characterList"); f.placeholder = "Figur (mehrere mit Komma)";
+      const dl = el("datalist"); dl.id = "characterList"; for (const [, n, a] of names) dl.append(Object.assign(el("option", null, a.trim()), { value: n })); l.append(dl);
+    } else if (k === "stil" && styles.length) {
+      f = el("input"); f.setAttribute("list", "styleList"); f.placeholder = "z. B. " + styles.slice(0, 3).join(", ");
+      const dl = el("datalist"); dl.id = "styleList"; for (const s of styles) dl.append(Object.assign(el("option"), { value: s })); l.append(dl);
     } else if (p.enum) {
       f = el("select"); f.append(Object.assign(el("option", null, "(Standard)"), { value: "" }));
       for (const v of p.enum) f.append(Object.assign(el("option", null, v), { value: v }));
@@ -668,48 +669,48 @@ function bildFelderZeigen() {
       for (const v of ["quadrat", "hoch", "quer", "16:9", "9:16", "21:9"]) f.append(Object.assign(el("option", null, v), { value: v }));
     } else if (p.type === "integer" || p.type === "number") { f = el("input"); f.type = "number"; f.step = p.type === "integer" ? "1" : "any"; f.placeholder = p.description || ""; }
     else { f = el("input"); f.placeholder = p.description || ""; }
-    f.dataset.feld = k; f.dataset.typ = p.type || "string";
-    l.append(f); ziel.append(l);
+    f.dataset.field = k; f.dataset.type = p.type || "string";
+    l.append(f); target.append(l);
   }
-  if (weitereFelder.children.length) z.append(weitere);
+  if (moreFields.children.length) z.append(more);
 }
 
-function aktivesAblageFeld() { return zustand.ablageFeld || "bild"; }
-async function bildEingabeSetzen(feld, datei) {
-  const ablage = document.querySelector(`.ablage[data-feld="${feld}"]`);
-  if (!ablage) { toast("Dieses Werkzeug nimmt kein Eingabebild."); return; }
+function activeDropField() { return state.dropField || "bild"; }
+async function setImageInput(field, file) {
+  const zone = document.querySelector(`.dropZone[data-field="${field}"]`);
+  if (!zone) { toast("Dieses Werkzeug nimmt kein Eingabebild."); return; }
   try {
-    const a = await dateiLesen(datei);
-    zustand.bildEingaben[feld] = a;
-    ablage.innerHTML = ""; const img = el("img"); img.src = a.vorschau; ablage.append(img, el("span", null, a.name + " – klicken zum Ändern"));
+    const a = await readFile(file);
+    state.imageInputs[field] = a;
+    zone.innerHTML = ""; const img = el("img"); img.src = a.preview; zone.append(img, el("span", null, a.name + " – klicken zum Ändern"));
   } catch (e) { toast(e.message); }
 }
 
-$("#bildLos").onclick = () => {
-  if (zustand.bildLaeuft) { senden({ typ: "bildStopp" }); return; }
-  const werkzeug = $("#bildWerkzeug").value; if (!werkzeug) return;
-  const argumente = {};
-  for (const f of $("#bildFelder").querySelectorAll("[data-feld]")) {
-    if (f.classList.contains("ablage")) continue;
+$("#imageRun").onclick = () => {
+  if (state.imageBusy) { post({ type: "imageStop" }); return; }
+  const tool = $("#imageTool").value; if (!tool) return;
+  const args = {};
+  for (const f of $("#imageFields").querySelectorAll("[data-field]")) {
+    if (f.classList.contains("dropZone")) continue;
     const v = f.value.trim(); if (!v) continue;
-    argumente[f.dataset.feld] = f.dataset.typ === "integer" ? parseInt(v, 10) : f.dataset.typ === "number" ? parseFloat(v) : v;
+    args[f.dataset.field] = f.dataset.type === "integer" ? parseInt(v, 10) : f.dataset.type === "number" ? parseFloat(v) : v;
   }
-  const w = zustand.werkzeuge.find((x) => x.name === werkzeug);
-  for (const p of w?.schema?.required || []) if (!(p in argumente) && !zustand.bildEingaben[p]) { toast(`Bitte „${p}“ ausfüllen.`); return; }
-  const bilder = {}; for (const [k, a] of Object.entries(zustand.bildEingaben)) bilder[k] = { name: a.name, daten: a.daten };
-  zustand.bildLaeuft = true; $("#bildLos").textContent = "■ Abbrechen"; $("#bildStatus").textContent = "läuft … (lädt ggf. erst ComfyUI)";
-  senden({ typ: "bildWerkzeug", werkzeug, argumente, bilder });
+  const w = state.tools.find((x) => x.name === tool);
+  for (const p of w?.schema?.required || []) if (!(p in args) && !state.imageInputs[p]) { toast(`Bitte „${p}“ ausfüllen.`); return; }
+  const images = {}; for (const [k, a] of Object.entries(state.imageInputs)) images[k] = { name: a.name, data: a.data };
+  state.imageBusy = true; $("#imageRun").textContent = "■ Abbrechen"; $("#imageStatus").textContent = "läuft … (lädt ggf. erst ComfyUI)";
+  post({ type: "imageTool", tool, arguments: args, images });
 };
 
-function galerieZeigen(liste) {
-  const g = $("#galerie"); g.innerHTML = "";
-  if (!liste.length) { g.append(el("p", "gedimmt", "Noch keine Bilder. Links Werkzeug wählen, Prompt eingeben, „Erzeugen“.")); return; }
-  for (const b of liste) {
+function showGallery(list) {
+  const g = $("#gallery"); g.innerHTML = "";
+  if (!list.length) { g.append(el("p", "muted", "Noch keine Bilder. Links Werkzeug wählen, Prompt eingeben, „Erzeugen“.")); return; }
+  for (const b of list) {
     const f = el("figure"); const img = el("img"); img.src = b.url; img.loading = "lazy";
-    bildBedienen(img, b.original, [["🗑 Aus Galerie löschen", () => senden({ typ: "galerieLoeschen", url: b.url })]]);
-    f.append(img, el("figcaption", null, (b.prompt || b.werkzeug || "") + (b.zeit ? " · " + new Date(b.zeit).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "")));
-    const info = bildInfo(b.info);
-    if (info) f.append(el("div", "bildInfo", info));
+    setupImage(img, b.original, [["🗑 Aus Galerie löschen", () => post({ type: "deleteFromGallery", url: b.url })]]);
+    f.append(img, el("figcaption", null, (b.prompt || b.tool || "") + (b.time ? " · " + new Date(b.time).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "")));
+    const info = imageInfo(b.info);
+    if (info) f.append(el("div", "imageInfo", info));
     f.title = b.prompt || "";
     g.append(f);
   }
@@ -719,82 +720,82 @@ function galerieZeigen(liste) {
 
 window.chrome.webview.addEventListener("message", (e) => {
   const m = e.data;
-  switch (m.typ) {
-    case "init": zustand.einstellungen = m.einstellungen;
-      $("#schalterWeb").classList.toggle("an", m.einstellungen.werkzeugeWeb);
-      $("#schalterBilder").classList.toggle("an", m.einstellungen.werkzeugeBilder); break;
-    case "verbindung":
-      zustand.modelle = m.modelle; zustand.werkzeuge = m.werkzeuge; zustand.letztesModell = m.letztesModell;
-      zustand.einstellungen.keyGesetzt = m.keyGesetzt;
-      modelleZeigen(m.modelle, m.letztesModell); bildWerkzeugeZeigen(); verbindungZeigen(m); statusZeigen(); break;
+  switch (m.type) {
+    case "init": state.settings = m.settings;
+      $("#toggleWeb").classList.toggle("on", m.settings.webTools);
+      $("#toggleImages").classList.toggle("on", m.settings.imageTools); break;
+    case "connection":
+      state.models = m.models; state.tools = m.tools; state.lastModel = m.lastModel;
+      state.settings.keySet = m.keySet;
+      showModels(m.models, m.lastModel); showImageTools(); showConnection(m); showStatus(); break;
     case "status":
-      zustand.laufend = m.ok ? m.laufend : [];
+      state.running = m.ok ? m.running : [];
       if (!m.ok) {
         // nicht erreichbar: der Chat versucht es alle 3 s selbst erneut (C# verbindet neu, sobald der Server antwortet)
-        $("#verbindung .punkt").className = "punkt fehler";
-        $("#verbindungText").textContent = `${m.server || zustand.einstellungen.server}: nicht erreichbar – versuche erneut …`;
-        zustand.verbunden = false;
+        $("#connection .dot").className = "dot error";
+        $("#connectionText").textContent = `${m.server || state.settings.server}: nicht erreichbar – versuche erneut …`;
+        state.connected = false;
       }
       // Ohne zuletzt benutztes Modell einmalig das gerade geladene wählen (spart einen Modellwechsel)
-      if (!zustand.modellVorgewaehlt && zustand.modelle.length) {
-        zustand.modellVorgewaehlt = true;
-        const geladen = zustand.laufend.find((x) => x.zustand === "ready" && zustand.modelle.some((mm) => mm.id === x.id));
-        if (!zustand.letztesModell && geladen) $("#modell").value = geladen.id;
+      if (!state.modelPreselected && state.models.length) {
+        state.modelPreselected = true;
+        const loaded = state.running.find((x) => x.state === "ready" && state.models.some((mm) => mm.id === x.id));
+        if (!state.lastModel && loaded) $("#modelSelect").value = loaded.id;
       }
-      statusZeigen(); break;
-    case "chats": chatListeZeigen(m.liste); break;
-    case "chat": chatAnzeigen(m); break;
-    case "nutzer": zustand.chatId = m.id; nutzerAnzeigen(m.nachricht); nachUnten(true); break;
-    case "antwortStart": antwortStart(); liveStart(); break;
-    case "strom": strom(m.art, m.t); liveToken(); break;
-    case "antwortEnde": antwortEnde(m.nachricht); liveFertig(); break;
-    case "werkzeugStart": liveWerkzeug(m.name); break;   // Karte entsteht mit antwortEnde (enthält die Aufrufe)
-    case "werkzeugFortschritt": {
+      showStatus(); break;
+    case "chats": showChatList(m.list); break;
+    case "chat": showChat(m); break;
+    case "user": state.chatId = m.id; showUser(m.message); scrollDown(true); break;
+    case "responseStart": responseStart(); liveStart(); break;
+    case "stream": stream(m.kind, m.t); liveToken(); break;
+    case "responseEnd": responseEnd(m.message); liveDone(); break;
+    case "toolStart": liveTool(m.name); break;   // Karte entsteht mit responseEnd (enthält die Aufrufe)
+    case "toolProgress": {
       // Balken unter der (zugeklappten) Karte, wie im Manager
-      const karte = document.querySelector(`details.werkzeug[data-id="${CSS.escape(m.id)}"]`);
-      if (karte) {
-        let f = document.querySelector(`.werkzeugFortschritt[data-id="${CSS.escape(m.id)}"]`);
-        if (!f) { f = el("div", "werkzeugFortschritt"); f.dataset.id = m.id; karte.after(f); }
-        const u = unten(); fortschrittFuellen(f, m); if (u) nachUnten(true);
+      const card = document.querySelector(`details.tool[data-id="${CSS.escape(m.id)}"]`);
+      if (card) {
+        let f = document.querySelector(`.toolProgress[data-id="${CSS.escape(m.id)}"]`);
+        if (!f) { f = el("div", "toolProgress"); f.dataset.id = m.id; card.after(f); }
+        const u = atBottom(); fillProgress(f, m); if (u) scrollDown(true);
       }
       break;
     }
-    case "werkzeugEnde":
-      document.querySelector(`.werkzeugFortschritt[data-id="${CSS.escape(m.nachricht.aufrufId || "")}"]`)?.remove();
-      werkzeugErgebnis(m.nachricht); nachUnten(); break;
-    case "fertig":
-      // Gestoppt mitten in der Antwort: kein antwortEnde → Cursor weg; leere Antwort ganz entfernen, sonst als abgebrochen kennzeichnen
-      if (aktuell) {
-        const a = aktuell;
-        if (!a.text.trim() && !a.denkText.trim()) a.wurzel.remove();
+    case "toolEnd":
+      document.querySelector(`.toolProgress[data-id="${CSS.escape(m.message.toolCallId || "")}"]`)?.remove();
+      showToolResult(m.message); scrollDown(); break;
+    case "done":
+      // Gestoppt mitten in der Antwort: kein responseEnd → Cursor weg; leere Antwort ganz entfernen, sonst als abgebrochen kennzeichnen
+      if (current) {
+        const a = current;
+        if (!a.text.trim() && !a.thinkText.trim()) a.root.remove();
         else {
-          a.inhalt.classList.remove("cursor");
-          if (a.text) markdown(a.inhalt, a.text, true);
-          if (a.denken) { a.denken.classList.remove("denktGerade"); a.denken.querySelector("summary").textContent = "Gedanken"; }
-          a.wurzel.append(el("div", "gedimmt klein", "⏹ abgebrochen – nicht im Verlauf gespeichert"));
+          a.content.classList.remove("cursor");
+          if (a.text) markdown(a.content, a.text, true);
+          if (a.thoughts) { a.thoughts.classList.remove("thinking"); a.thoughts.querySelector("summary").textContent = "Gedanken"; }
+          a.root.append(el("div", "muted small", "⏹ abgebrochen – nicht im Verlauf gespeichert"));
         }
       }
-      aktuell = null; laufendSetzen(false);
-      document.querySelectorAll(".werkzeugFortschritt").forEach((x) => x.remove());
-      liveFertig();
+      current = null; setBusy(false);
+      document.querySelectorAll(".toolProgress").forEach((x) => x.remove());
+      liveDone();
       break;
-    case "hinweis": toast(m.text); break;
-    case "fehler": toast("Fehler: " + m.text, 5000); break;
-    case "anhang":
-      if (m.ziel === "bild" || !$("#bildAnsicht").hidden) {
-        const blob = new Blob([Uint8Array.from(atob(m.daten), (c) => c.charCodeAt(0))], { type: m.mime });
-        bildEingabeSetzen(aktivesAblageFeld(), new File([blob], m.name, { type: m.mime }));
-      } else { zustand.anhaenge.push({ name: m.name, mime: m.mime, daten: m.daten, vorschau: `data:${m.mime};base64,${m.daten}` }); anhaengeZeigen(); }
+    case "notice": toast(m.text); break;
+    case "error": toast("Fehler: " + m.text, 5000); break;
+    case "attachment":
+      if (m.target === "image" || !$("#imageView").hidden) {
+        const blob = new Blob([Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))], { type: m.mime });
+        setImageInput(activeDropField(), new File([blob], m.name, { type: m.mime }));
+      } else { state.attachments.push({ name: m.name, mime: m.mime, data: m.data, preview: `data:${m.mime};base64,${m.data}` }); showAttachments(); }
       break;
-    case "bildFortschritt": fortschrittFuellen($("#bildStatus"), m); break;
-    case "bildErgebnis":
-      zustand.bildLaeuft = false; $("#bildLos").textContent = "Erzeugen";
-      $("#bildStatus").textContent = m.fehler ? "Fehler – Details unten" : `fertig: ${m.bilder.length} Bild(er)` + (bildInfo(m.text) ? "  ·  " + bildInfo(m.text) : "");
-      $("#bildText").hidden = false; $("#bildText pre").textContent = m.text; if (m.fehler) $("#bildText").open = true;
+    case "imageProgress": fillProgress($("#imageStatus"), m); break;
+    case "imageResult":
+      state.imageBusy = false; $("#imageRun").textContent = "Erzeugen";
+      $("#imageStatus").textContent = m.error ? "Fehler – Details unten" : `fertig: ${m.images.length} Bild(er)` + (imageInfo(m.text) ? "  ·  " + imageInfo(m.text) : "");
+      $("#imageDetails").hidden = false; $("#imageDetails pre").textContent = m.text; if (m.error) $("#imageDetails").open = true;
       break;
-    case "galerie": zustand.galerie = m.liste; galerieZeigen(m.liste); break;
+    case "gallery": state.gallery = m.list; showGallery(m.list); break;
   }
 });
 
-senden({ typ: "bereit" });
-text.focus();
+post({ type: "ready" });
+input.focus();

@@ -48,7 +48,7 @@ LokalKI\
 ├─ Local_KI_Manager.exe      Tray-Programm (gebaut aus Manager\)
 ├─ Local_KI_Chat.exe         Chat-Programm (gebaut aus Chat\, läuft auch allein auf dem Notebook)
 ├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, Bauen.bat
-├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), Bauen.bat
+├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), build.bat
 ├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, Extras, eigene ComfyUI-Knoten (custom_nodes)
 ├─ Config\
 │  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml mit Key, nicht im Repo)
@@ -136,7 +136,7 @@ Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroff
 - **Bearbeiten:** „✎ Bearbeiten“ an der letzten eigenen Nachricht (z. B. nach Stopp) – Text ändern, „Neu senden“; alles danach wird ersetzt. „↻ Neu generieren“ fragt dieselbe Nachricht noch einmal.
 - **Löschen:** „🗑 Löschen“ an jeder Nachricht (zweiter Klick bestätigt). Eine KI-Antwort verschwindet samt ihren Werkzeug-Ergebnissen und Bildern – so lassen sich z. B. die letzten Nachrichten einzeln entfernen und an früherer Stelle weiterschreiben.
 - **Verlauf:** Seitenleiste mit allen Unterhaltungen (umbenennen, löschen). Gespeichert auf dem Rechner, auf dem der Chat läuft: `%APPDATA%\Local_KI_Chat` (der API-Key dort nur verschlüsselt; ohne Eintrag gilt `LLAMA_SWAP_KEY`).
-- Braucht die Microsoft Edge WebView2-Laufzeit (bei Windows 10/11 normalerweise vorhanden). Bauen: `Chat\Bauen.bat`.
+- Braucht die Microsoft Edge WebView2-Laufzeit (bei Windows 10/11 normalerweise vorhanden). Bauen: `Chat\build.bat`.
 
 | LED | Bedeutung |
 |---|---|

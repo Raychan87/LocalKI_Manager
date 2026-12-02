@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 
-namespace LokalKI.Chat;
+namespace Local_KI_Chat;
 
 internal static class Program
 {
     [DllImport("user32.dll")]
-    private static extern bool AllowSetForegroundWindow(int prozess);
+    private static extern bool AllowSetForegroundWindow(int processId);
 
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
@@ -13,41 +13,41 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        // --daten <Ordner>: eigener Datenordner (Verläufe, Einstellungen, Oberfläche) – z. B. für Tests oder Bildschirmfotos
-        int i = Array.IndexOf(args, "--daten");
-        bool eigeneDaten = i >= 0 && i + 1 < args.Length;
-        if (eigeneDaten)
+        // --data <Ordner>: eigener Datenordner (Verläufe, Einstellungen, Oberfläche) – z. B. für Tests oder Bildschirmfotos
+        int i = Array.IndexOf(args, "--data");
+        bool customData = i >= 0 && i + 1 < args.Length;
+        if (customData)
         {
-            Einstellungen.Ordner = Path.GetFullPath(args[i + 1]);
-            Einstellungen.LokalOrdner = Path.Combine(Einstellungen.Ordner, "_lokal");
+            Settings.Folder = Path.GetFullPath(args[i + 1]);
+            Settings.LocalFolder = Path.Combine(Settings.Folder, "_local");
         }
 
         // Nur eine Instanz je Datenordner: ein zweiter Start holt das offene Fenster nach vorn
-        string name = @"Local\Local_KI_Chat" + (eigeneDaten ? "-" + (uint)Einstellungen.Ordner.ToLowerInvariant().GetHashCode() : "");
-        using var mutex = new Mutex(true, name, out bool erste);
-        using var zeigen = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Zeigen");
-        if (!erste)
+        string name = @"Local\Local_KI_Chat" + (customData ? "-" + (uint)Settings.Folder.ToLowerInvariant().GetHashCode() : "");
+        using var mutex = new Mutex(true, name, out bool first);
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Show");
+        if (!first)
         {
             AllowSetForegroundWindow(-1);   // ASFW_ANY: die laufende Instanz darf sich nach vorn holen
-            zeigen.Set();
+            show.Set();
             return;
         }
 
         ApplicationConfiguration.Initialize();
-        var fenster = new HauptFenster();
-        RegisteredWaitHandle warten = ThreadPool.RegisterWaitForSingleObject(zeigen, (_, _) =>
+        var window = new MainWindow();
+        RegisteredWaitHandle wait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) =>
         {
-            if (fenster.IsDisposed || !fenster.IsHandleCreated) return;
-            fenster.BeginInvoke(() =>
+            if (window.IsDisposed || !window.IsHandleCreated) return;
+            window.BeginInvoke(() =>
             {
-                if (fenster.WindowState == FormWindowState.Minimized) fenster.WindowState = FormWindowState.Normal;
-                fenster.Show();
-                fenster.Activate();
-                SetForegroundWindow(fenster.Handle);
+                if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+                window.Show();
+                window.Activate();
+                SetForegroundWindow(window.Handle);
             });
         }, null, Timeout.Infinite, false);
-        Application.Run(fenster);
-        warten.Unregister(null);
+        Application.Run(window);
+        wait.Unregister(null);
         GC.KeepAlive(mutex);
     }
 }

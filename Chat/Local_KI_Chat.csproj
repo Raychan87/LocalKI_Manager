@@ -2,7 +2,7 @@
 
   <!-- Local KI Chat: Chat-Programm für den Local KI Manager (llama-swap + Bild-MCP), auch übers Netz (Notebook).
        Oberfläche: HTML/JS in WebView2 (ui\), Netzwerk und Werkzeuge in C#.
-       Bauen: Bauen.bat (legt Local_KI_Chat.exe in den LokalKI-Ordner, eine Ebene höher). -->
+       Bauen: build.bat (legt Local_KI_Chat.exe in den LokalKI-Ordner, eine Ebene höher). -->
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -11,7 +11,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Chat</AssemblyName>
-    <RootNamespace>LokalKI.Chat</RootNamespace>
+    <RootNamespace>Local_KI_Chat</RootNamespace>
     <ApplicationIcon>..\Manager\LokalKI.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>

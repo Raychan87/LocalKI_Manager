@@ -50,7 +50,7 @@ LokalKI\
 ├─ Local_KI_Manager.exe      tray program (built from Manager\)
 ├─ Local_KI_Chat.exe         chat program (built from Chat\, also runs on its own on a laptop)
 ├─ Manager\                  source code of the Manager (C#, .NET 10), icon, Bauen.bat
-├─ Chat\                     source code of the chat (C# + WebView2, UI in ui\), Bauen.bat
+├─ Chat\                     source code of the chat (C# + WebView2, UI in ui\), build.bat
 ├─ ComfyUI-MCP\              image MCP: comfy_mcp.py, recipes, characters, extras, custom ComfyUI nodes (custom_nodes)
 ├─ Config\
 │  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml with key, not in the repo)
@@ -138,7 +138,7 @@ If an optional part or a model file is missing, the Manager hides the affected m
 - **Edit:** „✎ Bearbeiten“ (edit) on your last message (e.g. after stopping) – change the text, „Neu senden“ (send again); everything after it is replaced. „↻ Neu generieren“ (regenerate) asks the same message again.
 - **Delete:** „🗑 Löschen“ (delete) on every message (a second click confirms). An AI answer disappears together with its tool results and images – this way you can, for example, remove the last messages one by one and continue from an earlier point.
 - **History:** sidebar with all conversations (rename, delete). Stored on the computer the chat runs on: `%APPDATA%\Local_KI_Chat` (the API key there is only stored encrypted; without an entry `LLAMA_SWAP_KEY` is used).
-- Needs the Microsoft Edge WebView2 runtime (usually present on Windows 10/11). Build: `Chat\Bauen.bat`.
+- Needs the Microsoft Edge WebView2 runtime (usually present on Windows 10/11). Build: `Chat\build.bat`.
 
 | LED | Meaning |
 |---|---|

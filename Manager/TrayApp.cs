@@ -198,23 +198,23 @@ internal sealed class TrayApp : ApplicationContext
         llamaFenster.Show();
     }
 
-    /// <summary>Local KI Chat starten (liegt neben dem Manager; bauen mit Chat\Bauen.bat).</summary>
+    /// <summary>Local KI Chat starten (liegt neben dem Manager; bauen mit Chat\build.bat).</summary>
     private void ChatOeffnen()
     {
         string exe = Path.Combine(Pfade.Root, "Local_KI_Chat.exe");
-        if (!File.Exists(exe)) { Hinweis("Local_KI_Chat.exe fehlt – bauen mit Chat\\Bauen.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
+        if (!File.Exists(exe)) { Hinweis("Local_KI_Chat.exe fehlt – bauen mit Chat\\build.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Pfade.Root }); }
         catch (Exception ex) { Hinweis("Chat startet nicht: " + ex.Message, ToolTipIcon.Error); }
     }
 
     /// <summary>
-    /// Local KI Translate starten (liegt neben dem Manager; bauen mit Translate\Bauen.bat).
+    /// Local KI Translate starten (liegt neben dem Manager; bauen mit Translate\build.bat).
     /// Läuft er schon im Tray, holt der zweite Start nur sein Fenster nach vorn.
     /// </summary>
     private void TranslateOeffnen()
     {
         string exe = Path.Combine(Pfade.Root, "Local_KI_Translate.exe");
-        if (!File.Exists(exe)) { Hinweis("Local_KI_Translate.exe fehlt – bauen mit Translate\\Bauen.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
+        if (!File.Exists(exe)) { Hinweis("Local_KI_Translate.exe fehlt – bauen mit Translate\\build.bat oder aus dem Release.", ToolTipIcon.Warning); return; }
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Pfade.Root }); }
         catch (Exception ex) { Hinweis("Translate startet nicht: " + ex.Message, ToolTipIcon.Error); }
     }
