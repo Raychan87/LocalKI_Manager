@@ -1,158 +1,162 @@
 # Local KI Manager
 
-Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bilderzeugung über **eine Adresse**, gesteuert von einem kleinen Tray-Programm.
+**English** · [Deutsch](README.de.md)
+
+Local AI on a Windows PC with an NVIDIA graphics card: chat/code models and image generation behind **one address**, controlled by a small tray program.
+
+> The programs' user interface is in German. Button and menu names are quoted here as they appear in the program, followed by an English translation in parentheses.
 
 ```
-  VS Code (Copilot) · Copilot CLI · andere OpenAI-kompatible Clients
-                │  OpenAI-API (/v1)          │  MCP (Bild-Werkzeuge)
+  VS Code (Copilot) · Copilot CLI · other OpenAI-compatible clients
+                │  OpenAI API (/v1)          │  MCP (image tools)
                 ▼                            ▼
   ┌──────────────── llama-swap  :9292 ────────────────┐     ComfyUI-MCP :9294
-  │  startet das passende Modell, schaltet die GPU um   │◄────(Rezepte)
+  │  starts the right model, switches the GPU over      │◄────(recipes)
   ├──────────────┬────────────────┬─────────────────────┤
   │ Strata       │ llama.cpp      │ ComfyUI             │
-  │ Code/Agent   │ GGUF-Modelle   │ Bildmodelle         │
+  │ code/agent   │ GGUF models    │ image models        │
   └──────────────┴────────────────┴─────────────────────┘
-        auf der GPU läuft immer nur eins davon
+        only one of them runs on the GPU at a time
 ```
 
-## Bildschirmfotos
+## Screenshots
 
 <table>
 <tr>
-<td width="68%"><img src="docs/bilder/chat.png" alt="Local KI Chat"></td>
-<td width="32%"><img src="docs/bilder/manager.png" alt="Local KI Manager – Statusfenster"></td>
+<td width="68%"><img src="docs/images/chat.png" alt="Local KI Chat"></td>
+<td width="32%"><img src="docs/images/manager.png" alt="Local KI Manager – status window"></td>
 </tr>
 <tr>
-<td><b>Local KI Chat</b> – eigener Chat für alle Modelle von llama-swap: Markdown, Tabellen, Code und Mermaid-Diagramme, oben live Token/s und Prompt-Fortschritt, rechts oben die Modellliste.</td>
-<td><b>Manager</b> – Statusfenster im Tray: geladene Modelle, RAM/VRAM/GPU, Bildfortschritt mit Rezept und Seed, Token/s der letzten Anfrage, Versionen, Modell vorladen/entladen; Knöpfe für Chat, Modelle und Bilder.</td>
+<td><b>Local KI Chat</b> – a dedicated chat for all llama-swap models: Markdown, tables, code and Mermaid diagrams, live tokens/s and prompt progress at the top, model list at the top right.</td>
+<td><b>Manager</b> – status window in the tray: loaded models, RAM/VRAM/GPU, image progress with recipe and seed, tokens/s of the last request, versions, preload/unload a model; buttons for chat, models and images.</td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="50%"><img src="docs/bilder/chat_bild_fortschritt.png" alt="Bild wird erzeugt"></td>
-<td width="50%"><img src="docs/bilder/chat_bild.png" alt="Fertiges Bild im Chat"></td>
+<td width="50%"><img src="docs/images/chat_bild_fortschritt.png" alt="Image being generated"></td>
+<td width="50%"><img src="docs/images/chat_bild.png" alt="Finished image in the chat"></td>
 </tr>
 <tr>
-<td><b>Bilder im Chat</b> – das Modell ruft die Bild-Werkzeuge des ComfyUI-MCP auf; der Fortschritt (Schritt x/y) läuft live mit.</td>
-<td>Das fertige Bild erscheint direkt in der Antwort, darunter Rezept, Modell, LoRA und Seed; alle Bilder sammelt der Reiter <i>Bilder</i>.</td>
+<td><b>Images in the chat</b> – the model calls the image tools of the ComfyUI-MCP; progress (step x/y) is shown live.</td>
+<td>The finished image appears directly in the answer, with recipe, model, LoRA and seed below it; the <i>Bilder</i> (images) tab collects all images.</td>
 </tr>
 </table>
 
-## Ordner
+## Folders
 
 ```
 LokalKI\
-├─ Local_KI_Manager.exe      Tray-Programm (gebaut aus Manager\)
-├─ Local_KI_Chat.exe         Chat-Programm (gebaut aus Chat\, läuft auch allein auf dem Notebook)
-├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, Bauen.bat
-├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), Bauen.bat
-├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, Extras, eigene ComfyUI-Knoten (custom_nodes)
+├─ Local_KI_Manager.exe      tray program (built from Manager\)
+├─ Local_KI_Chat.exe         chat program (built from Chat\, also runs on its own on a laptop)
+├─ Manager\                  source code of the Manager (C#, .NET 10), icon, Bauen.bat
+├─ Chat\                     source code of the chat (C# + WebView2, UI in ui\), Bauen.bat
+├─ ComfyUI-MCP\              image MCP: comfy_mcp.py, recipes, characters, extras, custom ComfyUI nodes (custom_nodes)
 ├─ Config\
-│  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml mit Key, nicht im Repo)
-│  ├─ Strata\                strata-serve.ps1 (startet Strata für llama-swap)
-│  └─ VSCode\                mcp.json.vorlage, Chat-Agent Schnell.agent.md
-├─ Tools\                    extern, nicht im Repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\
-└─ Data\                     nicht im Repo: Models\, Strata\, Images\, Logs\, Downloads\
+│  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml with key, not in the repo)
+│  ├─ Strata\                strata-serve.ps1 (starts Strata for llama-swap)
+│  └─ VSCode\                mcp.json.vorlage, chat agent Schnell.agent.md
+├─ Tools\                    external, not in the repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\
+└─ Data\                     not in the repo: Models\, Strata\, Images\, Logs\, Downloads\
 ```
 
-Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und kopiert werden. Nur Strata wird fest installiert (Datenordner `Data\Strata`).
+All paths are **relative** to the LokalKI folder – it can live anywhere and be copied. Only Strata is installed permanently (data folder `Data\Strata`).
 
-| Teil | Was es macht |
+| Part | What it does |
 |---|---|
-| **Local KI Manager** | Tray-Programm: LED-Status, Statusfenster (geladene Modelle, RAM/VRAM/GPU/CPU, Bild-Fortschritt, Token/s), Modell vorladen, Updates von llama-swap, llama.cpp, ComfyUI und Strata, Autostart, Bild-MCP als Dienst, verknüpft die eigenen ComfyUI-Knoten. Die KI läuft nur, solange das Programm läuft. |
-| **ComfyUI-MCP** | MCP-Server für VS Code/Copilot (HTTP auf Port 9294 oder stdio): bietet Bild-Werkzeuge an und baut daraus ComfyUI-Aufträge nach **Rezepten** (Modell + Workflow + Einstellungen). Eigene ComfyUI-Knoten in `custom_nodes\`, z. B. Malen nach Zahlen. |
-| **Local KI Chat** | Eigenes Chat-Programm für llama-swap und den Bild-MCP – auf dem PC oder im Netz (siehe unten). |
-| **Config** | llama-swap-Vorlage mit allen Modellen, Strata-Startskript, VS-Code-Vorlagen |
+| **Local KI Manager** | Tray program: LED status, status window (loaded models, RAM/VRAM/GPU/CPU, image progress, tokens/s), preload a model, updates for llama-swap, llama.cpp, ComfyUI and Strata, autostart, image MCP as a service, links the custom ComfyUI nodes. The AI only runs while the program is running. |
+| **ComfyUI-MCP** | MCP server for VS Code/Copilot (HTTP on port 9294 or stdio): offers image tools and turns them into ComfyUI jobs based on **recipes** (model + workflow + settings). Custom ComfyUI nodes in `custom_nodes\`, e.g. paint by numbers. |
+| **Local KI Chat** | Dedicated chat program for llama-swap and the image MCP – on the PC or over the network (see below). |
+| **Config** | llama-swap template with all models, Strata start script, VS Code templates |
 
-## Einrichten (kurz)
+## Setup (short)
 
-Ausführlich: **[Readme-install.md](Readme-install.md)**.
+In detail: **[docs/install.md](docs/install.md)**.
 
-1. Repo in einen beliebigen Ordner klonen bzw. als ZIP herunterladen und entpacken (z. B. `D:\LokalKI`).
-2. `Local_KI_Manager.exe` aus dem [Release](https://github.com/Raychan87/LocalKI_Manager/releases) in diesen Ordner legen (oder selbst bauen: `Manager\Bauen.bat`, braucht das .NET 10 SDK) und starten.
-3. Der Manager richtet beim ersten Start alles Nötige ein:
-   - legt `Config\llama-swap\config.yaml` aus der Vorlage an,
-   - erzeugt einen API-Key und setzt ihn als Umgebungsvariable `LLAMA_SWAP_KEY`,
-   - bietet fehlende Programme zur Installation an: **llama-swap** und **llama.cpp** (Pflicht), **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** (optional).
-4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `rezepte_liste`, was fehlt), Strata-Modell siehe [Readme-install.md](Readme-install.md).
+1. Clone the repo into any folder, or download it as a ZIP and extract it (e.g. `D:\LokalKI`).
+2. Put `Local_KI_Manager.exe` from the [release](https://github.com/Raychan87/LocalKI_Manager/releases) into this folder (or build it yourself: `Manager\Bauen.bat`, needs the .NET 10 SDK) and start it.
+3. On first start the Manager sets up everything needed:
+   - creates `Config\llama-swap\config.yaml` from the template,
+   - generates an API key and sets it as the environment variable `LLAMA_SWAP_KEY`,
+   - offers to install missing programs: **llama-swap** and **llama.cpp** (required), **ComfyUI** and **ffmpeg** (optional, preselected), **Strata** (optional).
+4. Add models: GGUF files go to `Data\Models` (names are in `config.yaml`), image models to `Tools\ComfyUI\ComfyUI\models` (in the chat, `rezepte_liste` shows what is missing), Strata model see [docs/install.md](docs/install.md).
 
-## Verwalten
+## Managing
 
-Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-Symbol).
+Buttons **Modelle** (models) and **Bilder** (images) in the status window (or right-click the tray icon).
 
-### llama.cpp-Modelle
+### llama.cpp models
 
-<img src="docs/bilder/llama_manager.png" alt="Fenster llama.cpp-Modelle" width="800">
+<img src="docs/images/llama_manager.png" alt="llama.cpp models window" width="800">
 
-- Modelle von **Hugging Face** suchen (Fähigkeiten und „passt in die Grafikkarte?“ schon vor dem Download) oder eine GGUF-Datei wählen.
-- Einstellen: GPU/CPU, Kontext, KV-Cache, Bildverständnis (mmproj) u. a.
-- Speicherbedarf als Schätzung, mit **„Laden & VRAM messen“** auch der echte Wert.
-- **ID** = Name des Modells in der API (`model`); der angezeigte Name ist frei wählbar.
-- Entfernen, auch Strata-Einträge. Neue Strata-Presets: Tray → *Strata-Modelle verwalten …*.
+- Search models on **Hugging Face** (capabilities and "does it fit on the graphics card?" shown before downloading) or pick a GGUF file.
+- Settings: GPU/CPU, context, KV cache, image understanding (mmproj) and more.
+- Memory requirement as an estimate; **„Laden & VRAM messen“** (load & measure VRAM) also gives the real value.
+- **ID** = name of the model in the API (`model`); the displayed name can be chosen freely.
+- Remove entries, including Strata entries. New Strata presets: tray → *Strata-Modelle verwalten …* (manage Strata models).
 
-### Bilder & Rezepte (ComfyUI)
+### Images & recipes (ComfyUI)
 
-<img src="docs/bilder/bilder_rezepte.png" alt="Fenster Bilder und Rezepte" width="800">
+<img src="docs/images/bilder_rezepte.png" alt="Images and recipes window" width="800">
 
-| Reiter | Inhalt |
+| Tab | Contents |
 |---|---|
-| **Rezepte** | Modelldateien laden, ein/aus, Standard, Sampler-Werte, Stile, Prompt-Hinweis; Rezept kopieren |
-| **Modelle** | alle Dateien mit Größe, Nutzung und Quelle; laden, prüfen, löschen, per Adresse hinzufügen |
-| **Figuren** | Charakter-LoRAs: Auslösewörter, Stärke, Outfits, Link zur Quelle |
-| **Extras** | Stil-, Kleidungs-, Pose-, Gebäude-LoRAs … im Chat über `extras` |
+| **Rezepte** (recipes) | load model files, on/off, default, sampler values, styles, prompt hint; copy a recipe |
+| **Modelle** (models) | all files with size, usage and source; load, verify, delete, add by URL |
+| **Figuren** (characters) | character LoRAs: trigger words, strength, outfits, link to the source |
+| **Extras** | style, clothing, pose, building LoRAs … used in the chat via `extras` |
 
-**LoRAs von Civitai** holst du in den Reitern Figuren und Extras mit *+ Von Civitai …*; gezeigt wird nur, was zu deinen Modellen passt. Eine LoRA wirkt nur mit Rezepten ihrer Modell-Familie. Eigene Anpassungen bleiben privat (`ComfyUI-MCP\rezepte.lokal.json`, `figuren\`, `extras\`).
+**LoRAs from Civitai** can be fetched in the Figuren and Extras tabs with *+ Von Civitai …* (from Civitai); only those matching your models are shown. A LoRA only works with recipes of its model family. Your own adjustments stay private (`ComfyUI-MCP\rezepte.lokal.json`, `figuren\`, `extras\`).
 
-### Zugangsschlüssel
+### Access keys
 
-Tray → *Zugangsschlüssel (Civitai, Hugging Face) …*. Beide sind kostenlos und nur für Downloads nötig, die eine Anmeldung verlangen. Den API-Key der lokalen KI kopierst du mit Tray → *API-Key in die Zwischenablage*.
+Tray → *Zugangsschlüssel (Civitai, Hugging Face) …* (access keys). Both are free and only needed for downloads that require a login. Copy the API key of the local AI with tray → *API-Key in die Zwischenablage* (API key to clipboard).
 
-Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung in `Data\Backup\config`) und dürfen danach angepasst werden.
+New entries are added to a marked section at the end of `models:` in `config.yaml` (with a backup in `Data\Backup\config` first) and may be adjusted afterwards.
 
-Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
+If an optional part or a model file is missing, the Manager hides the affected models (they do not appear in any model list). You can install missing parts at any time in the status window under **Versionen → „fehlt → installieren“** (versions → missing → install).
 
-## Benutzen
+## Usage
 
-| Zweck | Adresse / Ort |
+| Purpose | Address / location |
 |---|---|
-| OpenAI-API | `http://127.0.0.1:9292/v1`, Key = `LLAMA_SWAP_KEY`, Modell-IDs aus `config.yaml` |
-| llama-swap-Oberfläche | `http://127.0.0.1:9292/ui` |
+| OpenAI API | `http://127.0.0.1:9292/v1`, key = `LLAMA_SWAP_KEY`, model IDs from `config.yaml` |
+| llama-swap UI | `http://127.0.0.1:9292/ui` |
 | ComfyUI | `http://127.0.0.1:9292/comfyui/` |
-| Bild-MCP | `http://127.0.0.1:9294/mcp` (läuft zusammen mit llama-swap, startet der Local KI Manager) |
-| Tray | Linksklick = Statusfenster, Rechtsklick = Menü (darin auch „Chat öffnen“) |
+| Image MCP | `http://127.0.0.1:9294/mcp` (runs together with llama-swap, started by the Local KI Manager) |
+| Tray | left click = status window, right click = menu (including „Chat öffnen“ (open chat)) |
 
 ### Local KI Chat
 
-`Local_KI_Chat.exe` – ein schlichter Chat wie bei den großen KI-Diensten, nur lokal. Läuft auf dem PC (Server `127.0.0.1`) oder auf jedem anderen Windows-Rechner im Netz (Server = IP des PCs, Firewall siehe Readme-install); dort reicht die eine exe.
+`Local_KI_Chat.exe` – a simple chat like the big AI services, just local. Runs on the PC (server `127.0.0.1`) or on any other Windows computer on the network (server = IP of the PC, firewall see [docs/install.md](docs/install.md)); there the single exe is all you need.
 
-- **Eingabeleiste:** Modell wählen (👁 = versteht Bilder), Dateien und Bilder anhängen (📎, Ziehen oder **Strg+V**), Schalter für **Web** und **Bilder**. Enter sendet, Umschalt+Enter = neue Zeile, Esc stoppt.
-- **Werkzeuge:** Das Modell kann im Web suchen (DuckDuckGo, ohne Key) und Seiten lesen, und mit dem Bild-MCP Bilder erzeugen oder bearbeiten – Bilder erscheinen im Chat; Rechtsklick: speichern (volle Größe), kopieren, anhängen.
-- **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer. Kopfzeile: neben den Reitern live Token/s und Token-Anzahl, solange eine Antwort läuft; rechts die geladenen Modelle wie im Manager. Bildaufträge mit Fortschrittsbalken (Schritt x/y, Teil, Warteschlange – vom Manager über den Bild-MCP, auch übers Netz). Dunkle Titelleiste.
-- **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {bilder: true}` in `config.yaml`).
-- **Reiter „Bilder“:** Bild-Werkzeuge direkt, ohne Sprachmodell – Rezept, Prompt, Format, Figur, Stil, Eingabebild; Galerie der Ergebnisse.
-- **Bearbeiten:** „✎ Bearbeiten“ an der letzten eigenen Nachricht (z. B. nach Stopp) – Text ändern, „Neu senden“; alles danach wird ersetzt. „↻ Neu generieren“ fragt dieselbe Nachricht noch einmal.
-- **Löschen:** „🗑 Löschen“ an jeder Nachricht (zweiter Klick bestätigt). Eine KI-Antwort verschwindet samt ihren Werkzeug-Ergebnissen und Bildern – so lassen sich z. B. die letzten Nachrichten einzeln entfernen und an früherer Stelle weiterschreiben.
-- **Verlauf:** Seitenleiste mit allen Unterhaltungen (umbenennen, löschen). Gespeichert auf dem Rechner, auf dem der Chat läuft: `%APPDATA%\Local_KI_Chat` (der API-Key dort nur verschlüsselt; ohne Eintrag gilt `LLAMA_SWAP_KEY`).
-- Braucht die Microsoft Edge WebView2-Laufzeit (bei Windows 10/11 normalerweise vorhanden). Bauen: `Chat\Bauen.bat`.
+- **Input bar:** choose a model (👁 = understands images), attach files and images (📎, drag and drop or **Ctrl+V**), switches for **Web** and **Bilder** (images). Enter sends, Shift+Enter = new line, Esc stops.
+- **Tools:** the model can search the web (DuckDuckGo, no key) and read pages, and create or edit images with the image MCP – images appear in the chat; right click: save (full size), copy, attach.
+- **Display:** Markdown, tables, code with highlighting, diagrams (` ```mermaid `), "thoughts" collapsed; below each answer tokens/s, prompt speed, tokens and duration. Header: next to the tabs live tokens/s and token count while an answer is running; on the right the loaded models as in the Manager. Image jobs with a progress bar (step x/y, part, queue – from the Manager via the image MCP, also over the network). Dark title bar.
+- **Image attached, model cannot see images:** the chat suggests a model with image understanding (`metadata: {bilder: true}` in `config.yaml`).
+- **„Bilder“ tab (images):** image tools directly, without a language model – recipe, prompt, format, character, style, input image; gallery of results.
+- **Edit:** „✎ Bearbeiten“ (edit) on your last message (e.g. after stopping) – change the text, „Neu senden“ (send again); everything after it is replaced. „↻ Neu generieren“ (regenerate) asks the same message again.
+- **Delete:** „🗑 Löschen“ (delete) on every message (a second click confirms). An AI answer disappears together with its tool results and images – this way you can, for example, remove the last messages one by one and continue from an earlier point.
+- **History:** sidebar with all conversations (rename, delete). Stored on the computer the chat runs on: `%APPDATA%\Local_KI_Chat` (the API key there is only stored encrypted; without an entry `LLAMA_SWAP_KEY` is used).
+- Needs the Microsoft Edge WebView2 runtime (usually present on Windows 10/11). Build: `Chat\Bauen.bat`.
 
-| LED | Bedeutung |
+| LED | Meaning |
 |---|---|
-| 🔴 | aus |
-| 🟡 | startet / Modell lädt / Update läuft |
-| 🟢 | bereit |
-| 🔵 | ComfyUI rechnet ein Bild |
+| 🔴 | off |
+| 🟡 | starting / model loading / update running |
+| 🟢 | ready |
+| 🔵 | ComfyUI is rendering an image |
 
-### Bild-MCP
+### Image MCP
 
-Der Local KI Manager startet den Bild-MCP als Dienst auf Port **9294**, zusammen mit llama-swap. Alle Programme – auf dem PC und im Netz (z. B. Notebook) – nutzen denselben Dienst. Anmeldung mit dem API-Key (`LLAMA_SWAP_KEY`). Auf einem anderen Rechner `127.0.0.1` durch die IP des PCs ersetzen (Firewall-Regel siehe [Readme-install.md](Readme-install.md)).
+The Local KI Manager starts the image MCP as a service on port **9294**, together with llama-swap. All programs – on the PC and on the network (e.g. a laptop) – use the same service. Authentication with the API key (`LLAMA_SWAP_KEY`). On another computer replace `127.0.0.1` with the IP of the PC (firewall rule see [docs/install.md](docs/install.md)).
 
-**VS Code** (`Strg+Shift+P` → *MCP: Open User Configuration*; VS Code fragt beim ersten Start nach dem Key und speichert ihn sicher):
+**VS Code** (`Ctrl+Shift+P` → *MCP: Open User Configuration*; VS Code asks for the key on first start and stores it securely):
 
 ```json
 {
   "inputs": [
-    { "type": "promptString", "id": "lokalki-key", "description": "API-Key der lokalen KI (LLAMA_SWAP_KEY)", "password": true }
+    { "type": "promptString", "id": "lokalki-key", "description": "API key of the local AI (LLAMA_SWAP_KEY)", "password": true }
   ],
   "servers": {
     "comfyui": {
@@ -179,32 +183,33 @@ Der Local KI Manager startet den Bild-MCP als Dienst auf Port **9294**, zusammen
 }
 ```
 
-**Eingabebilder von einem anderen Rechner** (Kolorieren, Hochskalieren, Sticker aus Foto …): Der Parameter `bild` nimmt einen Pfad auf dem PC, einen http(s)-Link, Base64 oder `upload:<name>`. Hochladen:
+**Input images from another computer** (colorizing, upscaling, sticker from a photo …): the parameter `bild` takes a path on the PC, an http(s) link, Base64 or `upload:<name>`. Upload:
 
 ```powershell
 curl.exe -H "Authorization: Bearer $env:LLAMA_SWAP_KEY" --data-binary "@foto.png" "http://<PC-IP>:9294/hochladen?name=foto.png"
 ```
 
-Die Antwort enthält den Wert für `bild` (z. B. `upload:3f2a9c1e_foto.png`). Im Agent-Modus erledigt das der Agent selbst. Fertige Bilder kommen als Vorschau in den Chat und als Download-Link `http://<PC-IP>:9294/bilder/…` (Browser-Anmeldung: Benutzer beliebig, Passwort = Key).
+The response contains the value for `bild` (e.g. `upload:3f2a9c1e_foto.png`). In agent mode the agent does this itself. Finished images come into the chat as a preview and as a download link `http://<PC-IP>:9294/bilder/…` (browser login: any user name, password = key).
 
-Ohne Manager geht weiterhin der alte Weg über stdio (ein Prozess je Programm, nur auf dem PC): `"type": "stdio"`, `"command": "…\\Tools\\ComfyUI\\python_embeded\\python.exe"`, `"args": ["-I", "…\\ComfyUI-MCP\\comfy_mcp.py"]`.
+Without the Manager the old way via stdio still works (one process per program, only on the PC): `"type": "stdio"`, `"command": "…\\Tools\\ComfyUI\\python_embeded\\python.exe"`, `"args": ["-I", "…\\ComfyUI-MCP\\comfy_mcp.py"]`.
 
-Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen soll. `rezepte_liste` zeigt alle Rezepte und welche Modelle noch fehlen. Rezepte ohne vorhandene Modelle blendet der MCP aus.
+Then simply describe in the chat (agent mode) what kind of image you want. `rezepte_liste` shows all recipes and which models are still missing. The MCP hides recipes whose models are not present.
 
-## Anpassen
+## Customizing
 
-| Was | Wo |
+| What | Where |
 |---|---|
-| Einstellungen | `ComfyUI-MCP\einstellungen.json`; rechner-eigene Abweichungen in `einstellungen.lokal.json` (wird nicht eingecheckt) |
-| Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\rezepte\` (`steckbrief.json` + ComfyUI-Workflow im API-Format) |
-| Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\bereiche.json`, private Ergänzungen in `bereiche.lokal.json` |
-| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\Figur-einrichten.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA-Datei …*); Vorlage: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
+| Settings | `ComfyUI-MCP\einstellungen.json`; machine-specific overrides in `einstellungen.lokal.json` (not checked in) |
+| Recipes | one folder per recipe in `ComfyUI-MCP\rezepte\` (`steckbrief.json` + ComfyUI workflow in API format) |
+| Areas (= MCP tools) | `ComfyUI-MCP\bereiche.json`, private additions in `bereiche.lokal.json` |
+| Characters (character LoRAs) | drag a LoRA onto `ComfyUI-MCP\Figur-einrichten.bat` (or *Bilder & Rezepte → Figuren → + LoRA-Datei …*); template: `ComfyUI-MCP\figuren\_beispiel\figur.json` |
 
-## Hinweise
+## Notes
 
-- Der API-Key steht nur in `Config\llama-swap\config.yaml` bzw. in der Umgebungsvariable – beides nicht einchecken.
-- Für Modelle und LoRAs gelten deren eigene Lizenzen.
+- The API key is only stored in `Config\llama-swap\config.yaml` and in the environment variable – never check in either of them.
+- Models and LoRAs are subject to their own licenses.
+- Third-party components and their licenses: [docs/third-party.md](docs/third-party.md) (German).
 
-## Lizenz
+## License
 
 [MIT](LICENSE)

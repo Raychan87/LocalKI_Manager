@@ -1,18 +1,29 @@
 # Local_KI_Manager – nur die selbst erstellten Dateien kommen ins Repo (Ordner auf dem PC: LokalKI).
 # Prinzip: zuerst ALLES ignorieren, dann gezielt freigeben (!).
 # Draußen bleiben: Tools\ (llama-swap.exe, llama.cpp, ComfyUI, ffmpeg), Data\ (Modelle, Strata-Daten, Bilder,
-# Logs, Downloads), Local_KI_Manager.exe, Handbuch.md, Stand.md.
+# Logs, Downloads), Local_KI_Manager.exe, AGENTS.md, CLAUDE.md und alle Doku in docs\ außer den
+# Installationsanleitungen und den Drittanbieter-Lizenzen.
 
 /*
+
+# ---- Agenten-Regeln bleiben lokal (zusätzlich zu /* ausdrücklich ausgeschlossen)
+/AGENTS.md
+/CLAUDE.md
 
 # ---- Wurzel
 !/.gitignore
 !/README.md
-!/Readme-install.md
+!/README.de.md
 !/LICENSE
 
-# ---- Bildschirmfotos für die README
+# ---- Doku: öffentlich nur Bildschirmfotos (docs\images), Installationsanleitung (EN/DE) und Lizenzhinweise;
+#      alle übrigen .md (Handbuch, Stand, ToDos, Archiv) bleiben privat
 !/docs/
+/docs/**/*.md
+/docs/archive/
+!/docs/install.md
+!/docs/install.de.md
+!/docs/third-party.md
 
 # ---- Manager (Quellcode des Tray-Programms)
 !/Manager/

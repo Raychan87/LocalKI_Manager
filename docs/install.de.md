@@ -1,5 +1,7 @@
 # Local KI Manager auf einem neuen PC einrichten
 
+[English](install.md) · **Deutsch**
+
 Grundidee: Ordner anlegen (aus GitHub oder als Kopie eines bestehenden PCs), `Local_KI_Manager.exe` starten – den Rest richtet der Manager ein. Alles ist portabel, nur Strata (optional) wird fest installiert.
 
 ```
@@ -83,8 +85,8 @@ Im Tray: Rechtsklick → **Mit Windows starten** und **Verknüpfung auf den Desk
 | Client | Einstellung |
 |---|---|
 | VS Code Copilot – Chat-Modelle | OpenAI-kompatibel, Base-URL `http://127.0.0.1:9292/v1`, Key `LLAMA_SWAP_KEY`, Modell-IDs aus `Config\llama-swap\config.yaml` |
-| VS Code – Bild-MCP | `mcp.json`-Eintrag aus `README.md` (Vorlage: `Config\VSCode\mcp.json.vorlage`) |
-| Copilot CLI – Bild-MCP | `%USERPROFILE%\.copilot\mcp-config.json`, Eintrag aus `README.md` |
+| VS Code – Bild-MCP | `mcp.json`-Eintrag aus der [README](../README.de.md#bild-mcp) (Vorlage: `Config\VSCode\mcp.json.vorlage`) |
+| Copilot CLI – Bild-MCP | `%USERPROFILE%\.copilot\mcp-config.json`, Eintrag aus der [README](../README.de.md#bild-mcp) |
 | Notebook | wie VS Code, aber `http://<PC-IP>:9292/v1` bzw. `http://<PC-IP>:9294/mcp`; `LLAMA_SWAP_KEY` auch dort setzen (derselbe Key wie auf dem PC) |
 | Local KI Chat | `Local_KI_Chat.exe` starten (auf dem PC auch Tray → „Chat öffnen“); beim ersten Start ⚙ Einstellungen: Server (`127.0.0.1` bzw. IP des PCs) und Key (oder `LLAMA_SWAP_KEY` gesetzt lassen). Auf dem Notebook genügt die exe allein |
 

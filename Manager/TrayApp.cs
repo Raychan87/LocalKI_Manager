@@ -534,7 +534,7 @@ internal sealed class TrayApp : ApplicationContext
             startetBis = DateTime.Now.AddSeconds(30);
         if (fehler == null)
             Hinweis($"{name} ist {(neu ? "installiert" : "aktualisiert")}."
-                    + (neu && w == Werkzeug.Strata ? " Modell einrichten: Readme-install, Schritt 3." : ""), ToolTipIcon.Info);
+                    + (neu && w == Werkzeug.Strata ? " Modell einrichten: docs\\install.de.md, Schritt 4." : ""), ToolTipIcon.Info);
         else
             MessageBox.Show($"{name}: {(neu ? "Die Installation" : "Das Update")} hat nicht geklappt.\n\n{fehler}",
                             "Local KI Manager", MessageBoxButtons.OK, MessageBoxIcon.Error);

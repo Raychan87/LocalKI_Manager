@@ -58,7 +58,7 @@ internal sealed class Updater : IDisposable
         Werkzeug.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – Pflicht, ca. 600 MB",
         Werkzeug.ComfyUI => "Bilder erzeugen, für den Bild-MCP – ca. 2 GB Download, entpackt ca. 6 GB",
         Werkzeug.Ffmpeg => "für animierte WEBM-Sticker – ca. 115 MB",
-        Werkzeug.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (Readme-install, Schritt 3)",
+        Werkzeug.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (docs\\install.de.md, Schritt 4)",
         _ => "",
     };
 
@@ -396,7 +396,7 @@ internal sealed class Updater : IDisposable
         Fortschritt = "Strata wird installiert (Konsolenfenster) …";
         int code = await SichtbarAsync("powershell.exe",
             "-NoProfile -ExecutionPolicy Bypass -Command \"irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex; " +
-            "Write-Host ''; Write-Host 'Fertig. Modell einrichten: siehe Readme-install.md, Schritt 3 (Datenordner Data\\Strata).'; Read-Host 'Enter schliesst das Fenster'\"",
+            "Write-Host ''; Write-Host 'Fertig. Modell einrichten: siehe docs\\install.de.md, Schritt 4 (Datenordner Data\\Strata).'; Read-Host 'Enter schliesst das Fenster'\"",
             Pfade.Root);
         Einrichtung.PfadAuffrischen();
         if (!Einrichtung.StrataDa()) throw new Exception($"Strata ist nach der Installation nicht zu finden (Code {code}).");
