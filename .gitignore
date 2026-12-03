@@ -33,12 +33,14 @@
 /Manager/.vs/
 /Manager/*.user
 
-# ---- Chat (Quellcode + Oberfläche; die exe kommt ins Release, Verläufe liegen in %APPDATA%\Local_KI_Chat)
+# ---- Chat (Quellcode: Core, Windows, Linux, Oberfläche ui; exe und .deb kommen ins Release,
+#      Verläufe liegen in %APPDATA%\Local_KI_Chat bzw. ~/.local/share/Local_KI_Chat)
 !/Chat/
-/Chat/bin/
-/Chat/obj/
-/Chat/.vs/
-/Chat/*.user
+/Chat/**/bin/
+/Chat/**/obj/
+/Chat/**/.vs/
+/Chat/**/*.user
+/Chat/Linux/deb/
 
 # ---- Translate (Quellcode: Core, Windows, Linux; exe und .deb kommen ins Release,
 #      Einstellungen liegen in %APPDATA%\Local_KI_Translate bzw. ~/.config/Local_KI_Translate)

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Local KI Chat – gemeinsamer Kern für Windows (WinForms + WebView2) und Linux (Avalonia + WebKitGTK):
+       Nachrichten der Oberfläche, llama-swap, Bild-MCP, Websuche, Verläufe, Galerie, Einstellungen.
+       Dazu die HTML/JS-Oberfläche aus ..\ui (eingebettet, beim Start entpackt). Hier nichts Windows- oder Linux-Spezifisches. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Local_KI_Chat.Core</AssemblyName>
+    <RootNamespace>Local_KI_Chat</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Local KI Chat</Product>
+    <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <!-- Die Klassen bleiben internal; die beiden Programme dürfen sie benutzen -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Local_KI_Chat" />
+    <InternalsVisibleTo Include="Local_KI_Chat.Linux" />
+  </ItemGroup>
+
+  <!-- Oberfläche als eingebettete Dateien (Windows: nach %LOCALAPPDATA%\Local_KI_Chat\ui entpackt, Linux: ~/.cache/Local_KI_Chat/ui) -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\ui\**\*" LogicalName="ui/%(RecursiveDir)%(Filename)%(Extension)" Link="ui\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

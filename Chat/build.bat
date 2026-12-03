@@ -1,8 +1,9 @@
 @echo off
 chcp 65001 >nul
-rem Baut Local_KI_Chat.exe (eigenstaendig, ohne installierte .NET-Laufzeit lauffaehig)
+rem Baut Local_KI_Chat.exe (Windows-Fassung aus Windows\, eigenstaendig, ohne installierte .NET-Laufzeit lauffaehig)
 rem und legt sie direkt in den LokalKI-Ordner. Braucht einmalig das .NET 10 SDK und Internet (NuGet).
 rem Die exe laeuft auch allein (z. B. auf dem Notebook): Einstellungen und Verlaeufe liegen in %APPDATA%\Local_KI_Chat.
+rem Die Linux-Fassung baut build.sh (auf Linux).
 setlocal
 cd /d "%~dp0"
 where dotnet >nul 2>nul || (
@@ -13,17 +14,17 @@ where dotnet >nul 2>nul || (
 echo Beende einen laufenden Local KI Chat ...
 taskkill /im Local_KI_Chat.exe /f >nul 2>nul
 echo Baue ...
-dotnet publish Local_KI_Chat.csproj -c Release -r win-x64 --self-contained true ^
+dotnet publish Windows\Local_KI_Chat.csproj -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true ^
   -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none ^
-  -o "%~dp0bin\publish"
+  -o "%~dp0Windows\bin\publish"
 if errorlevel 1 (
   echo.
   echo FEHLER beim Bauen. Bitte die Meldungen oben an Claude schicken.
   pause
   exit /b 1
 )
-copy /y "%~dp0bin\publish\Local_KI_Chat.exe" "%~dp0..\Local_KI_Chat.exe" >nul
+copy /y "%~dp0Windows\bin\publish\Local_KI_Chat.exe" "%~dp0..\Local_KI_Chat.exe" >nul
 echo.
 echo Fertig: %~dp0..\Local_KI_Chat.exe
 start "" "%~dp0..\Local_KI_Chat.exe"

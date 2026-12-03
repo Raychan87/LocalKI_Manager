@@ -1,0 +1,141 @@
+﻿using System.Diagnostics;
+using System.Text.Json.Nodes;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Local_KI_Chat;
+
+/// <summary>
+/// Fenster mit WebView2: die Oberfläche (ui\, HTML/JS) läuft unter https://app.local/, Chat-Bilder unter https://data.local/.
+/// Die Nachrichten der Oberfläche ({type:…}) verarbeitet <see cref="ChatController"/> im Kern; hier nur Fenster,
+/// WebView2, Dialoge und Zwischenablage.
+/// </summary>
+internal sealed class MainWindow : Form, IChatHost
+{
+    private readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1C, 0x1A, 0x22) };
+    private readonly Settings settings = Settings.Load();
+    private readonly ChatController controller;
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
+
+    public MainWindow()
+    {
+        controller = new ChatController(this, settings);
+        Text = "Local KI Chat";
+        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath); } catch { }
+        StartPosition = FormStartPosition.CenterScreen;
+        Size = new Size(Math.Max(800, settings.WindowWidth), Math.Max(600, settings.WindowHeight));
+        MinimumSize = new Size(760, 520);
+        BackColor = Color.FromArgb(0x1C, 0x1A, 0x22);
+        Controls.Add(web);
+        Load += async (_, _) => await StartAsync();
+        FormClosing += (_, _) =>
+        {
+            controller.CancelAll();
+            if (WindowState == FormWindowState.Normal) { settings.WindowWidth = Width; settings.WindowHeight = Height; }
+            try { settings.Save(); } catch { }
+        };
+        timer.Tick += async (_, _) => await controller.TickAsync();
+    }
+
+    // ------------------------------------------------------------------ Start
+
+    private async Task StartAsync()
+    {
+        string local = Settings.LocalFolder;
+        string ui = Path.Combine(local, "ui");
+        try
+        {
+            ChatController.ExtractUi(ui);
+            Directory.CreateDirectory(Settings.Folder);
+            Directory.CreateDirectory(Settings.DataFolder);
+            CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(local, "WebView2"));
+            await web.EnsureCoreWebView2Async(environment);
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            MessageBox.Show("Für den Chat wird die Microsoft Edge WebView2-Laufzeit benötigt (bei Windows 11 normalerweise vorhanden).\n\n" +
+                            "Download: https://developer.microsoft.com/microsoft-edge/webview2/", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Close();
+            return;
+        }
+        CoreWebView2 w = web.CoreWebView2;
+        w.SetVirtualHostNameToFolderMapping("app.local", ui, CoreWebView2HostResourceAccessKind.Deny);
+        w.SetVirtualHostNameToFolderMapping("data.local", Settings.DataFolder, CoreWebView2HostResourceAccessKind.Allow);
+        w.Settings.AreDevToolsEnabled = Debugger.IsAttached;
+        w.Settings.IsStatusBarEnabled = false;
+        w.Settings.AreDefaultContextMenusEnabled = true;   // Text kopieren/einfügen; Bilder haben ein eigenes Menü
+        w.Settings.IsZoomControlEnabled = true;
+        w.WebMessageReceived += async (_, e) => await controller.HandleMessageAsync(e.WebMessageAsJson);
+        // Links nie im Fenster öffnen, sondern im Standard-Browser
+        w.NewWindowRequested += (_, e) => { e.Handled = true; ChatController.OpenInBrowser(e.Uri); };
+        w.NavigationStarting += (_, e) =>
+        {
+            if (!e.Uri.StartsWith("https://app.local/", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; ChatController.OpenInBrowser(e.Uri); }
+        };
+        w.Navigate("https://app.local/index.html");
+        timer.Start();
+    }
+
+    // ------------------------------------------------------------------ IChatHost
+
+    public void Post(JsonObject o)
+    {
+        if (IsDisposed || web.CoreWebView2 == null) return;
+        if (InvokeRequired) { BeginInvoke(() => Post(o)); return; }
+        try { web.CoreWebView2.PostWebMessageAsJson(o.ToJsonString()); } catch { }
+    }
+
+    public Task<string?> AskSaveFileAsync(string title, string fileName, string extension)
+    {
+        using var d = new SaveFileDialog
+        {
+            Title = title,
+            FileName = fileName,
+            Filter = $"Bild (*{extension})|*{extension}|Alle Dateien (*.*)|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+        };
+        return Task.FromResult(d.ShowDialog(this) == DialogResult.OK ? d.FileName : null);
+    }
+
+    public Task CopyTextAsync(string text)
+    {
+        Clipboard.SetText(text);
+        return Task.CompletedTask;
+    }
+
+    public Task CopyImageAsync(string path)
+    {
+        using Image image = Image.FromFile(path);
+        Clipboard.SetImage(new Bitmap(image));
+        return Task.CompletedTask;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { timer.Dispose(); controller.Dispose(); }
+        base.Dispose(disposing);
+    }
+
+    // ------------------------------------------------------------------ Dunkle Titelleiste
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    /// <summary>Titelleiste dunkel (Windows 10/11) und in den Farben des Chats (Windows 11).</summary>
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        try
+        {
+            int on = 1;
+            DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));          // DWMWA_USE_IMMERSIVE_DARK_MODE
+            int background = 0x00221A1C;                                    // #1C1A22 als COLORREF (0x00BBGGRR)
+            int text = 0x00EDE6E8;                                          // #E8E6ED
+            int border = 0x0045353A;                                        // #3A3545 (Linienfarbe)
+            DwmSetWindowAttribute(Handle, 35, ref background, sizeof(int)); // DWMWA_CAPTION_COLOR (ab Windows 11)
+            DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));       // DWMWA_TEXT_COLOR
+            DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));     // DWMWA_BORDER_COLOR
+        }
+        catch { }
+    }
+}

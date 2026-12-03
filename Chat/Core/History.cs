@@ -63,7 +63,7 @@ internal sealed class Conversation
 /// <summary>Unterhaltungen in %APPDATA%\Local_KI_Chat\chats\&lt;id&gt;.json, Bilder/Anhänge in chats\&lt;id&gt;\.</summary>
 internal static class History
 {
-    public static string ChatsFolder => Path.Combine(Settings.Folder, "chats");
+    public static string ChatsFolder => Path.Combine(Settings.DataFolder, "chats");
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = false, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     public static string FilesFolder(string id) => Path.Combine(ChatsFolder, id);

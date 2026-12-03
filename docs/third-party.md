@@ -3,6 +3,67 @@
 Die eigenen Programme stehen unter der MIT-Lizenz des Repos (`LICENSE`). Hier stehen die eingebundenen Komponenten
 anderer Anbieter und ihre Lizenzen, je Programm.
 
+## Local KI Chat
+
+### Oberfläche (Windows und Linux)
+
+Die HTML-Oberfläche (`Chat/ui`) bringt folgende Bibliotheken mit (in `Chat/ui/lib`). Ihre Lizenztexte liegen jeweils als
+`LICENSE.txt` daneben; sie werden mit der Oberfläche in das Programm eingebettet und beim Start mit entpackt.
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **marked** 18.3.0 | Markdown → HTML | MIT, © MarkedJS, © Christopher Jeffrey; Markdown © John Gruber (BSD-3-Clause) | https://github.com/markedjs/marked |
+| **DOMPurify** 3.5.0 | HTML der Antworten bereinigen | Apache-2.0 **oder** MPL-2.0 – hier genutzt unter der **Apache-2.0**, © Cure53 und Mitwirkende | https://github.com/cure53/DOMPurify |
+| **highlight.js** 11.12.0 mit Stil „GitHub Dark“ | Farben in Codeblöcken | BSD-3-Clause, © Ivan Sagalaev, Josh Goebel und Mitwirkende | https://github.com/highlightjs/highlight.js |
+| **mermaid** 12.4.0 | Diagramme aus ```` ```mermaid ````-Blöcken | MIT, © Knut Sveidqvist; bündelt weitere Bibliotheken (u. a. d3, ISC-Lizenz) | https://github.com/mermaid-js/mermaid |
+
+### Windows-Fassung
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **Microsoft.Web.WebView2** 1.0.4370.26 | Webansicht (WebView2-SDK; die WebView2-Laufzeit selbst gehört zu Windows/Edge und wird nicht mitgeliefert) | BSD-3-Clause, © Microsoft Corporation (Text unten) | https://www.nuget.org/packages/Microsoft.Web.WebView2 |
+
+```
+Copyright (C) Microsoft Corporation. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * The name of Microsoft Corporation, or the names of its contributors
+may not be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Linux-Fassung
+
+Nur in der Linux-Fassung (`Chat/Linux`, Paket `local-ki-chat`) eingebunden, per NuGet beim Bauen. Dazu kommen dieselben
+Avalonia-Komponenten wie bei Local KI Translate (siehe dort, Abschnitt „Oberfläche der Linux-Fassung“).
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **Avalonia.Controls.WebView** 12.1.2 | Webansicht für die Chat-Oberfläche (unter Linux mit WebKitGTK des Systems) | MIT, © The AvaloniaUI Project | https://github.com/AvaloniaUI/Avalonia |
+
+WebKitGTK selbst wird nicht mitgeliefert, sondern als Systempaket installiert (`libwebkit2gtk-4.1-0`).
+
 ## Local KI Translate
 
 Für die Rōmaji-Umschrift sind folgende Komponenten eingebunden (per NuGet beim Bauen, das Wörterbuch eingebettet in
@@ -18,7 +79,7 @@ liegt sie in `/opt/local-ki-translate`):
 ### LGPL-Hinweis zu LibNMeCab
 
 LibNMeCab wird unverändert als eigene Bibliothek genutzt. Der vollständige Quellcode von Local KI Translate liegt im
-Ordner `Translate\` dieses Repos; mit `Translate\Windows\build.bat` (Windows) bzw. `Translate/Linux/build.sh` (Linux)
+Ordner `Translate\` dieses Repos; mit `Translate\build.bat` (Windows) bzw. `Translate/build.sh` (Linux)
 lässt sich das Programm mit einer eigenen oder geänderten Version von LibNMeCab neu bauen (Paketversion in
 `Translate\Core\Local_KI_Translate.Core.csproj` ändern bzw. eigenes Paket einbinden). Unter Linux liegt LibNMeCab
 als eigene Datei `LibNMeCab.dll` in `/opt/local-ki-translate` und lässt sich dort auch direkt austauschen.

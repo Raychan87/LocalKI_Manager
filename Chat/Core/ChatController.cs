@@ -1,103 +1,89 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Reflection;
-using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace Local_KI_Chat;
 
-/// <summary>
-/// Fenster mit WebView2: die Oberfläche (ui\, HTML/JS) läuft unter https://app.local/, Chat-Bilder unter https://data.local/.
-/// Alle Netzwerkzugriffe (llama-swap, Bild-MCP, Web) und Dateien macht C#; die Oberfläche schickt Nachrichten {type:…}.
-/// </summary>
-internal sealed class MainWindow : Form
+/// <summary>Was das Fenster des jeweiligen Systems für den Chat bereitstellt (Windows: WebView2/WinForms, Linux: Avalonia).</summary>
+internal interface IChatHost
 {
-    private readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1C, 0x1A, 0x22) };
-    private readonly Settings settings = Settings.Load();
+    /// <summary>Nachricht an die Oberfläche schicken. Darf aus jedem Thread kommen.</summary>
+    void Post(JsonObject message);
+
+    /// <summary>„Speichern unter“-Dialog; null = abgebrochen.</summary>
+    Task<string?> AskSaveFileAsync(string title, string fileName, string extension);
+
+    Task CopyTextAsync(string text);
+
+    Task CopyImageAsync(string path);
+}
+
+/// <summary>
+/// Der Chat ohne Fenster: verarbeitet die Nachrichten der Oberfläche ({type:…}), spricht mit llama-swap, Bild-MCP und Web
+/// und verwaltet Verläufe und Galerie. Aufrufe kommen aus dem UI-Thread (Nachrichten, <see cref="TickAsync"/>).
+/// </summary>
+internal sealed class ChatController : IDisposable
+{
+    /// <summary>Adresse der Chat-Bilder in Nachrichten an die Oberfläche (Linux ersetzt sie beim Senden, siehe dort).</summary>
+    public const string DataUrlPrefix = "https://data.local/";
+
+    private readonly IChatHost host;
+    private readonly Settings settings;
     private readonly LlmClient llm = new();
     private readonly McpClient mcp = new();
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
     private List<ModelInfo> models = new();
     private Conversation? chat;
     private CancellationTokenSource? running;
     private CancellationTokenSource? imageRunning;
     private bool ready;
 
-    private static string ImagesFolder => Path.Combine(Settings.Folder, "images");
+    private static string ImagesFolder => Path.Combine(Settings.DataFolder, "images");
     private static string GalleryFile => Path.Combine(ImagesFolder, "gallery.json");
 
-    public MainWindow()
+    public ChatController(IChatHost host, Settings settings)
     {
-        Text = "Local KI Chat";
-        try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath); } catch { }
-        StartPosition = FormStartPosition.CenterScreen;
-        Size = new Size(Math.Max(800, settings.WindowWidth), Math.Max(600, settings.WindowHeight));
-        MinimumSize = new Size(760, 520);
-        BackColor = Color.FromArgb(0x1C, 0x1A, 0x22);
-        Controls.Add(web);
-        Load += async (_, _) => await StartAsync();
-        FormClosing += (_, _) =>
-        {
-            running?.Cancel();
-            imageRunning?.Cancel();
-            if (WindowState == FormWindowState.Normal) { settings.WindowWidth = Width; settings.WindowHeight = Height; }
-            try { settings.Save(); } catch { }
-        };
-        timer.Tick += async (_, _) => await StatusAsync();
+        this.host = host;
+        this.settings = settings;
     }
 
-    // ------------------------------------------------------------------ Start
+    private void Post(JsonObject o) => host.Post(o);
 
-    private async Task StartAsync()
+    /// <summary>Laufende Antwort und Bild-Auftrag abbrechen (beim Schließen des Fensters).</summary>
+    public void CancelAll()
     {
-        string local = Settings.LocalFolder;
-        string ui = Path.Combine(local, "ui");
-        try
-        {
-            ExtractUi(ui);
-            Directory.CreateDirectory(Settings.Folder);
-            CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(null, Path.Combine(local, "WebView2"));
-            await web.EnsureCoreWebView2Async(environment);
-        }
-        catch (WebView2RuntimeNotFoundException)
-        {
-            MessageBox.Show("Für den Chat wird die Microsoft Edge WebView2-Laufzeit benötigt (bei Windows 11 normalerweise vorhanden).\n\n" +
-                            "Download: https://developer.microsoft.com/microsoft-edge/webview2/", Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            Close();
-            return;
-        }
-        CoreWebView2 w = web.CoreWebView2;
-        w.SetVirtualHostNameToFolderMapping("app.local", ui, CoreWebView2HostResourceAccessKind.Deny);
-        w.SetVirtualHostNameToFolderMapping("data.local", Settings.Folder, CoreWebView2HostResourceAccessKind.Allow);
-        w.Settings.AreDevToolsEnabled = Debugger.IsAttached;
-        w.Settings.IsStatusBarEnabled = false;
-        w.Settings.AreDefaultContextMenusEnabled = true;   // Text kopieren/einfügen; Bilder haben ein eigenes Menü
-        w.Settings.IsZoomControlEnabled = true;
-        w.WebMessageReceived += async (_, e) => await HandleMessageAsync(e.WebMessageAsJson);
-        // Links nie im Fenster öffnen, sondern im Standard-Browser
-        w.NewWindowRequested += (_, e) => { e.Handled = true; OpenInBrowser(e.Uri); };
-        w.NavigationStarting += (_, e) =>
-        {
-            if (!e.Uri.StartsWith("https://app.local/", StringComparison.OrdinalIgnoreCase)) { e.Cancel = true; OpenInBrowser(e.Uri); }
-        };
-        w.Navigate("https://app.local/index.html");
+        running?.Cancel();
+        imageRunning?.Cancel();
     }
 
-    /// <summary>Eingebettete Oberfläche (ui\…) bei jedem Start frisch entpacken – so passt sie immer zur exe.</summary>
-    private static void ExtractUi(string target)
+    public void Dispose()
     {
-        Assembly a = Assembly.GetExecutingAssembly();
+        llm.Dispose();
+        mcp.Dispose();
+    }
+
+    /// <summary>Eingebettete Oberfläche (ui\…) bei jedem Start frisch entpacken – so passt sie immer zum Programm.</summary>
+    public static void ExtractUi(string target)
+    {
+        Assembly a = typeof(ChatController).Assembly;
         if (Directory.Exists(target)) Directory.Delete(target, true);
         foreach (string name in a.GetManifestResourceNames().Where(n => n.StartsWith("ui/", StringComparison.Ordinal)))
         {
-            string file = Path.Combine(target, name[3..].Replace('/', Path.DirectorySeparatorChar));
+            // Unterordner stehen im Ressourcennamen je nach Build-System mit / oder \
+            string file = Path.Combine(target, name[3..].Replace('\\', '/').Replace('/', Path.DirectorySeparatorChar));
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             using Stream s = a.GetManifestResourceStream(name)!;
             using FileStream f = File.Create(file);
             s.CopyTo(f);
         }
     }
+
+    public static void OpenInBrowser(string url)
+    {
+        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
+    }
+
+    // ------------------------------------------------------------------ Verbindung
 
     private bool llmOk;
     private bool connecting;
@@ -109,7 +95,7 @@ internal sealed class MainWindow : Form
         connecting = true;
         try { await ConnectInnerAsync(); }
         finally { connecting = false; }
-        await StatusAsync();
+        await TickAsync();
     }
 
     private async Task ConnectInnerAsync()
@@ -139,7 +125,7 @@ internal sealed class MainWindow : Form
         });
     }
 
-    private static string ErrorText(Exception ex) => ex switch
+    public static string ErrorText(Exception ex) => ex switch
     {
         HttpRequestException h when h.InnerException is System.Net.Sockets.SocketException => "nicht erreichbar (läuft der Local KI Manager? Firewall?)",
         TaskCanceledException => "keine Antwort (Zeitüberschreitung)",
@@ -149,11 +135,11 @@ internal sealed class MainWindow : Form
     private DateTime nextLlmAttempt = DateTime.MinValue;
 
     /// <summary>
-    /// Alle 3 s: geladene Modelle abfragen – und dabei selbst wieder verbinden: war llama-swap nicht erreichbar
-    /// (z. B. Chat vor dem Manager gestartet) und antwortet jetzt, alles neu laden; fehlt nur der Bild-MCP
-    /// (startet etwas nach llama-swap), alle 10 s erneut versuchen.
+    /// Alle 3 s vom Fenster aufgerufen: geladene Modelle abfragen – und dabei selbst wieder verbinden: war llama-swap
+    /// nicht erreichbar (z. B. Chat vor dem Manager gestartet) und antwortet jetzt, alles neu laden; fehlt nur der
+    /// Bild-MCP (startet etwas nach llama-swap), alle 10 s erneut versuchen.
     /// </summary>
-    private async Task StatusAsync()
+    public async Task TickAsync()
     {
         if (!ready || connecting) return;
         try
@@ -184,14 +170,7 @@ internal sealed class MainWindow : Form
 
     // ------------------------------------------------------------------ Nachrichten der Oberfläche
 
-    private void Post(JsonObject o)
-    {
-        if (IsDisposed || web.CoreWebView2 == null) return;
-        if (InvokeRequired) { BeginInvoke(() => Post(o)); return; }
-        try { web.CoreWebView2.PostWebMessageAsJson(o.ToJsonString()); } catch { }
-    }
-
-    private async Task HandleMessageAsync(string json)
+    public async Task HandleMessageAsync(string json)
     {
         JsonNode? m;
         try { m = JsonNode.Parse(json); } catch { return; }
@@ -216,7 +195,6 @@ internal sealed class MainWindow : Form
                     PostChatList();
                     NewChat();
                     PostGallery();
-                    timer.Start();
                     await ConnectAsync();
                     break;
                 case "saveSettings":
@@ -270,9 +248,9 @@ internal sealed class MainWindow : Form
                 case "stop": running?.Cancel(); break;
                 case "deleteMessage": DeleteMessage(m!["index"]!.GetValue<int>()); break;
                 case "saveImage": await SaveImageAsync(m!["url"]!.GetValue<string>(), m["original"]?.GetValue<string>()); break;
-                case "copyImage": CopyImage(m!["url"]!.GetValue<string>()); break;
+                case "copyImage": await CopyImageAsync(m!["url"]!.GetValue<string>()); break;
                 case "imageAsAttachment": ImageAsAttachment(m!["url"]!.GetValue<string>(), m["target"]?.GetValue<string>() ?? "chat"); break;
-                case "copyText": Clipboard.SetText(m!["text"]?.GetValue<string>() ?? " "); break;
+                case "copyText": await host.CopyTextAsync(m!["text"]?.GetValue<string>() ?? " "); break;
                 case "link": OpenInBrowser(m!["url"]!.GetValue<string>()); break;
                 case "imageTool": await RunImageToolAsync(m!); break;
                 case "imageStop": imageRunning?.Cancel(); break;
@@ -398,7 +376,7 @@ internal sealed class MainWindow : Form
             foreach (string? file in x.Images.Select(b => b.RelativePath).Concat(x.Attachments.Select(a => a.RelativePath)))
             {
                 if (file == null) continue;
-                try { File.Delete(Path.Combine(Settings.Folder, file)); } catch { }
+                try { File.Delete(Path.Combine(Settings.DataFolder, file)); } catch { }
             }
         }
         History.Save(chat);
@@ -409,13 +387,14 @@ internal sealed class MainWindow : Form
     // ------------------------------------------------------------------ Bilder: speichern, kopieren, anhängen
 
     /// <summary>https://data.local/… → Datei im Datenordner (ohne Ausbruch aus dem Ordner).</summary>
-    private static string? LocalPath(string url)
+    public static string? LocalPath(string url)
     {
-        const string prefix = "https://data.local/";
-        if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
-        string rel = Uri.UnescapeDataString(url[prefix.Length..].Split('?')[0]).Replace('/', Path.DirectorySeparatorChar);
-        string full = Path.GetFullPath(Path.Combine(Settings.Folder, rel));
-        return full.StartsWith(Path.GetFullPath(Settings.Folder), StringComparison.OrdinalIgnoreCase) && File.Exists(full) ? full : null;
+        if (!url.StartsWith(DataUrlPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+        string rel = Uri.UnescapeDataString(url[DataUrlPrefix.Length..].Split('?')[0]).Replace('/', Path.DirectorySeparatorChar);
+        string root = Path.GetFullPath(Settings.DataFolder);
+        string full = Path.GetFullPath(Path.Combine(root, rel));
+        StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return full.StartsWith(root, cmp) && File.Exists(full) ? full : null;
     }
 
     private async Task SaveImageAsync(string url, string? original)
@@ -423,32 +402,26 @@ internal sealed class MainWindow : Form
         string? path = LocalPath(url);
         if (path == null) return;
         string extension = Path.GetExtension(original ?? path);
-        using var d = new SaveFileDialog
-        {
-            Title = "Bild speichern unter",
-            FileName = Path.GetFileName(original != null ? Uri.UnescapeDataString(original.Split('?')[0].Split('/')[^1]) : path),
-            Filter = $"Bild (*{extension})|*{extension}|Alle Dateien (*.*)|*.*",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
-        };
-        if (d.ShowDialog(this) != DialogResult.OK) return;
+        string name = Path.GetFileName(original != null ? Uri.UnescapeDataString(original.Split('?')[0].Split('/')[^1]) : path);
+        string? target = await host.AskSaveFileAsync("Bild speichern unter", name, extension);
+        if (target == null) return;
         if (original != null)
         {
             try
             {
                 // volle Größe vom Bild-MCP (die Vorschau im Chat ist ggf. verkleinert)
-                await File.WriteAllBytesAsync(d.FileName, await mcp.DownloadAsync(original, CancellationToken.None));
+                await File.WriteAllBytesAsync(target, await mcp.DownloadAsync(original, CancellationToken.None));
                 return;
             }
             catch (Exception ex) { Post(ChatRunner.Notice("Original nicht geladen (" + ex.Message + ") – gespeichert wird die Vorschau.")); }
         }
-        File.Copy(path, d.FileName, true);
+        File.Copy(path, target, true);
     }
 
-    private void CopyImage(string url)
+    private async Task CopyImageAsync(string url)
     {
         if (LocalPath(url) is not string p) return;
-        using Image image = Image.FromFile(p);
-        Clipboard.SetImage(new Bitmap(image));
+        await host.CopyImageAsync(p);
         Post(ChatRunner.Notice("Bild kopiert."));
     }
 
@@ -462,12 +435,6 @@ internal sealed class MainWindow : Form
             ["mime"] = extension switch { ".jpg" or ".jpeg" => "image/jpeg", ".gif" => "image/gif", ".webp" => "image/webp", _ => "image/png" },
             ["data"] = Convert.ToBase64String(File.ReadAllBytes(p)),
         });
-    }
-
-    private static void OpenInBrowser(string url)
-    {
-        if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
-        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch { }
     }
 
     // ------------------------------------------------------------------ Reiter "Bilder": Bild-MCP direkt
@@ -528,34 +495,5 @@ internal sealed class MainWindow : Form
         File.WriteAllText(GalleryFile, g.ToJsonString());
         if (LocalPath(url) is string p) try { File.Delete(p); } catch { }
         PostGallery();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) { timer.Dispose(); llm.Dispose(); mcp.Dispose(); }
-        base.Dispose(disposing);
-    }
-
-    // ------------------------------------------------------------------ Dunkle Titelleiste
-
-    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-
-    /// <summary>Titelleiste dunkel (Windows 10/11) und in den Farben des Chats (Windows 11).</summary>
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        try
-        {
-            int on = 1;
-            DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));          // DWMWA_USE_IMMERSIVE_DARK_MODE
-            int background = 0x00221A1C;                                    // #1C1A22 als COLORREF (0x00BBGGRR)
-            int text = 0x00EDE6E8;                                          // #E8E6ED
-            int border = 0x0045353A;                                        // #3A3545 (Linienfarbe)
-            DwmSetWindowAttribute(Handle, 35, ref background, sizeof(int)); // DWMWA_CAPTION_COLOR (ab Windows 11)
-            DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));       // DWMWA_TEXT_COLOR
-            DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));     // DWMWA_BORDER_COLOR
-        }
-        catch { }
     }
 }

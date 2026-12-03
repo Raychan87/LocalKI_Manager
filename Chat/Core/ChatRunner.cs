@@ -41,12 +41,12 @@ internal sealed class ChatRunner
     {
         var n = new Message { Role = "user", Text = text };
         string folder = Path.Combine("chats", chat.Id, "attachments");
-        Directory.CreateDirectory(Path.Combine(Settings.Folder, folder));
+        Directory.CreateDirectory(Path.Combine(Settings.DataFolder, folder));
         foreach (NewAttachment a in attachments)
         {
             string safe = string.Concat(a.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
             string rel = Path.Combine(folder, Guid.NewGuid().ToString("N")[..8] + "_" + safe);
-            await File.WriteAllBytesAsync(Path.Combine(Settings.Folder, rel), a.Data, ct);
+            await File.WriteAllBytesAsync(Path.Combine(Settings.DataFolder, rel), a.Data, ct);
             var attachment = new Attachment { Name = a.Name, RelativePath = rel, Mime = a.Mime };
             if (a.Mime.StartsWith("image/"))
             {
@@ -187,7 +187,7 @@ internal sealed class ChatRunner
     {
         var list = new List<ChatImage>();
         if (e.Images.Count == 0) return list;
-        Directory.CreateDirectory(Path.Combine(Settings.Folder, relativeFolder));
+        Directory.CreateDirectory(Path.Combine(Settings.DataFolder, relativeFolder));
         // Downloads in derselben Reihenfolge wie die Bilder, ohne Zusatzformate (webp/ico/emoji) bevorzugt
         var originals = e.Downloads.Where(u => u.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || u.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
                                                || u.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -195,7 +195,7 @@ internal sealed class ChatRunner
         {
             string extension = e.Images[i].Mime switch { "image/gif" => ".gif", "image/jpeg" => ".jpg", "image/webp" => ".webp", _ => ".png" };
             string rel = Path.Combine(relativeFolder, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "_" + i + extension);
-            File.WriteAllBytes(Path.Combine(Settings.Folder, rel), e.Images[i].Data);
+            File.WriteAllBytes(Path.Combine(Settings.DataFolder, rel), e.Images[i].Data);
             list.Add(new ChatImage { RelativePath = rel, Original = i < originals.Count ? originals[i] : null });
         }
         return list;
@@ -256,7 +256,7 @@ internal sealed class ChatRunner
         var images = new List<string>();
         foreach (Attachment a in n.Attachments)
         {
-            string path = Path.Combine(Settings.Folder, a.RelativePath ?? "");
+            string path = Path.Combine(Settings.DataFolder, a.RelativePath ?? "");
             if (a.Kind == "image")
             {
                 text.Append($"\n\n[Bild angehängt: {a.Name}" + (a.Upload != null ? $" – für Bild-Werkzeuge: bild=\"{a.Upload}\"" : "") + "]");

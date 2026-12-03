@@ -2,7 +2,7 @@
 
   <!-- Local KI Translate für Linux (Ubuntu/Debian, X11 und Wayland): Avalonia-Oberfläche auf dem gemeinsamen Kern ..\Core.
        Stufe 1: Hauptfenster, Einstellungen, Tray, Übersetzen, Rōmaji, Hell/Dunkel (siehe docs\todo\linux.md).
-       Bauen und Paket (.deb): build.sh auf einem Linux-Rechner. -->
+       Bauen und Paket (.deb): ..\build.sh auf einem Linux-Rechner. -->
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>

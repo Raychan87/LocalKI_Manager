@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Local KI Chat für Linux (Ubuntu/Debian): Avalonia-Fenster mit Webansicht (WebKitGTK) für die HTML-Oberfläche ..\ui,
+       Nachrichten, Netzwerk und Werkzeuge im gemeinsamen Kern ..\Core (siehe docs\todo\linux.md).
+       Bauen und Paket (.deb): ..\build.sh auf einem Linux-Rechner. -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Local_KI_Chat.Linux</AssemblyName>
+    <RootNamespace>Local_KI_Chat</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Local KI Chat</Product>
+    <AssemblyTitle>Local KI Chat</AssemblyTitle>
+    <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Local_KI_Chat.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Avalonia und Avalonia.Controls.WebView (MIT, Lizenzen: docs\third-party.md) -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+</Project>

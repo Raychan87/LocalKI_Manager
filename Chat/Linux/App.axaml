@@ -1,0 +1,13 @@
+<!-- Der Chat ist (wie unter Windows) dunkel; Hell/Dunkel kommt später für beide Fassungen (docs\todo\chat.md). -->
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Local_KI_Chat.App"
+             RequestedThemeVariant="Dark">
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#A66BFF" RegionColor="#1C1A22" BaseHigh="#E8E6ED" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+  </Application.Styles>
+</Application>

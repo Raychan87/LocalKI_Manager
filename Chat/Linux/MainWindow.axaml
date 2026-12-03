@@ -1,0 +1,15 @@
+<!-- Fenster mit Webansicht für die Chat-Oberfläche (HTML/JS aus ..\ui). -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Local_KI_Chat.MainWindow"
+        Title="Local KI Chat"
+        Icon="/Assets/local-ki-chat.png"
+        Width="1200" Height="820" MinWidth="760" MinHeight="520"
+        WindowStartupLocation="CenterScreen"
+        Background="#1C1A22">
+  <Grid>
+    <NativeWebView x:Name="web" Background="#1C1A22" />
+    <TextBlock x:Name="errorLabel" IsVisible="False" Margin="32" TextWrapping="Wrap" FontSize="15"
+               VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#E8E6ED" />
+  </Grid>
+</Window>

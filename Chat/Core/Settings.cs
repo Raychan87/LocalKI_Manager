@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -6,16 +5,38 @@ using System.Text.Json.Serialization;
 namespace Local_KI_Chat;
 
 /// <summary>
-/// Einstellungen in %APPDATA%\Local_KI_Chat\settings.json. Der API-Key liegt dort nur mit Windows-DPAPI
-/// verschlüsselt (lesbar nur für diesen Windows-Benutzer); ohne gespeicherten Key gilt LLAMA_SWAP_KEY.
+/// Schützt den API-Key in settings.json. Jedes Programm setzt seine Fassung in <see cref="Settings.KeyProtector"/>
+/// (Windows: DPAPI, lesbar nur für diesen Windows-Benutzer; Linux: Datei nur für den eigenen Benutzer lesbar).
+/// </summary>
+internal interface IKeyProtector
+{
+    string Protect(string key);
+    string Unprotect(string stored);
+}
+
+/// <summary>
+/// Einstellungen in settings.json, Verläufe und Bilder im Datenordner.
+/// Windows: beides in %APPDATA%\Local_KI_Chat. Linux: Einstellungen in ~/.config/Local_KI_Chat,
+/// Daten in ~/.local/share/Local_KI_Chat. Der API-Key liegt nur über <see cref="KeyProtector"/> geschützt
+/// in settings.json; ohne gespeicherten Key gilt LLAMA_SWAP_KEY.
 /// </summary>
 internal sealed class Settings
 {
-    /// <summary>Datenordner (Einstellungen, Verläufe, Bilder); mit --data &lt;Ordner&gt; abweichend (z. B. Demo/Test).</summary>
+    /// <summary>Ordner der Einstellungen; mit --data &lt;Ordner&gt; abweichend (z. B. Demo/Test).</summary>
     public static string Folder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Local_KI_Chat");
 
-    /// <summary>Ordner für Oberfläche und WebView2-Cache; bei --data darin, sonst %LOCALAPPDATA%\Local_KI_Chat.</summary>
+    /// <summary>
+    /// Datenordner (Verläufe, Anhänge, Bilder). Windows: gleich <see cref="Folder"/>;
+    /// Linux: ~/.local/share/Local_KI_Chat (vom Linux-Programm gesetzt); mit --data gleich <see cref="Folder"/>.
+    /// </summary>
+    public static string DataFolder { get; set; } = Folder;
+
+    /// <summary>Ordner für Oberfläche und Browser-Cache; bei --data darin, sonst %LOCALAPPDATA%\Local_KI_Chat (Linux: ~/.cache/Local_KI_Chat).</summary>
     public static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Local_KI_Chat");
+
+    /// <summary>Schutz für den API-Key; vom Programm vor dem ersten Zugriff auf <see cref="Key"/> gesetzt.</summary>
+    public static IKeyProtector? KeyProtector { get; set; }
+
     private static string FilePath => Path.Combine(Folder, "settings.json");
 
     public const string DefaultSystemPrompt =
@@ -42,9 +63,9 @@ internal sealed class Settings
     {
         get
         {
-            if (EncryptedKey != null)
+            if (EncryptedKey != null && KeyProtector != null)
             {
-                try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(EncryptedKey), null, DataProtectionScope.CurrentUser)); }
+                try { return KeyProtector.Unprotect(EncryptedKey); }
                 catch { }
             }
             return (Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY")
@@ -53,7 +74,7 @@ internal sealed class Settings
         set
         {
             EncryptedKey = string.IsNullOrWhiteSpace(value) ? null
-                : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value.Trim()), null, DataProtectionScope.CurrentUser));
+                : (KeyProtector ?? throw new InvalidOperationException("Settings.KeyProtector fehlt")).Protect(value.Trim());
         }
     }
 
@@ -74,7 +95,20 @@ internal sealed class Settings
 
     public void Save()
     {
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+        string json = JsonSerializer.Serialize(this, Options);
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(FilePath, json);
+            return;
+        }
+        // Linux: Ordner und Datei nur für den eigenen Benutzer (der API-Key steht darin)
+        Directory.CreateDirectory(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.Create, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+        };
+        using (var writer = new StreamWriter(FilePath, new UTF8Encoding(false), options)) writer.Write(json);
+        File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);   // falls die Datei schon da war
     }
 }

@@ -1,11 +1,29 @@
 "use strict";
-// Local KI Chat – Oberfläche. Netzwerk/Dateien macht C# (chrome.webview), hier nur Anzeige und Bedienung.
+// Local KI Chat – Oberfläche. Netzwerk/Dateien macht C# (Windows: WebView2, Linux: Avalonia WebView), hier nur Anzeige und Bedienung.
 // Namen, die vom Bild-MCP kommen (Parameter image, recipe, style …, Werkzeuge list_recipes …), sind englisch;
 // angezeigt werden sie deutsch (TOOL_LABELS, AREA_LABELS, FIELD_LABELS). Die Textfelder seiner Antwort („Rezept:“ …) sind deutsch.
 
 const $ = (s, w = document) => w.querySelector(s);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const post = (o) => window.chrome.webview.postMessage(o);
+// Brücke zu C#. Windows (WebView2): chrome.webview. Linux (Avalonia WebView mit WebKitGTK, Adresse mit ?host=avalonia):
+// invokeCSharpAction schickt Text an C#, Antworten kommen über window.lkReceive(…). invokeCSharpAction steht erst nach
+// dem Laden bereit – bis dahin warten die Nachrichten in einer Schlange.
+const bridge = (() => {
+  if (new URLSearchParams(location.search).get("host") !== "avalonia") return {
+    post: (o) => window.chrome.webview.postMessage(o),
+    listen: (f) => window.chrome.webview.addEventListener("message", (e) => f(e.data)),
+  };
+  const queue = [];
+  const flush = () => {
+    if (typeof window.invokeCSharpAction !== "function") { setTimeout(flush, 50); return; }
+    while (queue.length) window.invokeCSharpAction(JSON.stringify(queue.shift()));
+  };
+  return {
+    post: (o) => { queue.push(o); if (queue.length === 1) flush(); },
+    listen: (f) => { window.lkReceive = f; },
+  };
+})();
+const post = (o) => bridge.post(o);
 
 const state = {
   models: [], tools: [], chatId: null, busy: false, attachments: [], settings: {},
@@ -734,8 +752,7 @@ function showGallery(list) {
 
 // ------------------------------------------------------------------ Nachrichten von C#
 
-window.chrome.webview.addEventListener("message", (e) => {
-  const m = e.data;
+bridge.listen((m) => {
   switch (m.type) {
     case "init": state.settings = m.settings;
       $("#toggleWeb").classList.toggle("on", m.settings.webTools);

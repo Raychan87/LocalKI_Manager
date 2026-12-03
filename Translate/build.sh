@@ -2,9 +2,9 @@
 # Baut Local KI Translate für Linux (eigenständig, mit eingebauter .NET-Laufzeit, amd64) und packt das .deb.
 # Braucht einmalig das .NET 10 SDK und Internet (NuGet); dpkg-deb ist auf Ubuntu/Debian immer da.
 # Ergebnis: Translate/Linux/deb/local-ki-translate_<Version>_amd64.deb
-# Installieren: sudo apt install ./deb/local-ki-translate_<Version>_amd64.deb
+# Installieren: sudo apt install ./Linux/deb/local-ki-translate_<Version>_amd64.deb
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/Linux"   # Linux-Fassung; die Windows-Fassung baut build.bat
 
 export AVALONIA_TELEMETRY_OPTOUT=1   # beim Bauen keine Nutzungsdaten an Avalonia senden
 

@@ -21,9 +21,15 @@ internal static class Program
             Settings.Folder = Path.GetFullPath(args[i + 1]);
             Settings.LocalFolder = Path.Combine(Settings.Folder, "_local");
         }
+        Settings.DataFolder = Settings.Folder;   // unter Windows liegen Einstellungen und Daten zusammen
+        Settings.KeyProtector = new DpapiKeyProtector();
 
         // Nur eine Instanz je Datenordner: ein zweiter Start holt das offene Fenster nach vorn
-        string name = @"Local\Local_KI_Chat" + (customData ? "-" + (uint)Settings.Folder.ToLowerInvariant().GetHashCode() : "");
+        // (fester Hash des Ordners – string.GetHashCode ist in .NET bei jedem Programmstart anders)
+        string name = @"Local\Local_KI_Chat" + (customData
+            ? "-" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(Settings.Folder.ToLowerInvariant())))[..12].ToLowerInvariant()
+            : "");
         using var mutex = new Mutex(true, name, out bool first);
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, name + "-Show");
         if (!first)

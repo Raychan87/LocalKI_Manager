@@ -1,0 +1,154 @@
+using System.Text.Json.Nodes;
+using Avalonia.Controls;
+using Avalonia.Input.Platform;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+
+namespace Local_KI_Chat;
+
+/// <summary>
+/// Chat-Fenster unter Linux: Webansicht (WebKitGTK über Avalonia.Controls.WebView) mit der Oberfläche aus ..\ui.
+/// Die Nachrichten verarbeitet <see cref="ChatController"/> im Kern. Oberfläche und Chat-Bilder liefert ein lokaler
+/// Webserver (<see cref="LocalServer"/>), weil WebKitGTK keine virtuellen Hosts wie app.local/data.local kennt.
+/// Chat-Bilder heißen im Kern weiter https://data.local/…; das Fenster tauscht die Adresse beim Senden und Empfangen.
+/// </summary>
+public partial class MainWindow : Window, IChatHost
+{
+    private readonly Settings settings = null!;
+    private readonly ChatController controller = null!;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private LocalServer? server;
+    private Bitmap? copiedImage;
+    private bool loaded;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        if (Design.IsDesignMode) return;
+        settings = Settings.Load();
+        controller = new ChatController(this, settings);
+        Width = Math.Max(800, settings.WindowWidth);
+        Height = Math.Max(600, settings.WindowHeight);
+
+        web.EnvironmentRequested += (_, e) =>
+        {
+            // Cache und Daten der Webansicht im Cache-Ordner des Chats (nicht im Standardordner von WebKit)
+            if (e is GtkWebViewEnvironmentRequestedEventArgs gtk)
+            {
+                gtk.BaseDataDirectory = Path.Combine(Settings.LocalFolder, "webkit", "data");
+                gtk.BaseCacheDirectory = Path.Combine(Settings.LocalFolder, "webkit", "cache");
+            }
+            e.EnableDevTools = false;
+        };
+        web.WebMessageReceived += async (_, e) =>
+        {
+            if (server == null || e.Body is not string body) return;
+            await controller.HandleMessageAsync(body.Replace(server.DataBase, ChatController.DataUrlPrefix, StringComparison.Ordinal));
+        };
+        // Links nie im Fenster öffnen, sondern im Standard-Browser
+        web.NavigationStarted += (_, e) =>
+        {
+            string url = e.Request?.ToString() ?? "";
+            if (server != null && url.StartsWith(server.AppBase, StringComparison.Ordinal)) return;
+            e.Cancel = true;
+            ChatController.OpenInBrowser(url);
+        };
+        web.NewWindowRequested += (_, e) =>
+        {
+            e.Handled = true;
+            ChatController.OpenInBrowser(e.Request?.ToString() ?? "");
+        };
+
+        Opened += (_, _) => Start();
+        Closing += (_, _) =>
+        {
+            controller.CancelAll();
+            if (WindowState == WindowState.Normal)
+            {
+                settings.WindowWidth = (int)Math.Round(Bounds.Width);
+                settings.WindowHeight = (int)Math.Round(Bounds.Height);
+            }
+            try { settings.Save(); } catch { }
+        };
+        Closed += (_, _) =>
+        {
+            timer.Stop();
+            controller.Dispose();
+            server?.Dispose();
+        };
+        timer.Tick += async (_, _) => await controller.TickAsync();
+    }
+
+    private void Start()
+    {
+        try
+        {
+            string ui = Path.Combine(Settings.LocalFolder, "ui");
+            ChatController.ExtractUi(ui);
+            Directory.CreateDirectory(Settings.DataFolder);
+            server = new LocalServer(ui);
+        }
+        catch (Exception ex)
+        {
+            ShowError("Der Chat konnte nicht starten: " + ex.Message);
+            return;
+        }
+        loaded = true;
+        web.Navigate(new Uri(server.AppBase + "index.html?host=avalonia"));
+        timer.Start();
+    }
+
+    private void ShowError(string text)
+    {
+        web.IsVisible = false;
+        errorLabel.Text = text;
+        errorLabel.IsVisible = true;
+    }
+
+    // ------------------------------------------------------------------ IChatHost
+
+    public void Post(JsonObject o)
+    {
+        if (!loaded || server == null) return;
+        string json = o.ToJsonString().Replace(ChatController.DataUrlPrefix, server.DataBase, StringComparison.Ordinal);
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try { await web.InvokeScript("window.lkReceive && window.lkReceive(" + json + ")"); } catch { }
+        });
+    }
+
+    public async Task<string?> AskSaveFileAsync(string title, string fileName, string extension)
+    {
+        string pattern = "*" + extension;
+        IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = fileName,
+            DefaultExtension = extension.TrimStart('.'),
+            SuggestedStartLocation = await StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Pictures),
+            FileTypeChoices = new[]
+            {
+                new FilePickerFileType("Bild (" + pattern + ")") { Patterns = new[] { pattern } },
+                new FilePickerFileType("Alle Dateien") { Patterns = new[] { "*" } },
+            },
+        });
+        return file?.TryGetLocalPath();
+    }
+
+    public async Task CopyTextAsync(string text)
+    {
+        if (Clipboard != null) await Clipboard.SetTextAsync(text);
+    }
+
+    public async Task CopyImageAsync(string path)
+    {
+        if (Clipboard == null) return;
+        // Bild behalten: unter X11 holt sich das Zielprogramm die Daten erst beim Einfügen
+        Bitmap? previous = copiedImage;
+        copiedImage = new Bitmap(path);
+        await Clipboard.SetBitmapAsync(copiedImage);
+        previous?.Dispose();
+    }
+}
