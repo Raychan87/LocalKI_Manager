@@ -3,7 +3,7 @@ using System.Diagnostics;
 namespace Local_KI_Manager;
 
 /// <summary>
-/// Gemeinsame Bausteine der großen Verwaltungsfenster (llama.cpp-Modelle, Bilder &amp; Rezepte): dunkles Farbschema,
+/// Gemeinsame Bausteine der großen Verwaltungsfenster (llama.cpp-Modelle, Bilder &amp; Rezepte, Einstellungen): Farbschema (hell/dunkel),
 /// DPI-Skalierung und einheitliche Knöpfe, Auswahlfelder, Abschnitte und Chips.
 /// </summary>
 internal abstract class WindowBase : Form
@@ -17,7 +17,8 @@ internal abstract class WindowBase : Form
         ForeColor = ThemeColors.Text;
         Font = new Font("Segoe UI", 10f);
         KeyPreview = true;
-        HandleCreated += (_, _) => Dwm.DarkTitleBar(Handle);
+        HandleCreated += (_, _) => Dwm.TitleBar(Handle);
+        Load += (_, _) => Dwm.ThemedScrollBarsIn(this);
     }
 
     /// <summary>
@@ -86,7 +87,9 @@ internal abstract class WindowBase : Form
         var b = new Button
         {
             Text = text, AutoSize = true, Padding = new Padding(10, 3, 10, 3), Margin = new Padding(8, 0, 0, 0),
-            FlatStyle = FlatStyle.Flat, BackColor = color, ForeColor = ThemeColors.Text, UseMnemonic = true,
+            FlatStyle = FlatStyle.Flat, BackColor = color, UseMnemonic = true,
+            // Rote Knöpfe (Entfernen, Papierkorb): weiße Schrift, im hellen Design wäre dunkle Schrift auf Rot schlecht lesbar
+            ForeColor = color == ThemeColors.Red ? Color.White : ThemeColors.Text,
         };
         b.FlatAppearance.BorderColor = ThemeColors.Border;
         return b;

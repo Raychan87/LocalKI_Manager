@@ -340,7 +340,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         clock.Tick += async (_, _) => await LiveAsync();
         Shown += async (_, _) =>
         {
-            Dwm.DarkTitleBar(Handle);
+            Dwm.TitleBar(Handle);
             AdjustWidths();
             await LiveAsync();
             await LoadListAsync();
@@ -1482,7 +1482,7 @@ internal sealed class LlamaManagerWindow : WindowBase
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int h = S(18);
             var track = new Rectangle(0, S(2), Width - 1, h);
-            using (var b = new SolidBrush(ThemeColors.Surface)) g.FillRectangle(b, track);
+            using (var b = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border)) g.FillRectangle(b, track);
             using var small = new Font(Font.FontFamily, Font.Size * 0.85f);
             if (s == null)
             {

@@ -167,7 +167,7 @@ internal sealed class StatusWindow : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Dwm.DarkTitleBar(Handle);
+        Dwm.TitleBar(Handle);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -529,7 +529,7 @@ internal sealed class StatusWindow : Form
         int x0 = S(16) + nameWidth, x1 = width - S(16) - valueWidth - S(10);
         int bh = S(8), by = y + (h - bh) / 2;
         Color c = color ?? (share >= 0.92 ? ThemeColors.Red : share >= 0.75 ? ThemeColors.Yellow : ThemeColors.Accent);
-        using (var hint = new SolidBrush(ThemeColors.Surface))
+        using (var hint = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border))
             g!.FillRectangle(hint, x0, by, x1 - x0, bh);
         using (var full = new SolidBrush(c))
             g!.FillRectangle(full, x0, by, (int)Math.Round((x1 - x0) * share), bh);

@@ -10,7 +10,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
 {
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
-    private readonly ToolStripMenuItem autostartItem;
+    private readonly ToolStripMenuItem startItem, stopItem;
     private readonly System.Windows.Forms.Timer tick;
     private readonly ManagerController controller;
     private readonly Icon basis;
@@ -24,12 +24,13 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     public TrayApp(EventWaitHandle show, string? newKey = null)
     {
         Autostart.Relocate();
+        ThemeColors.Use(UserSettings.Theme);   // vor dem Anlegen von Menü und Fenstern: sie übernehmen die Farben beim Erstellen
         controller = new ManagerController(this);
         basis = Icons.Base();
         foreach (Led l in Enum.GetValues<Led>())
-            ledIcons[l] = Icons.WithLed(basis, ThemeColors.From(l));
+            ledIcons[l] = Icons.WithLed(basis, ThemeColors.TrayLed(l));
 
-        menu = new ContextMenuStrip { Renderer = new DarkMenu(), ShowImageMargin = true, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text };
+        menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = true, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text };
         // Das erste Steuerelement richtet den UI-SynchronizationContext ein.
         ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 
@@ -39,27 +40,30 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
         menu.Items.Add(Item("Chat öffnen", (_, _) => OpenChat()));
         menu.Items.Add(Item("Translate öffnen", (_, _) => OpenTranslate()));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("Oberfläche öffnen (/ui)", (_, _) => Open(controller.WithKey("/ui/"))));
-        menu.Items.Add(Item("ComfyUI öffnen", (_, _) => Open(controller.WithKey("/comfyui/"))));
+        menu.Items.Add(Item("llama.cpp-Modelle …", (_, _) => ManageLlamaModels()));
+        menu.Items.Add(Item("Strata-Modelle …", async (_, _) => await controller.ManageStrataAsync()));
+        menu.Items.Add(Item("Bilder - Rezepte …", async (_, _) => await ManageImagesAsync()));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("llama-swap-Oberfläche (Browser)", (_, _) => Open(controller.WithKey("/ui/"))));
+        menu.Items.Add(Item("ComfyUI (Browser)", (_, _) => Open(controller.WithKey("/comfyui/"))));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Alle Modelle entladen (GPU frei)", async (_, _) => await controller.UnloadAllAsync()));
-        menu.Items.Add(Item("llama-swap starten", async (_, _) => await controller.StartSwapAsync()));
+        startItem = Item("KI-Dienste starten", async (_, _) => await controller.StartSwapAsync());
+        stopItem = Item("KI-Dienste stoppen", async (_, _) => await controller.ExitAllAsync());
+        menu.Items.Add(startItem);
+        menu.Items.Add(stopItem);
         menu.Items.Add(Item("Bild-MCP neu starten", (_, _) => controller.RestartImageMcp()));
-        menu.Items.Add(Item("KI stoppen (Programm bleibt offen)", async (_, _) => await controller.ExitAllAsync()));
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Item("API-Key kopieren", (_, _) => CopyKey()));
         menu.Items.Add(Item("Nach Updates suchen", async (_, _) => await controller.CheckUpdatesAsync()));
-        menu.Items.Add(Item("Strata-Modelle verwalten …", async (_, _) => await controller.ManageStrataAsync()));
-        menu.Items.Add(Item("llama.cpp-Modelle verwalten …", (_, _) => ManageLlamaModels()));
-        menu.Items.Add(Item("Bilder & Rezepte verwalten …", async (_, _) => await ManageImagesAsync()));
-        menu.Items.Add(Item("Zugangsschlüssel (Civitai, Hugging Face) …", (_, _) => OpenAccessKeys()));
-        menu.Items.Add(Item("API-Key in die Zwischenablage", (_, _) => CopyKey()));
-        menu.Items.Add(Item("Verknüpfung auf den Desktop", (_, _) => Desktop()));
-        autostartItem = Item("Mit Windows starten", (_, _) => ToggleAutostart());
-        autostartItem.Checked = Autostart.Active;
-        menu.Items.Add(autostartItem);
+        menu.Items.Add(Item("Einstellungen …", (_, _) => OpenSettings()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Beenden (KI wird gestoppt)", async (_, _) => await ExitAsync()));
-        menu.Opening += (_, _) => autostartItem.Checked = Autostart.Active;
+        // KI-Dienste = llama-swap mit allen Modellen und der Bild-MCP (startet und endet mit llama-swap)
+        startItem.ToolTipText = "llama-swap starten; der Bild-MCP startet mit.";
+        stopItem.ToolTipText = "llama-swap, alle Modelle und den Bild-MCP beenden. Der Manager bleibt im Tray.";
+        menu.ShowItemToolTips = true;
+        menu.Opening += (_, _) => UpdateServiceItems(SwapClient.ProcessRunning());
 
         tray = new NotifyIcon
         {
@@ -79,6 +83,8 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
         tick.Start();
 
         Microsoft.Win32.SystemEvents.SessionEnding += OnSessionEnding;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        SettingsWindow.ThemeSaved += ApplyTheme;
 
         // Eigene ComfyUI-Knoten verknüpfen (auch nach Verschieben/Kopieren des LokalKI-Ordners)
         controller.CheckCustomNodes();
@@ -171,6 +177,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
             currentLed = z.Led;
         }
         tray.Text = z.ShortText();
+        UpdateServiceItems(z.SwapRunning || z.SwapStarting);
         if (window is { IsDisposed: false })
         {
             if (z.ModelList != null) window.SetModels(z.ModelList);
@@ -250,14 +257,48 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
 
     // ------------------------------------------------------------------ Befehle
 
-    private AccessKeysDialog? accessKeys;
+    private SettingsWindow? settingsWindow;
 
-    private void OpenAccessKeys()
+    /// <summary>Einstellungen: Design, Autostart, Desktop-Verknüpfung, Zugangsschlüssel.</summary>
+    private void OpenSettings()
     {
-        if (accessKeys is { IsDisposed: false }) { accessKeys.Activate(); return; }
-        accessKeys = new AccessKeysDialog(basis, controller.Swap.Key);
-        accessKeys.FormClosed += (_, _) => accessKeys = null;
-        accessKeys.Show();
+        if (settingsWindow is { IsDisposed: false })
+        {
+            if (settingsWindow.WindowState == FormWindowState.Minimized) settingsWindow.WindowState = FormWindowState.Normal;
+            settingsWindow.Activate();
+            return;
+        }
+        settingsWindow = new SettingsWindow(basis, controller.Swap.Key);
+        settingsWindow.FormClosed += (_, _) => settingsWindow = null;
+        settingsWindow.Show();
+    }
+
+    /// <summary>„KI-Dienste starten“ nur, wenn llama-swap nicht läuft; „stoppen“ nur, wenn es läuft.</summary>
+    private void UpdateServiceItems(bool running)
+    {
+        startItem.Enabled = !running;
+        stopItem.Enabled = running;
+    }
+
+    // ------------------------------------------------------------------ Design
+
+    /// <summary>Design aus den Einstellungen übernehmen und alle offenen Fenster samt Menü umfärben.</summary>
+    private void ApplyTheme()
+    {
+        ColorScheme old = ThemeColors.Current;
+        if (!ThemeColors.Use(UserSettings.Theme)) return;
+        var all = new List<Control> { menu };
+        foreach (Form f in Application.OpenForms) all.Add(f);
+        foreach (Form? f in new Form?[] { window, llamaWindow, imagesWindow, settingsWindow })
+            if (f != null) all.Add(f);
+        foreach (Control c in all.Distinct())
+            if (!c.IsDisposed) ThemeColors.Recolor(c, old, ThemeColors.Current);
+    }
+
+    /// <summary>Bei „Wie System“: Windows wurde zwischen Hell und Dunkel umgestellt.</summary>
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && UserSettings.Theme == AppTheme.System) ApplyTheme();
     }
 
     /// <summary>API-Key von llama-swap (LLAMA_SWAP_KEY) kopieren – für VS Code, den Chat auf dem Notebook usw.</summary>
@@ -270,28 +311,6 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
             Hint("API-Key in der Zwischenablage.", HintKind.Info);
         }
         catch (Exception ex) { Hint("Kopieren ging nicht: " + ex.Message, HintKind.Error); }
-    }
-
-    private void Desktop()
-    {
-        try
-        {
-            Autostart.DesktopShortcut();
-            Hint("Verknüpfung „Local KI Manager“ liegt auf dem Desktop.", HintKind.Info);
-        }
-        catch (Exception ex) { Hint("Verknüpfung nicht angelegt: " + ex.Message, HintKind.Error); }
-    }
-
-    private void ToggleAutostart()
-    {
-        try
-        {
-            bool on = !Autostart.Active;
-            Autostart.Set(on);
-            autostartItem.Checked = on;
-            Hint(on ? "Local KI Manager startet jetzt mit Windows." : "Autostart ist aus.", HintKind.Info);
-        }
-        catch (Exception ex) { Hint("Autostart nicht geändert: " + ex.Message, HintKind.Error); }
     }
 
     private void Open(string target)
@@ -317,6 +336,8 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     private void Exit()
     {
         Microsoft.Win32.SystemEvents.SessionEnding -= OnSessionEnding;
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+        SettingsWindow.ThemeSaved -= ApplyTheme;
         tick.Stop();
         waitForShow.Unregister(null);
         controller.Dispose();

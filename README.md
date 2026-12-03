@@ -93,7 +93,7 @@ Buttons **Modelle** (models) and **Bilder** (images) in the status window (or ri
 - Settings: GPU/CPU, context, KV cache, image understanding (mmproj) and more.
 - Memory requirement as an estimate; **„Laden & VRAM messen“** (load & measure VRAM) also gives the real value.
 - **ID** = name of the model in the API (`model`); the displayed name can be chosen freely.
-- Remove entries, including Strata entries. New Strata presets: tray → *Strata-Modelle verwalten …* (manage Strata models).
+- Remove entries, including Strata entries. New Strata presets: tray → *Strata-Modelle …* (Strata models).
 
 ### Images & recipes (ComfyUI)
 
@@ -108,9 +108,16 @@ Buttons **Modelle** (models) and **Bilder** (images) in the status window (or ri
 
 **LoRAs from Civitai** can be fetched in the Figuren and Extras tabs with *+ Von Civitai …* (from Civitai); only those matching your models are shown. A LoRA only works with recipes of its model family. Your own adjustments stay private (`ComfyUI-MCP\recipes.local.json`, `characters\`, `extras\`).
 
-### Access keys
+### Settings
 
-Tray → *Zugangsschlüssel (Civitai, Hugging Face) …* (access keys). Both are free and only needed for downloads that require a login. Copy the API key of the local AI with tray → *API-Key in die Zwischenablage* (API key to clipboard).
+Tray → *Einstellungen …* (settings), two tabs:
+
+| Tab | Content |
+|---|---|
+| **Allgemein** (general) | design (Wie System / Hell / Dunkel – like the system / light / dark), start with Windows, desktop shortcut |
+| **Zugangsschlüssel** (access keys) | Civitai and Hugging Face – both free and only needed for downloads that require a login |
+
+Copy the API key of the local AI with tray → *API-Key kopieren* (copy API key).
 
 New entries are added to a marked section at the end of `models:` in `config.yaml` (with a backup in `Data\Backup\config` first) and may be adjusted afterwards.
 

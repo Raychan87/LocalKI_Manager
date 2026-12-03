@@ -102,7 +102,7 @@ internal sealed class SettingsWindow : Form
 
         NewPage();   // Verbindung
         Hint("Verbindung zum Local KI Manager. Auf dem PC 127.0.0.1, auf dem Notebook die IP des PCs. " +
-             "Den Key kopierst du im Manager: Tray → „API-Key in die Zwischenablage“.");
+             "Den Key kopierst du im Manager: Tray → „API-Key kopieren“.");
         Field("Server", server, Caption("Port"), port);
         Field("API-Key", key, showKey);
         Field("", testButton, connection);

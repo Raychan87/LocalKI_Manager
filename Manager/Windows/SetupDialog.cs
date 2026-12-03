@@ -33,6 +33,7 @@ internal sealed class SetupDialog : Form
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(18);
+        HandleCreated += (_, _) => Dwm.TitleBar(Handle);
 
         var column = new FlowLayoutPanel
         {

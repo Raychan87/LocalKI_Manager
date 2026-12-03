@@ -37,7 +37,6 @@ internal sealed class StatusWindow : Window
         Width = 540;
         SizeToContent = SizeToContent.Height;
         CanResize = false;
-        Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1A, 0x22));
         ContextMenu = menu();
 
         // Kopfzeile: Titel, Chat, Translate, (Menü), rechts LED und Status
@@ -116,7 +115,8 @@ internal sealed class StatusWindow : Window
             bool loaded = z.Models.Any(x => x.Id == m.Id);
             string text = (loaded ? "●  " : "") + m;
             if (!Equals(item.Content, text)) item.Content = text;
-            item.Foreground = loaded ? StatusView.Green : StatusView.TextBrush;
+            if (loaded) item.Foreground = StatusView.Green;
+            else item.ClearValue(ForegroundProperty);
         }
     }
 
@@ -151,15 +151,25 @@ internal sealed class StatusWindow : Window
 /// <summary>Die Abschnitte des Statusfensters, selbst gezeichnet wie unter Windows (StatusWindow.OnPaint).</summary>
 internal sealed class StatusView : Control
 {
-    public static readonly IBrush TextBrush = new SolidColorBrush(Color.FromRgb(0xE8, 0xE6, 0xED));
-    public static readonly IBrush Dimmed = new SolidColorBrush(Color.FromRgb(0x9A, 0x95, 0xA6));
-    public static readonly IBrush Surface = new SolidColorBrush(Color.FromRgb(0x26, 0x23, 0x2E));
-    public static readonly IBrush Border = new SolidColorBrush(Color.FromRgb(0x3A, 0x35, 0x45));
-    public static readonly IBrush Accent = new SolidColorBrush(Color.FromRgb(0xA6, 0x6B, 0xFF));
-    public static readonly IBrush Red = new SolidColorBrush(Color.FromRgb(0xE5, 0x53, 0x4B));
-    public static readonly IBrush Yellow = new SolidColorBrush(Color.FromRgb(0xE8, 0xC1, 0x3E));
-    public static readonly IBrush Green = new SolidColorBrush(Color.FromRgb(0x3F, 0xC3, 0x80));
-    public static readonly IBrush Blue = new SolidColorBrush(Color.FromRgb(0x4B, 0x9B, 0xFF));
+    // Farben aus App.axaml, passend zum gerade gültigen Design (hell oder dunkel)
+    public static IBrush TextBrush => Ui.Brush("LkText");
+    public static IBrush Dimmed => Ui.Brush("LkDimmed");
+    public static IBrush Surface => Ui.Brush("LkSurface");
+    public static IBrush Border => Ui.Brush("LkBorder");
+    public static IBrush Accent => Ui.Brush("LkAccent");
+    public static IBrush Red => Ui.Brush("LkRed");
+    public static IBrush Yellow => Ui.Brush("LkYellow");
+    public static IBrush Green => Ui.Brush("LkGreen");
+    public static IBrush Blue => Ui.Brush("LkBlue");
+
+    /// <summary>LED im Tray-Symbol: immer die kräftigen Farben (das Tray folgt nicht dem Design des Managers).</summary>
+    public static IBrush TrayLed(Led led) => new SolidColorBrush(led switch
+    {
+        Led.Red => Color.FromRgb(0xE5, 0x53, 0x4B),
+        Led.Yellow => Color.FromRgb(0xE8, 0xC1, 0x3E),
+        Led.Blue => Color.FromRgb(0x4B, 0x9B, 0xFF),
+        _ => Color.FromRgb(0x3F, 0xC3, 0x80),
+    });
 
     public static IBrush From(Led led) => led switch
     {
@@ -181,6 +191,11 @@ internal sealed class StatusView : Control
 
     public event Action<Tool>? UpdateClicked;
 
+    public StatusView()
+    {
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();   // Design gewechselt: mit den neuen Farben zeichnen
+    }
+
     public void Display(AppState updated)
     {
         z = updated;
@@ -197,7 +212,7 @@ internal sealed class StatusView : Control
         y = 0;
 
         if (z.KeyMissing)
-            TextLine("API-Key fehlt: im Menü unter „Zugangsschlüssel“ bzw. Data/keys.json", null, Red, FSmall);
+            TextLine("API-Key fehlt: im Menü unter „Einstellungen …“ → „Zugangsschlüssel“ bzw. Data/keys.json", null, Red, FSmall);
         Models();
         Utilization();
         Images();
@@ -501,7 +516,8 @@ internal sealed class StatusView : Control
         double x0 = 16 + nameWidth, x1 = width - 16 - valueWidth - 10;
         double bh = 8, by = y + (h - bh) / 2;
         IBrush c = color ?? (share >= 0.92 ? Red : share >= 0.75 ? Yellow : Accent);
-        g.DrawRectangle(Surface, null, new Rect(x0, by, Math.Max(0, x1 - x0), bh));
+        IBrush track = Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Light ? Border : Surface;   // hell: Surface wäre weiß auf hellem Grund
+        g.DrawRectangle(track, null, new Rect(x0, by, Math.Max(0, x1 - x0), bh));
         g.DrawRectangle(c, null, new Rect(x0, by, Math.Max(0, (x1 - x0) * share), bh));
         y += h;
     }

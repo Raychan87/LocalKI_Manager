@@ -91,7 +91,7 @@ Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-
 - Einstellen: GPU/CPU, Kontext, KV-Cache, Bildverständnis (mmproj) u. a.
 - Speicherbedarf als Schätzung, mit **„Laden & VRAM messen“** auch der echte Wert.
 - **ID** = Name des Modells in der API (`model`); der angezeigte Name ist frei wählbar.
-- Entfernen, auch Strata-Einträge. Neue Strata-Presets: Tray → *Strata-Modelle verwalten …*.
+- Entfernen, auch Strata-Einträge. Neue Strata-Presets: Tray → *Strata-Modelle …*.
 
 ### Bilder & Rezepte (ComfyUI)
 
@@ -106,9 +106,16 @@ Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-
 
 **LoRAs von Civitai** holst du in den Reitern Figuren und Extras mit *+ Von Civitai …*; gezeigt wird nur, was zu deinen Modellen passt. Eine LoRA wirkt nur mit Rezepten ihrer Modell-Familie. Eigene Anpassungen bleiben privat (`ComfyUI-MCP\recipes.local.json`, `characters\`, `extras\`).
 
-### Zugangsschlüssel
+### Einstellungen
 
-Tray → *Zugangsschlüssel (Civitai, Hugging Face) …*. Beide sind kostenlos und nur für Downloads nötig, die eine Anmeldung verlangen. Den API-Key der lokalen KI kopierst du mit Tray → *API-Key in die Zwischenablage*.
+Tray → *Einstellungen …*, zwei Reiter:
+
+| Reiter | Inhalt |
+|---|---|
+| **Allgemein** | Design (Wie System / Hell / Dunkel), mit Windows starten, Verknüpfung auf dem Desktop |
+| **Zugangsschlüssel** | Civitai und Hugging Face – beide kostenlos und nur für Downloads nötig, die eine Anmeldung verlangen |
+
+Den API-Key der lokalen KI kopierst du mit Tray → *API-Key kopieren*.
 
 Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung in `Data\Backup\config`) und dürfen danach angepasst werden.
 

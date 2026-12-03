@@ -53,11 +53,11 @@ Install or update later: status window → **Versionen** (versions) → „fehlt
 
 | Where | What |
 |---|---|
-| `Data\Models\` | GGUF files for llama.cpp – easiest via **tray → „llama.cpp-Modelle verwalten …“** (manage llama.cpp models; searches and downloads from Hugging Face or takes an existing file, adds the model and shows the VRAM requirement); by hand: place the file and add it to `config.yaml` (`-m ${modelle}/…`) |
-| `Tools\ComfyUI\ComfyUI\models\…` | image models – easiest via **tray → „Bilder & Rezepte verwalten …“** (manage images & recipes; „Alle fehlenden laden“ (load all missing) or per recipe; the Manager downloads the files into the right folder and verifies them via SHA256). The image MCP hides recipes without their models; in the chat, `list_recipes` shows what is missing. Sources: `ComfyUI-MCP\models.json` (mind the model licenses). For downloads that require a login: set `HF_TOKEN` or `CIVITAI_TOKEN` |
+| `Data\Models\` | GGUF files for llama.cpp – easiest via **tray → „llama.cpp-Modelle …“** (llama.cpp models; searches and downloads from Hugging Face or takes an existing file, adds the model and shows the VRAM requirement); by hand: place the file and add it to `config.yaml` (`-m ${modelle}/…`) |
+| `Tools\ComfyUI\ComfyUI\models\…` | image models – easiest via **tray → „Bilder - Rezepte …“** (images & recipes; „Alle fehlenden laden“ (load all missing) or per recipe; the Manager downloads the files into the right folder and verifies them via SHA256). The image MCP hides recipes without their models; in the chat, `list_recipes` shows what is missing. Sources: `ComfyUI-MCP\models.json` (mind the model licenses). For downloads that require a login: set `HF_TOKEN` or `CIVITAI_TOKEN` |
 | `Data\Strata\` | Strata models (only with Strata) |
 
-**Strata (optional):** installed by the Manager (official install script in a console window). Then add models most easily via **tray → „Strata-Modelle verwalten …“** (manage Strata models): this opens the Strata launcher; pick a model there (it gets downloaded) and save it as a preset. After closing, the Manager automatically adds every new preset as a model to `config.yaml` (marked section at the end of `models:` plus GPU group, with a backup in `Data\Backup\config` first) and restarts llama-swap. Deleted presets are hidden.
+**Strata (optional):** installed by the Manager (official install script in a console window). Then add models most easily via **tray → „Strata-Modelle …“** (Strata models): this opens the Strata launcher; pick a model there (it gets downloaded) and save it as a preset. After closing, the Manager automatically adds every new preset as a model to `config.yaml` (marked section at the end of `models:` plus GPU group, with a backup in `Data\Backup\config` first) and restarts llama-swap. Deleted presets are hidden.
 
 By hand, e.g. for the preset `Q4` (`<LokalKI>` = your folder; existing files are not downloaded again):
 
@@ -81,7 +81,7 @@ netsh advfirewall firewall add rule name="LokalKI Bild-MCP" dir=in action=allow 
 
 9292 = chat models (llama-swap), 9294 = image MCP. If Windows still asks about `python.exe` on first start, only allow **private networks**.
 
-In the tray: right click → **Mit Windows starten** (start with Windows) and **Verknüpfung auf den Desktop** (desktop shortcut). The exe is self-contained; nothing needs to be installed for it.
+In the tray: right click → **Einstellungen …** (settings) → tab **Allgemein** (general): **Mit Windows starten** (start with Windows) and **Verknüpfung auf dem Desktop anlegen** (create desktop shortcut). The exe is self-contained; nothing needs to be installed for it.
 
 ## 6. Setting up clients
 

@@ -275,48 +275,97 @@ internal sealed class SetupWindow : Window
 }
 
 /// <summary>
-/// Zugangsschlüssel an einer Stelle: Civitai (CIVITAI_TOKEN) und Hugging Face (HF_TOKEN) setzen – gespeichert in
-/// Data/keys.json (Rechte 600) und sofort für den Manager. Den API-Key von llama-swap zeigt das Fenster nur an und kopiert ihn.
+/// Einstellungen in einem Fenster mit Reitern, wie unter Windows:
+///   Allgemein        – Design (Wie System / Hell / Dunkel), mit der Anmeldung starten, Datenordner öffnen
+///   Zugangsschlüssel – Civitai (CIVITAI_TOKEN) und Hugging Face (HF_TOKEN) setzen (Data/keys.json, Rechte 600),
+///                      LLAMA_SWAP_KEY anzeigen/kopieren
+/// Ein „Speichern“ unten gilt für alle Reiter; „Datenordner öffnen“ wirkt sofort.
 /// </summary>
-internal sealed class AccessKeysWindow : Window
+internal sealed class SettingsWindow : Window
 {
+    private static readonly string[] ThemeNames = { "Wie System", "Hell", "Dunkel" };   // Reihenfolge wie AppTheme
+
+    private readonly Action applyTheme;
+    private readonly ComboBox theme = new() { Width = 200, ItemsSource = ThemeNames };
+    private readonly CheckBox autostart = new() { Content = "Mit der Anmeldung starten" };
     private readonly List<(string Name, TextBox Field)> fields = new();
     private readonly TextBlock status = Ui.Text("", "dimmed");
 
-    public AccessKeysWindow(string swapKey)
+    /// <param name="applyTheme">Nach dem Speichern: Design übernehmen (alle Fenster färben sich selbst um).</param>
+    public SettingsWindow(string swapKey, Action applyTheme)
     {
-        Title = "Local KI Manager – Zugangsschlüssel";
+        this.applyTheme = applyTheme;
+        Title = "Local KI Manager – Einstellungen";
         Icon = Ui.AppIcon();
-        SizeToContent = SizeToContent.WidthAndHeight;
+        Width = 720;
+        Height = 600;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        var panel = new StackPanel { Margin = new Thickness(20), Spacing = 6, Width = 640 };
-        Block(panel, "Civitai (CIVITAI_TOKEN)", "CIVITAI_TOKEN",
+        // ---------------- Reiter „Allgemein“
+        var general = Page();
+        general.Children.Add(Section("Aussehen", first: true));
+        var themeRow = Ui.Row(Ui.Text("Design"), theme);
+        themeRow.Children[0].VerticalAlignment = VerticalAlignment.Center;
+        general.Children.Add(themeRow);
+        general.Children.Add(Ui.Text("„Wie System“ folgt der Hell/Dunkel-Einstellung der Arbeitsumgebung.", "hint"));
+
+        general.Children.Add(Section("Start"));
+        general.Children.Add(autostart);
+        general.Children.Add(Ui.Text("Der Manager startet bei der Anmeldung (~/.config/autostart) und startet llama-swap und den Bild-MCP.", "hint"));
+
+        general.Children.Add(Section("Datenordner"));
+        general.Children.Add(Ui.Row(new TextBox { Text = Paths.Root, IsReadOnly = true, Width = 440 },
+                                    Ui.Button("Öffnen", () => { if (!Shell.Open(Paths.Root)) ShowStatus("Öffnen fehlgeschlagen (xdg-open fehlt?)", "red"); })));
+        general.Children.Add(Ui.Text("Config, Tools und Data der lokalen KI. Gewählt beim ersten Start.", "hint"));
+
+        // ---------------- Reiter „Zugangsschlüssel“
+        var keys = Page();
+        Block(keys, "Civitai (CIVITAI_TOKEN)", "CIVITAI_TOKEN",
               "Kostenlos. Nötig für LoRAs, deren Ersteller den Download nur angemeldet erlauben. Auf civitai.com anmelden → Einstellungen → „API Keys“ → „Add API key“.",
-              "https://civitai.com/user/account", "API-Key auf civitai.com erzeugen");
-        Block(panel, "Hugging Face (HF_TOKEN)", "HF_TOKEN",
+              "https://civitai.com/user/account", "API-Key auf civitai.com erzeugen", first: true);
+        Block(keys, "Hugging Face (HF_TOKEN)", "HF_TOKEN",
               "Kostenlos. Nötig für Modelle mit Zugangsbeschränkung (Lizenz auf der Modellseite bestätigen). Token mit Leserecht genügt.",
               "https://huggingface.co/settings/tokens", "Token auf huggingface.co erzeugen");
-
-        panel.Children.Add(Section("Local KI (LLAMA_SWAP_KEY)"));
-        panel.Children.Add(Ui.Text("Der Schlüssel für VS Code, den Chat auf dem Notebook und andere Programme. Wird hier nur angezeigt.", "hint"));
+        keys.Children.Add(Section("Local KI (LLAMA_SWAP_KEY)"));
+        keys.Children.Add(Ui.Text("Der Schlüssel für VS Code, den Chat auf dem Notebook und andere Programme. Wird hier nur angezeigt.", "hint"));
         var key = new TextBox { Text = swapKey, IsReadOnly = true, PasswordChar = '•', Width = 440 };
-        panel.Children.Add(Ui.Row(key, Ui.Button("Kopieren", () => _ = CopyAsync(swapKey)), ShowToggle(key)));
+        keys.Children.Add(Ui.Row(key, Ui.Button("Kopieren", () => _ = CopyAsync(swapKey)), ShowToggle(key)));
 
-        status.Margin = new Thickness(0, 10, 0, 0);
-        panel.Children.Add(status);
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
-        row.Children.Add(Ui.Button("Schließen", Close));
-        row.Children.Add(Ui.Button("Speichern", Save, accent: true));
-        panel.Children.Add(row);
-        Content = panel;
+        var tabs = new TabControl { Margin = new Thickness(12, 8, 12, 0) };
+        tabs.Items.Add(new TabItem { Header = "Allgemein", Content = Scroll(general) });
+        tabs.Items.Add(new TabItem { Header = "Zugangsschlüssel", Content = Scroll(keys) });
+
+        // ---------------- Knopfleiste unten
+        status.VerticalAlignment = VerticalAlignment.Center;
+        var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8, Margin = new Thickness(20, 10, 20, 14) };
+        bar.Children.Add(status);
+        Button close = Ui.Button("Schließen", Close);
+        Grid.SetColumn(close, 1);
+        bar.Children.Add(close);
+        Button save = Ui.Button("Speichern", Save, accent: true);
+        Grid.SetColumn(save, 2);
+        bar.Children.Add(save);
+
+        var root = new DockPanel();
+        DockPanel.SetDock(bar, Dock.Bottom);
+        root.Children.Add(bar);
+        root.Children.Add(tabs);
+        Content = root;
+
+        theme.SelectedIndex = (int)UserSettings.Theme;
+        autostart.IsChecked = Autostart.Active;
+        KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Escape) Close(); };
     }
 
-    private static TextBlock Section(string title)
+    private static StackPanel Page() => new() { Spacing = 6, Margin = new Thickness(8, 4, 8, 16) };
+
+    private static ScrollViewer Scroll(Control content) => new() { Content = content, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+
+    private static TextBlock Section(string title, bool first = false)
     {
         TextBlock t = Ui.Text(title, "section");
-        t.Margin = new Thickness(0, 12, 0, 0);
+        t.Margin = new Thickness(0, first ? 4 : 14, 0, 0);
         return t;
     }
 
@@ -327,10 +376,10 @@ internal sealed class AccessKeysWindow : Window
         return show;
     }
 
-    private void Block(StackPanel panel, string title, string variable, string hint, string page, string pageText)
+    private void Block(StackPanel panel, string title, string variable, string hint, string page, string pageText, bool first = false)
     {
         var field = new TextBox { Text = AccessKeys.Read(variable) ?? "", PasswordChar = '•', Width = 440, PlaceholderText = "nicht gesetzt" };
-        panel.Children.Add(Section(title));
+        panel.Children.Add(Section(title, first));
         panel.Children.Add(Ui.Text(hint, "hint"));
         panel.Children.Add(Ui.Row(field, Ui.Button("Kopieren", () => _ = CopyAsync(field.Text ?? "")), ShowToggle(field)));
         var link = new HyperlinkButton { Content = pageText, Padding = new Thickness(0) };
@@ -347,11 +396,34 @@ internal sealed class AccessKeysWindow : Window
 
     private void Save()
     {
+        var problems = new List<string>();
+        try
+        {
+            UserSettings.Theme = (AppTheme)Math.Max(0, theme.SelectedIndex);
+            applyTheme();
+        }
+        catch (Exception ex) { problems.Add("Design: " + ex.Message); }
+        try
+        {
+            bool on = autostart.IsChecked == true;
+            if (on != Autostart.Active) Autostart.Set(on);
+        }
+        catch (Exception ex) { problems.Add("Autostart: " + ex.Message); }
         try
         {
             foreach (var (name, field) in fields) AccessKeys.Set(name, field.Text);
-            status.Text = "Gespeichert (Data/keys.json, nur für dich lesbar). Gilt sofort für den Manager.";
         }
-        catch (Exception ex) { status.Text = "Nicht gespeichert: " + ex.Message; }
+        catch (Exception ex) { problems.Add("Zugangsschlüssel: " + ex.Message); }
+
+        if (problems.Count == 0)
+            ShowStatus("Gespeichert. Neue Schlüssel (Data/keys.json, nur für dich lesbar) gelten sofort für den Manager.", "green");
+        else
+            ShowStatus("Nicht alles gespeichert – " + string.Join(" · ", problems), "red");
+    }
+
+    private void ShowStatus(string text, string cssClass)
+    {
+        foreach (string c in new[] { "dimmed", "green", "red" }) status.Classes.Set(c, c == cssClass);
+        status.Text = text;
     }
 }

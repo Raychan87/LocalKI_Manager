@@ -7,6 +7,7 @@ using Avalonia.Markup.Xaml;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Avalonia.Styling;
 using Avalonia.Threading;
 
 namespace Local_KI_Manager;
@@ -21,14 +22,15 @@ internal partial class App : Application, IManagerHost
     private IClassicDesktopStyleApplicationLifetime? desktop;
     private ManagerController? controller;
     private TrayIcon? tray;
-    private NativeMenuItem? autostartItem;
+    private readonly List<(NativeMenuItem Item, Func<bool> Enabled)> trayItemsWithState = new();
     private readonly Dictionary<Led, WindowIcon> ledIcons = new();
     private readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private StatusWindow? window;
-    private AccessKeysWindow? accessKeys;
+    private SettingsWindow? settingsWindow;
     private Led? currentLed;
     private bool hasTray;
     private bool exiting;
+    private bool swapActive;   // llama-swap läuft oder startet gerade (für „KI-Dienste starten/stoppen“)
     private readonly List<PosixSignalRegistration> signals = new();
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -39,6 +41,7 @@ internal partial class App : Application, IManagerHost
         {
             desktop = d;
             d.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            ApplyTheme();   // vor dem ersten Fenster
             Dispatcher.UIThread.Post(async () => await StartAsync());
         }
         base.OnFrameworkInitializationCompleted();
@@ -88,29 +91,35 @@ internal partial class App : Application, IManagerHost
 
     // ------------------------------------------------------------------ Tray und Menü
 
-    /// <summary>Alle Befehle des Menüs (Tray, Rechtsklick und Menüknopf im Statusfenster).</summary>
-    private List<(string? Text, Action? Action)> Commands()
+    /// <summary>
+    /// Alle Befehle des Menüs (Tray, Rechtsklick und Menüknopf im Statusfenster), wie unter Windows. Enabled = nur
+    /// manchmal wählbar (KI-Dienste starten/stoppen). Die Fenster „llama.cpp-Modelle“ und „Bilder &amp; Rezepte“ gibt es
+    /// unter Linux noch nicht (Stufe 2 und 3, siehe docs/todo/linux.md).
+    /// </summary>
+    private List<(string? Text, Action? Action, Func<bool>? Enabled)> Commands()
     {
         ManagerController c = controller!;
         return new()
         {
-            ("Statusfenster öffnen", ShowWindow),
-            ("Chat öffnen", OpenChat),
-            ("Translate öffnen", OpenTranslate),
-            (null, null),
-            ("Oberfläche öffnen (/ui)", () => Open(c.WithKey("/ui/"))),
-            ("ComfyUI öffnen", () => Open(c.WithKey("/comfyui/"))),
-            (null, null),
-            ("Alle Modelle entladen (GPU frei)", () => _ = c.UnloadAllAsync()),
-            ("llama-swap starten", () => _ = c.StartSwapAsync()),
-            ("Bild-MCP neu starten", c.RestartImageMcp),
-            ("KI stoppen (Programm bleibt offen)", () => _ = c.ExitAllAsync()),
-            (null, null),
-            ("Nach Updates suchen", () => _ = c.CheckUpdatesAsync()),
-            ("Strata-Modelle verwalten …", () => _ = c.ManageStrataAsync()),
-            ("Zugangsschlüssel (Civitai, Hugging Face) …", OpenAccessKeys),
-            ("API-Key in die Zwischenablage", () => _ = CopyKeyAsync()),
-            ("Datenordner öffnen", () => Open(Paths.Root)),
+            ("Statusfenster öffnen", ShowWindow, null),
+            ("Chat öffnen", OpenChat, null),
+            ("Translate öffnen", OpenTranslate, null),
+            (null, null, null),
+            ("Strata-Modelle …", () => _ = c.ManageStrataAsync(), null),
+            (null, null, null),
+            ("llama-swap-Oberfläche (Browser)", () => Open(c.WithKey("/ui/")), null),
+            ("ComfyUI (Browser)", () => Open(c.WithKey("/comfyui/")), null),
+            (null, null, null),
+            ("Alle Modelle entladen (GPU frei)", () => _ = c.UnloadAllAsync(), null),
+            ("KI-Dienste starten", () => _ = c.StartSwapAsync(), () => !swapActive),
+            ("KI-Dienste stoppen", () => _ = c.ExitAllAsync(), () => swapActive),
+            ("Bild-MCP neu starten", c.RestartImageMcp, null),
+            (null, null, null),
+            ("API-Key kopieren", () => _ = CopyKeyAsync(), null),
+            ("Nach Updates suchen", () => _ = c.CheckUpdatesAsync(), null),
+            ("Einstellungen …", OpenSettings, null),
+            (null, null, null),
+            ("Beenden (KI wird gestoppt)", () => _ = ExitAsync(), null),
         };
     }
 
@@ -119,24 +128,19 @@ internal partial class App : Application, IManagerHost
         using (Stream png = AssetLoader.Open(new Uri("avares://Local_KI_Manager.Linux/Assets/local-ki-manager.png")))
         {
             var basis = new Bitmap(png);
-            foreach (Led l in Enum.GetValues<Led>()) ledIcons[l] = WithLed(basis, StatusView.From(l));
+            foreach (Led l in Enum.GetValues<Led>()) ledIcons[l] = WithLed(basis, StatusView.TrayLed(l));
         }
 
         var menu = new NativeMenu();
-        foreach (var (text, action) in Commands())
+        foreach (var (text, action, enabled) in Commands())
         {
             if (text == null) { menu.Add(new NativeMenuItemSeparator()); continue; }
             var item = new NativeMenuItem(text);
             item.Click += (_, _) => action!();
+            if (enabled != null) trayItemsWithState.Add((item, enabled));
             menu.Add(item);
         }
-        autostartItem = new NativeMenuItem("Mit der Anmeldung starten") { ToggleType = MenuItemToggleType.CheckBox, IsChecked = Autostart.Active };
-        autostartItem.Click += (_, _) => ToggleAutostart();
-        menu.Add(autostartItem);
-        menu.Add(new NativeMenuItemSeparator());
-        var exit = new NativeMenuItem("Beenden (KI wird gestoppt)");
-        exit.Click += async (_, _) => await ExitAsync();
-        menu.Add(exit);
+        UpdateMenuState();
 
         tray = new TrayIcon { Icon = ledIcons[Led.Red], ToolTipText = "Local KI Manager", Menu = menu, IsVisible = true };
         tray.Clicked += (_, _) => ToggleWindow();
@@ -147,22 +151,27 @@ internal partial class App : Application, IManagerHost
     private ContextMenu WindowMenu()
     {
         var menu = new ContextMenu();
-        foreach (var (text, action) in Commands())
+        var withState = new List<(MenuItem Item, Func<bool> Enabled)>();
+        foreach (var (text, action, enabled) in Commands())
         {
             if (text == null) { menu.Items.Add(new Separator()); continue; }
             var item = new MenuItem { Header = text };
             item.Click += (_, _) => action!();
+            if (enabled != null) withState.Add((item, enabled));
             menu.Items.Add(item);
         }
-        var autostart = new MenuItem { Header = "Mit der Anmeldung starten", ToggleType = MenuItemToggleType.CheckBox, IsChecked = Autostart.Active };
-        autostart.Click += (_, _) => ToggleAutostart();
-        menu.Opening += (_, _) => autostart.IsChecked = Autostart.Active;
-        menu.Items.Add(autostart);
-        menu.Items.Add(new Separator());
-        var exit = new MenuItem { Header = "Beenden (KI wird gestoppt)" };
-        exit.Click += async (_, _) => await ExitAsync();
-        menu.Items.Add(exit);
+        menu.Opening += (_, _) => { foreach (var (item, enabled) in withState) item.IsEnabled = enabled(); };
         return menu;
+    }
+
+    /// <summary>Tray-Menü: „KI-Dienste starten/stoppen“ nach dem Zustand von llama-swap wählbar machen.</summary>
+    private void UpdateMenuState()
+    {
+        foreach (var (item, enabled) in trayItemsWithState)
+        {
+            bool on = enabled();
+            if (item.IsEnabled != on) item.IsEnabled = on;
+        }
     }
 
     /// <summary>Programm-Icon mit LED unten rechts (wie unter Windows).</summary>
@@ -190,6 +199,8 @@ internal partial class App : Application, IManagerHost
         if (z == null) return;
         TimeSpan interval = TimeSpan.FromMilliseconds(z.TextLive != null ? 1000 : 1500);   // während einer Antwort schneller
         if (tick.Interval != interval) tick.Interval = interval;
+        swapActive = z.SwapRunning || z.SwapStarting;
+        UpdateMenuState();
         if (tray != null)
         {
             if (currentLed != z.Led)
@@ -284,13 +295,22 @@ internal partial class App : Application, IManagerHost
         if (!Shell.Start(exe)) Hint($"{name} startet nicht.", HintKind.Error);
     }
 
-    private void OpenAccessKeys()
+    /// <summary>Einstellungen: Design, Autostart, Datenordner, Zugangsschlüssel.</summary>
+    private void OpenSettings()
     {
-        if (accessKeys != null) { accessKeys.ShowAndFocus(); return; }
-        accessKeys = new AccessKeysWindow(controller!.Swap.Key);
-        accessKeys.Closed += (_, _) => accessKeys = null;
-        accessKeys.ShowAndFocus();
+        if (settingsWindow != null) { settingsWindow.ShowAndFocus(); return; }
+        settingsWindow = new SettingsWindow(controller!.Swap.Key, ApplyTheme);
+        settingsWindow.Closed += (_, _) => settingsWindow = null;
+        settingsWindow.ShowAndFocus();
     }
+
+    /// <summary>Design aus den Einstellungen übernehmen; „Wie System“ folgt dem Desktop (Hell/Dunkel). Alle Fenster färben sich selbst um.</summary>
+    private void ApplyTheme() => RequestedThemeVariant = UserSettings.Theme switch
+    {
+        AppTheme.Light => ThemeVariant.Light,
+        AppTheme.Dark => ThemeVariant.Dark,
+        _ => ThemeVariant.Default,
+    };
 
     /// <summary>API-Key von llama-swap (LLAMA_SWAP_KEY) kopieren – für VS Code, den Chat auf dem Notebook usw.</summary>
     private async Task CopyKeyAsync()
@@ -306,18 +326,6 @@ internal partial class App : Application, IManagerHost
             Hint("API-Key in der Zwischenablage.", HintKind.Info);
         }
         catch (Exception ex) { Hint("Kopieren ging nicht: " + ex.Message, HintKind.Error); }
-    }
-
-    private void ToggleAutostart()
-    {
-        try
-        {
-            bool on = !Autostart.Active;
-            Autostart.Set(on);
-            if (autostartItem != null) autostartItem.IsChecked = on;
-            Hint(on ? "Local KI Manager startet jetzt mit der Anmeldung." : "Autostart ist aus.", HintKind.Info);
-        }
-        catch (Exception ex) { Hint("Autostart nicht geändert: " + ex.Message, HintKind.Error); }
     }
 
     private void Open(string target)
@@ -341,7 +349,7 @@ internal partial class App : Application, IManagerHost
         foreach (PosixSignalRegistration s in signals) s.Dispose();
         controller?.Dispose();
         if (tray != null) { tray.IsVisible = false; tray.Dispose(); }
-        accessKeys?.Close();
+        settingsWindow?.Close();
         window?.Close();
         desktop?.Shutdown();
     }

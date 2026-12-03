@@ -51,7 +51,7 @@ internal sealed class CivitaiDialog : WindowBase
         searchButton = MakeButton("Suchen", ThemeColors.AccentDark);
         var key = MakeButton("API-Key …", ThemeColors.Surface);
         tips.SetToolTip(key, "Civitai-API-Key setzen (kostenlos) – für LoRAs, die nur angemeldet geladen werden dürfen");
-        key.Click += (_, _) => { using var z = new AccessKeysDialog(Icon!, ""); z.ShowDialog(this); };
+        key.Click += (_, _) => { using var z = new SettingsWindow(Icon!, AccessKeys.Read("LLAMA_SWAP_KEY") ?? "", startTab: 1); z.ShowDialog(this); };
         var textLine = TextLine(search, kind, family, sorting, searchButton, nsfw, key);
         textLine.Dock = DockStyle.Top;
         textLine.Margin = new Padding(0);

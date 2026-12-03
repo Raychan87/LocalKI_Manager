@@ -4,20 +4,49 @@ using System.Runtime.InteropServices;
 
 namespace Local_KI_Manager;
 
-/// <summary>Dunkles Farbschema mit Lila als Akzent.</summary>
+/// <summary>Ein Farbschema. AccentDark ist die Fläche für Hervorgehobenes (Hauptknopf, aktiver Reiter, Auswahl).</summary>
+internal sealed record ColorScheme(
+    bool IsDark, Color Background, Color Surface, Color Border, Color Text, Color Dimmed,
+    Color Accent, Color AccentDark, Color AccentHover, Color Red, Color Yellow, Color Green, Color Blue)
+{
+    public Color[] All => new[] { Background, Surface, Border, Text, Dimmed, Accent, AccentDark, AccentHover, Red, Yellow, Green, Blue };
+}
+
+/// <summary>
+/// Farben für Hell und Dunkel mit Lila als Akzent (gleiche Werte wie Translate und Chat). Alle Fenster lesen die Farben
+/// über diese Klasse; <see cref="Recolor"/> färbt offene Fenster beim Wechsel um.
+/// </summary>
 internal static class ThemeColors
 {
-    public static readonly Color Background = Color.FromArgb(0x1C, 0x1A, 0x22);
-    public static readonly Color Surface = Color.FromArgb(0x26, 0x23, 0x2E);
-    public static readonly Color Border = Color.FromArgb(0x3A, 0x35, 0x45);
-    public static readonly Color Text = Color.FromArgb(0xE8, 0xE6, 0xED);
-    public static readonly Color Dimmed = Color.FromArgb(0x9A, 0x95, 0xA6);
-    public static readonly Color Accent = Color.FromArgb(0xA6, 0x6B, 0xFF);
-    public static readonly Color AccentDark = Color.FromArgb(0x4A, 0x33, 0x75);
-    public static readonly Color Red = Color.FromArgb(0xE5, 0x53, 0x4B);
-    public static readonly Color Yellow = Color.FromArgb(0xE8, 0xC1, 0x3E);
-    public static readonly Color Green = Color.FromArgb(0x3F, 0xC3, 0x80);
-    public static readonly Color Blue = Color.FromArgb(0x4B, 0x9B, 0xFF);
+    public static readonly ColorScheme DarkScheme = new(true,
+        Background: Color.FromArgb(0x1C, 0x1A, 0x22), Surface: Color.FromArgb(0x26, 0x23, 0x2E), Border: Color.FromArgb(0x3A, 0x35, 0x45),
+        Text: Color.FromArgb(0xE8, 0xE6, 0xED), Dimmed: Color.FromArgb(0x9A, 0x95, 0xA6), Accent: Color.FromArgb(0xA6, 0x6B, 0xFF),
+        AccentDark: Color.FromArgb(0x4A, 0x33, 0x75), AccentHover: Color.FromArgb(0x5A, 0x40, 0x8C),
+        Red: Color.FromArgb(0xE5, 0x53, 0x4B), Yellow: Color.FromArgb(0xE8, 0xC1, 0x3E), Green: Color.FromArgb(0x3F, 0xC3, 0x80),
+        Blue: Color.FromArgb(0x4B, 0x9B, 0xFF));
+
+    public static readonly ColorScheme LightScheme = new(false,
+        Background: Color.FromArgb(0xF7, 0xF6, 0xFA), Surface: Color.FromArgb(0xFF, 0xFF, 0xFF), Border: Color.FromArgb(0xD6, 0xD2, 0xDE),
+        Text: Color.FromArgb(0x1E, 0x1B, 0x24), Dimmed: Color.FromArgb(0x6B, 0x65, 0x77), Accent: Color.FromArgb(0x7B, 0x3F, 0xE4),
+        AccentDark: Color.FromArgb(0xE9, 0xDF, 0xFC), AccentHover: Color.FromArgb(0xDC, 0xCB, 0xFA),
+        Red: Color.FromArgb(0xC6, 0x2F, 0x28), Yellow: Color.FromArgb(0x8A, 0x61, 0x00), Green: Color.FromArgb(0x1E, 0x8A, 0x4C),
+        Blue: Color.FromArgb(0x2F, 0x6F, 0xD6));
+
+    public static ColorScheme Current { get; private set; } = DarkScheme;
+    public static bool IsDark => Current.IsDark;
+
+    public static Color Background => Current.Background;
+    public static Color Surface => Current.Surface;
+    public static Color Border => Current.Border;
+    public static Color Text => Current.Text;
+    public static Color Dimmed => Current.Dimmed;
+    public static Color Accent => Current.Accent;
+    public static Color AccentDark => Current.AccentDark;
+    public static Color AccentHover => Current.AccentHover;
+    public static Color Red => Current.Red;
+    public static Color Yellow => Current.Yellow;
+    public static Color Green => Current.Green;
+    public static Color Blue => Current.Blue;
 
     public static Color From(Led led) => led switch
     {
@@ -26,6 +55,73 @@ internal static class ThemeColors
         Led.Blue => Blue,
         _ => Green,
     };
+
+    /// <summary>LED im Tray-Symbol: immer die kräftigen Farben (die Taskleiste folgt nicht dem Design des Managers).</summary>
+    public static Color TrayLed(Led led) => led switch
+    {
+        Led.Red => DarkScheme.Red,
+        Led.Yellow => DarkScheme.Yellow,
+        Led.Blue => DarkScheme.Blue,
+        _ => DarkScheme.Green,
+    };
+
+    /// <summary>Schema nach der Einstellung wählen. true = es hat sich geändert (offene Fenster dann mit <see cref="Recolor"/> umfärben).</summary>
+    public static bool Use(AppTheme theme)
+    {
+        bool dark = theme switch { AppTheme.Light => false, AppTheme.Dark => true, _ => !SystemUsesLightTheme() };
+        ColorScheme next = dark ? DarkScheme : LightScheme;
+        if (ReferenceEquals(next, Current)) return false;
+        Current = next;
+        return true;
+    }
+
+    /// <summary>Windows-Einstellung „Standard-App-Modus“ (Hell/Dunkel).</summary>
+    private static bool SystemUsesLightTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int v && v != 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Färbt ein Fenster (oder Menü) samt allen Unterelementen von einem Schema ins andere um: Jede Farbe, die einer Farbe
+    /// des alten Schemas entspricht, wird durch die gleichnamige des neuen ersetzt. Selbst gezeichnete Teile lesen die
+    /// Farben beim Zeichnen und werden nur neu gezeichnet.
+    /// </summary>
+    public static void Recolor(Control control, ColorScheme from, ColorScheme to)
+    {
+        Color Map(Color c)
+        {
+            if (c.IsEmpty || c.A == 0) return c;
+            int i = Array.FindIndex(from.All, x => x.ToArgb() == c.ToArgb());
+            return i < 0 ? c : to.All[i];
+        }
+
+        Color back = Map(control.BackColor), fore = Map(control.ForeColor);
+        if (back != control.BackColor) control.BackColor = back;
+        if (fore != control.ForeColor) control.ForeColor = fore;
+        if (control is ButtonBase { FlatStyle: FlatStyle.Flat } b)
+        {
+            b.FlatAppearance.BorderColor = Map(b.FlatAppearance.BorderColor);
+            b.FlatAppearance.MouseOverBackColor = Map(b.FlatAppearance.MouseOverBackColor);
+        }
+        if (control is LinkLabel link)
+        {
+            link.LinkColor = Map(link.LinkColor);
+            link.ActiveLinkColor = Map(link.ActiveLinkColor);
+        }
+        if (control is ListBox or TextBoxBase { Multiline: true }) Dwm.ThemedScrollBars(control);
+        if (control is ToolStrip strip)
+            foreach (ToolStripItem item in strip.Items)
+                if (Map(item.ForeColor) is var itemFore && itemFore != item.ForeColor) item.ForeColor = itemFore;
+        if (control is Form form && form.IsHandleCreated) Dwm.TitleBar(form.Handle);
+
+        foreach (Control child in control.Controls) Recolor(child, from, to);
+        control.Invalidate();
+    }
 }
 
 internal static class Icons
@@ -77,10 +173,10 @@ internal static class Icons
     }
 }
 
-/// <summary>Dunkles Kontextmenü.</summary>
-internal sealed class DarkMenu : ToolStripProfessionalRenderer
+/// <summary>Kontextmenü in den Farben von <see cref="ThemeColors"/> (hell oder dunkel).</summary>
+internal sealed class MenuRenderer : ToolStripProfessionalRenderer
 {
-    public DarkMenu() : base(new DarkColors()) { RoundedEdges = false; }
+    public MenuRenderer() : base(new MenuColorTable()) { RoundedEdges = false; }
 
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
@@ -108,7 +204,7 @@ internal sealed class DarkMenu : ToolStripProfessionalRenderer
     }
 }
 
-internal sealed class DarkColors : ProfessionalColorTable
+internal sealed class MenuColorTable : ProfessionalColorTable
 {
     public override Color ToolStripDropDownBackground => ThemeColors.Surface;
     public override Color ImageMarginGradientBegin => ThemeColors.Surface;
@@ -133,10 +229,28 @@ internal static class Dwm
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    /// <summary>Dunkle Titelleiste (Windows 10 ab 20H1 und Windows 11).</summary>
-    public static void DarkTitleBar(IntPtr hwnd)
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
+
+    /// <summary>Titelleiste passend zu <see cref="ThemeColors"/>: dunkel oder hell (dunkel ab Windows 10 20H1).</summary>
+    public static void TitleBar(IntPtr hwnd)
     {
-        int on = 1;
-        try { DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); } catch { }
+        int on = ThemeColors.IsDark ? 1 : 0;
+        try { DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); } catch { }   // DWMWA_USE_IMMERSIVE_DARK_MODE
+    }
+
+    /// <summary>Bildlaufleisten (Listen, mehrzeilige Textfelder) passend zu <see cref="ThemeColors"/>, auch nachträglich beim Wechsel.</summary>
+    public static void ThemedScrollBars(Control c)
+    {
+        void Apply() { try { SetWindowTheme(c.Handle, ThemeColors.IsDark ? "DarkMode_Explorer" : "Explorer", null); } catch { } }
+        if (c.IsHandleCreated) Apply();
+        else c.HandleCreated += (_, _) => Apply();
+    }
+
+    /// <summary>Bildlaufleisten aller Listen und mehrzeiligen Textfelder in einem Fenster anpassen (beim Öffnen).</summary>
+    public static void ThemedScrollBarsIn(Control root)
+    {
+        if (root is ListBox or TextBoxBase { Multiline: true }) ThemedScrollBars(root);
+        foreach (Control child in root.Controls) ThemedScrollBarsIn(child);
     }
 }

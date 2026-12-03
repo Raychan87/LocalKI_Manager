@@ -6,41 +6,19 @@ using System.Text.Json;
 namespace Local_KI_Manager;
 
 /// <summary>
-/// Einstellungen des Programms unter Linux: nur der Datenordner (Standard ~/LocalKI).
-/// Liegt in ~/.config/Local_KI_Manager/settings.json; alles Übrige liegt im Datenordner selbst.
+/// Einstellungen des Programms unter Linux: der Datenordner (Standard ~/LocalKI). Er steht wie das Design in
+/// ~/.config/Local_KI_Manager/settings.json (<see cref="UserSettings"/>); alles Übrige liegt im Datenordner selbst.
 /// </summary>
 internal static class LinuxSettings
 {
-    private static string Folder => Path.Combine(
-        Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x
-            ? x : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config"),
-        "Local_KI_Manager");
-
-    private static string SettingsFile => Path.Combine(Folder, "settings.json");
-
     /// <summary>Vorschlag beim ersten Start.</summary>
     public static string DefaultDataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "LocalKI");
 
     /// <summary>Gewählter Datenordner, null = noch nicht gewählt (erster Start).</summary>
     public static string? DataFolder
     {
-        get
-        {
-            try
-            {
-                if (!File.Exists(SettingsFile)) return null;
-                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(SettingsFile));
-                return doc.RootElement.TryGetProperty("dataFolder", out JsonElement e) && e.GetString() is { Length: > 0 } s ? s : null;
-            }
-            catch { return null; }
-        }
-        set
-        {
-            Directory.CreateDirectory(Folder);
-            File.WriteAllText(SettingsFile, JsonSerializer.Serialize(new Dictionary<string, string?> { ["dataFolder"] = value },
-                                                              new JsonSerializerOptions { WriteIndented = true }),
-                              new UTF8Encoding(false));
-        }
+        get => UserSettings.GetString("dataFolder");
+        set => UserSettings.SetString("dataFolder", value);
     }
 
     /// <summary>

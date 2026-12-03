@@ -1,0 +1,226 @@
+namespace Local_KI_Manager;
+
+/// <summary>
+/// Einstellungen des Managers in einem Fenster mit Reitern (Knopfleiste wie im Fenster „Bilder &amp; Rezepte“):
+///   Allgemein        – Design (Wie System / Hell / Dunkel), mit Windows starten, Verknüpfung auf dem Desktop
+///   Zugangsschlüssel – Civitai (CIVITAI_TOKEN) und Hugging Face (HF_TOKEN) setzen, LLAMA_SWAP_KEY anzeigen/kopieren
+/// Ein „Speichern“ unten gilt für alle Reiter; die Desktop-Verknüpfung wirkt sofort.
+/// </summary>
+internal sealed class SettingsWindow : WindowBase
+{
+    private static readonly string[] TabNames = { "Allgemein", "Zugangsschlüssel" };
+    private static readonly string[] ThemeNames = { "Wie System", "Hell", "Dunkel" };   // Reihenfolge wie AppTheme
+
+    /// <summary>Design wurde gespeichert: der Tray übernimmt es und färbt alle offenen Fenster um.</summary>
+    public static event Action? ThemeSaved;
+
+    private readonly List<Button> tabs = new();
+    private readonly List<Panel> pages = new();
+    private readonly ComboBox theme;
+    private readonly CheckBox autostart;
+    private readonly List<(string Name, TextBox Field)> keyFields = new();
+    private readonly Label status;
+    private int activeTab;
+
+    /// <param name="startTab">Reiter beim Öffnen: 0 = Allgemein, 1 = Zugangsschlüssel.</param>
+    public SettingsWindow(Icon icon, string swapKey, int startTab = 0) : base("Local KI Manager – Einstellungen", icon)
+    {
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        ClientSize = new Size(S(720), S(580));
+        int width = S(640);   // Breite für Hinweise
+
+        // ---------------- Reiter „Allgemein“
+        var general = NewPage();
+        theme = Dropdown(S(200), ThemeNames);
+        general.Controls.Add(Section("Aussehen"));
+        general.Controls.Add(TextLine(new Label { Text = "Design", AutoSize = true, Margin = new Padding(0, S(5), S(12), 0) }, theme));
+        general.Controls.Add(HintLabel("„Wie System“ folgt der Windows-Einstellung „Standard-App-Modus“ (Einstellungen → Personalisierung → Farben).", width));
+
+        autostart = new CheckBox { Text = "Mit Windows starten", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) };
+        general.Controls.Add(Section("Start"));
+        general.Controls.Add(autostart);
+        general.Controls.Add(HintLabel("Der Manager startet bei der Anmeldung im Tray und startet llama-swap und den Bild-MCP.", width));
+
+        var shortcut = MakeButton("Verknüpfung auf dem Desktop anlegen", ThemeColors.Surface);
+        shortcut.Margin = new Padding(0, S(6), 0, 0);
+        shortcut.Click += (_, _) => CreateShortcut();
+        general.Controls.Add(Section("Desktop"));
+        general.Controls.Add(shortcut);
+        general.Controls.Add(HintLabel("Legt „Local KI Manager“ auf dem Desktop an (oder erneuert sie). Wirkt sofort.", width));
+
+        // ---------------- Reiter „Zugangsschlüssel“
+        var keys = NewPage();
+        KeyBlock(keys, "Civitai (CIVITAI_TOKEN)", "CIVITAI_TOKEN",
+                 "Kostenlos. Nötig für LoRAs, deren Ersteller den Download nur angemeldet erlauben. Auf civitai.com anmelden → Einstellungen → „API Keys“ → „Add API key“.",
+                 "https://civitai.com/user/account", "API-Key auf civitai.com erzeugen", width);
+        KeyBlock(keys, "Hugging Face (HF_TOKEN)", "HF_TOKEN",
+                 "Kostenlos. Nötig für Modelle mit Zugangsbeschränkung (Lizenz auf der Modellseite bestätigen). Token mit Leserecht genügt.",
+                 "https://huggingface.co/settings/tokens", "Token auf huggingface.co erzeugen", width);
+
+        // llama-swap-Key nur anzeigen/kopieren (wird beim ersten Start erzeugt)
+        var key = Input("", S(440));
+        key.Text = swapKey;
+        key.ReadOnly = true;
+        key.UseSystemPasswordChar = true;
+        var keyShow = new CheckBox { Text = "anzeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(8), S(4), 0, 0) };
+        keyShow.CheckedChanged += (_, _) => key.UseSystemPasswordChar = !keyShow.Checked;
+        var keyCopy = FieldButton("Kopieren", key);
+        keyCopy.Click += (_, _) => { if (swapKey.Length > 0) Clipboard.SetText(swapKey); };
+        keys.Controls.Add(Section("Local KI (LLAMA_SWAP_KEY)"));
+        keys.Controls.Add(HintLabel("Der Schlüssel für VS Code, den Chat auf dem Notebook und andere Programme. Wird hier nur angezeigt.", width));
+        keys.Controls.Add(TextLine(key, keyCopy, keyShow));
+
+        // ---------------- Reiterleiste oben
+        var tabBar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, Height = S(50), ColumnCount = TabNames.Length, RowCount = 1, Padding = new Padding(S(20), S(12), S(20), 0),
+        };
+        for (int i = 0; i < TabNames.Length; i++)
+        {
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / TabNames.Length));
+            var b = MakeButton(TabNames[i], ThemeColors.Surface);
+            b.AutoSize = false;
+            b.Dock = DockStyle.Fill;
+            b.Padding = Padding.Empty;
+            b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == TabNames.Length - 1 ? 0 : S(3), 0);
+            int index = i;
+            b.Click += (_, _) => ShowTab(index);
+            tabs.Add(b);
+            tabBar.Controls.Add(b, i, 0);
+        }
+
+        // ---------------- Knopfleiste unten
+        var save = MakeButton("Speichern", ThemeColors.AccentDark);
+        var closeButton = MakeButton("Schließen", ThemeColors.Surface);
+        save.Click += (_, _) => Save();
+        closeButton.Click += (_, _) => Close();
+        CancelButton = closeButton;
+        var buttons = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(0, S(12), S(12), 0),
+        };
+        buttons.Controls.AddRange(new Control[] { save, closeButton });
+        status = new Label { Dock = DockStyle.Fill, ForeColor = ThemeColors.Dimmed, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(S(20), 0, S(8), 0) };
+        var bar = new Panel { Dock = DockStyle.Bottom, Height = S(60), BackColor = ThemeColors.Surface };
+        bar.Controls.Add(status);
+        bar.Controls.Add(buttons);
+        bar.Paint += (_, e) => { using var p = new Pen(ThemeColors.Border); e.Graphics.DrawLine(p, 0, 0, bar.Width, 0); };
+
+        var content = new Panel { Dock = DockStyle.Fill };
+        foreach (Panel page in pages) content.Controls.Add(page);
+        Controls.Add(content);
+        Controls.Add(tabBar);
+        Controls.Add(bar);
+
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Tab && e.Control)   // Strg+Tab / Strg+Umschalt+Tab: nächster / voriger Reiter
+            {
+                ShowTab((activeTab + (e.Shift ? pages.Count - 1 : 1)) % pages.Count);
+                e.Handled = true;
+            }
+        };
+
+        Fill();
+        ShowTab(Math.Clamp(startTab, 0, pages.Count - 1));
+        Shown += (_, _) => ActiveControl = null;   // kein vorausgewähltes (blau markiertes) Feld
+    }
+
+    /// <summary>Neue Seite (für den nächsten Reiter): Spalte mit Bildlauf im Inhaltsbereich.</summary>
+    private FlowLayoutPanel NewPage()
+    {
+        var column = Column();
+        column.Padding = new Padding(S(20), S(2), S(20), S(16));
+        var page = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
+        page.Controls.Add(column);
+        pages.Add(page);
+        return column;
+    }
+
+    private void ShowTab(int index)
+    {
+        activeTab = index;
+        for (int i = 0; i < pages.Count; i++)
+        {
+            bool active = i == index;
+            pages[i].Visible = active;
+            tabs[i].BackColor = active ? ThemeColors.AccentDark : ThemeColors.Surface;
+            tabs[i].FlatAppearance.BorderColor = active ? ThemeColors.Accent : ThemeColors.Border;
+            tabs[i].FlatAppearance.MouseOverBackColor = active ? ThemeColors.AccentHover : ThemeColors.Border;
+        }
+    }
+
+    private Label HintLabel(string text, int width) => new()
+    {
+        Text = text, AutoSize = true, MaximumSize = new Size(width, 0), ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(2), 0, S(4)),
+    };
+
+    private void KeyBlock(FlowLayoutPanel page, string title, string variable, string hint, string url, string urlText, int width)
+    {
+        var field = Input("nicht gesetzt", S(440));
+        field.UseSystemPasswordChar = true;
+        var show = new CheckBox { Text = "anzeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(8), S(4), 0, 0) };
+        show.CheckedChanged += (_, _) => field.UseSystemPasswordChar = !show.Checked;
+        var copy = FieldButton("Kopieren", field);
+        copy.Click += (_, _) => { if (field.Text.Trim().Length > 0) Clipboard.SetText(field.Text.Trim()); };
+        var link = new LinkLabel { Text = urlText, AutoSize = true, LinkColor = ThemeColors.Accent, ActiveLinkColor = ThemeColors.Text, Margin = new Padding(0, S(4), 0, 0) };
+        link.LinkClicked += (_, _) => Open(url);
+        page.Controls.Add(Section(title));
+        page.Controls.Add(HintLabel(hint, width));
+        page.Controls.Add(TextLine(field, copy, show));
+        page.Controls.Add(link);
+        keyFields.Add((variable, field));
+    }
+
+    /// <summary>Gespeicherte Werte in die Felder.</summary>
+    private void Fill()
+    {
+        theme.SelectedIndex = (int)UserSettings.Theme;
+        autostart.Checked = Autostart.Active;
+        foreach (var (name, field) in keyFields) field.Text = AccessKeys.Read(name) ?? "";
+    }
+
+    private void Save()
+    {
+        var problems = new List<string>();
+        try
+        {
+            UserSettings.Theme = (AppTheme)Math.Max(0, theme.SelectedIndex);
+            ThemeSaved?.Invoke();
+        }
+        catch (Exception ex) { problems.Add("Design: " + ex.Message); }
+        try
+        {
+            if (autostart.Checked != Autostart.Active) Autostart.Set(autostart.Checked);
+        }
+        catch (Exception ex) { problems.Add("Autostart: " + ex.Message); }
+        try
+        {
+            foreach (var (name, field) in keyFields) AccessKeys.Set(name, field.Text);
+        }
+        catch (Exception ex) { problems.Add("Zugangsschlüssel: " + ex.Message); }
+
+        if (problems.Count == 0)
+            ShowStatus("Gespeichert. Neue Schlüssel gelten sofort für den Manager; schon laufende Programme sehen sie erst nach ihrem Neustart.", ThemeColors.Green);
+        else
+            ShowStatus("Nicht alles gespeichert – " + string.Join(" · ", problems), ThemeColors.Red);
+    }
+
+    private void CreateShortcut()
+    {
+        try
+        {
+            Autostart.DesktopShortcut();
+            ShowStatus("Verknüpfung „Local KI Manager“ liegt auf dem Desktop.", ThemeColors.Green);
+        }
+        catch (Exception ex) { ShowStatus("Verknüpfung nicht angelegt: " + ex.Message, ThemeColors.Red); }
+    }
+
+    private void ShowStatus(string text, Color color)
+    {
+        status.ForeColor = color;
+        status.Text = text;
+    }
+}
