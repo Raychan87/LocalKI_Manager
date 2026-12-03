@@ -13,6 +13,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Popup popup;
     private readonly Triggers triggers;
     private readonly NotifyIcon tray;
+    private readonly ContextMenuStrip menu;
     private SettingsWindow? settingsWindow;
     private bool exiting, fetchingText;
 
@@ -21,6 +22,7 @@ internal sealed class TrayApp : ApplicationContext
         llm.Configure(settings.SwapBase, settings.Key);
         Autostart.UpdatePath();
         icon = Icons.App();
+        Palette.Use(settings.Theme);   // vor dem Anlegen der Fenster: sie übernehmen die Farben beim Erstellen
 
         window = new MainWindow(settings, llm, icon, OpenSettings);
         _ = window.Handle;   // Handle sofort anlegen: ShowFromOutside marshalt darüber in den UI-Thread
@@ -43,7 +45,7 @@ internal sealed class TrayApp : ApplicationContext
             window.ApplyResult(original, translation, kanji);
         });
 
-        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), ShowImageMargin = false };
+        menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false };
         menu.Items.Add(MenuItem("Öffnen", () => window.ShowAndFocus()));
         menu.Items.Add(MenuItem("Zwischenablage übersetzen", TranslateClipboard));
         menu.Items.Add(MenuItem("Einstellungen …", OpenSettings));
@@ -59,10 +61,30 @@ internal sealed class TrayApp : ApplicationContext
         {
             llm.Configure(settings.SwapBase, settings.Key);
             triggers.Configure(settings);
+            ApplyTheme();
         };
+        // „Wie System“: einem Wechsel in den Windows-Einstellungen sofort folgen
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _ = ModelList.LoadAsync(llm, settings);
         if (!trayOnly) window.ShowAndFocus();
+    }
+
+    // ================================================================ Design
+
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category != Microsoft.Win32.UserPreferenceCategory.General || settings.Theme != AppTheme.System) return;
+        if (!window.IsDisposed) window.BeginInvoke(ApplyTheme);   // Ereignis kann aus einem anderen Thread kommen
+    }
+
+    /// <summary>Design nach der Einstellung wählen und alle Fenster sowie das Tray-Menü sofort umfärben.</summary>
+    private void ApplyTheme()
+    {
+        ColorScheme old = Palette.Current;
+        if (!Palette.Use(settings.Theme)) return;
+        foreach (Control? c in new Control?[] { window, popup, settingsWindow, menu })
+            if (c is { IsDisposed: false }) Palette.Recolor(c, old, Palette.Current);
     }
 
     /// <summary>Zweiter Programmstart (z. B. Knopf im Manager): Fenster nach vorn holen. Aus einem Fremd-Thread.</summary>
@@ -138,6 +160,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             triggers.Dispose();
             tray.Visible = false;
             tray.Dispose();

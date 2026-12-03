@@ -16,6 +16,9 @@ internal interface IChatHost
     Task CopyTextAsync(string text);
 
     Task CopyImageAsync(string path);
+
+    /// <summary>Die Oberfläche ist jetzt hell bzw. dunkel: Fenster (Titelleiste, Hintergrund) anpassen.</summary>
+    void SetDarkMode(bool dark);
 }
 
 /// <summary>
@@ -190,6 +193,7 @@ internal sealed class ChatController : IDisposable
                             ["keySet"] = settings.Key.Length > 0, ["systemPrompt"] = settings.SystemPrompt,
                             ["defaultSystemPrompt"] = Settings.DefaultSystemPrompt,
                             ["imageTools"] = settings.ImageToolsEnabled, ["webTools"] = settings.WebToolsEnabled,
+                            ["theme"] = settings.Theme,
                         },
                     });
                     PostChatList();
@@ -204,11 +208,15 @@ internal sealed class ChatController : IDisposable
                     if (m["key"]?.GetValue<string>() is string k && k.Length > 0) settings.Key = k;
                     if (m["deleteKey"]?.GetValue<bool>() == true) settings.EncryptedKey = null;
                     settings.SystemPrompt = m["systemPrompt"]?.GetValue<string>() is string sp && sp.Trim().Length > 0 ? sp : Settings.DefaultSystemPrompt;
+                    settings.Theme = m["theme"]?.GetValue<string>() is "light" or "dark" ? m["theme"]!.GetValue<string>() : "system";
                     settings.Save();
                     await ConnectAsync();
                     break;
                 case "connect":
                     await ConnectAsync();
+                    break;
+                case "theme":
+                    host.SetDarkMode(m!["dark"]?.GetValue<bool>() ?? true);
                     break;
                 case "toolToggles":
                     settings.ImageToolsEnabled = m!["images"]?.GetValue<bool>() ?? true;

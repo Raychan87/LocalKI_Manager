@@ -23,7 +23,7 @@ internal static class Ui
             UseMnemonic = false, Padding = Padding.Empty, Margin = Padding.Empty,
         };
         b.FlatAppearance.BorderColor = primary ? Palette.Accent : Palette.Border;
-        b.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(0x5A, 0x40, 0x8C) : Palette.Border;
+        b.FlatAppearance.MouseOverBackColor = primary ? Palette.AccentHover : Palette.Border;
         b.EnabledChanged += (_, _) => b.ForeColor = b.Enabled ? Palette.Text : Palette.Dimmed;
         return b;
     }
@@ -31,9 +31,9 @@ internal static class Ui
     /// <summary>Breite eines Knopfs passend zum Text.</summary>
     public static int ButtonWidth(Button b) => TextRenderer.MeasureText(b.Text, b.Font).Width + S(b, 28);
 
-    public static DarkComboBox NewCombo(params object[] items)
+    public static ThemedComboBox NewCombo(params object[] items)
     {
-        var c = new DarkComboBox();
+        var c = new ThemedComboBox();
         c.Items.AddRange(items);
         if (items.Length > 0) c.SelectedIndex = 0;
         return c;
@@ -70,14 +70,14 @@ internal static class Ui
 }
 
 /// <summary>
-/// Dunkles Auswahlfeld: Einträge selbst gezeichnet (keine blaue Systemmarkierung), Pfeil-Bereich dunkel übermalt,
+/// Auswahlfeld in den Farben der Palette: Einträge selbst gezeichnet (keine blaue Systemmarkierung), Pfeil-Bereich übermalt,
 /// Höhe exakt einstellbar (<see cref="SetHeight"/>) – damit es so hoch ist wie die Knöpfe daneben.
 /// </summary>
-internal sealed class DarkComboBox : ComboBox
+internal sealed class ThemedComboBox : ComboBox
 {
     private const int WM_PAINT = 0x0F;
 
-    public DarkComboBox()
+    public ThemedComboBox()
     {
         DropDownStyle = ComboBoxStyle.DropDownList;
         DrawMode = DrawMode.OwnerDrawFixed;
@@ -148,7 +148,7 @@ internal sealed class TextFrame : Panel
         // Farben nach ReadOnly setzen (ReadOnly würde sonst den grauen Systemhintergrund nehmen)
         Box.BackColor = Palette.Surface;
         Box.ForeColor = Palette.Text;
-        Dwm.DarkScrollBars(Box);
+        Dwm.ThemedScrollBars(Box);
         Box.GotFocus += (_, _) => Invalidate();
         Box.LostFocus += (_, _) => Invalidate();
         Controls.Add(Box);

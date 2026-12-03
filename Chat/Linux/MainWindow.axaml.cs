@@ -31,6 +31,8 @@ public partial class MainWindow : Window, IChatHost
         controller = new ChatController(this, settings);
         Width = Math.Max(800, settings.WindowWidth);
         Height = Math.Max(600, settings.WindowHeight);
+        // Bis die Oberfläche ihr Design meldet ({type:"theme"}): „light“ sofort hell, sonst dunkel wie bisher
+        if (settings.Theme == "light") ApplyColors(false);
 
         web.EnvironmentRequested += (_, e) =>
         {
@@ -150,5 +152,22 @@ public partial class MainWindow : Window, IChatHost
         copiedImage = new Bitmap(path);
         await Clipboard.SetBitmapAsync(copiedImage);
         previous?.Dispose();
+    }
+
+    public void SetDarkMode(bool dark)
+    {
+        if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(() => SetDarkMode(dark)); return; }
+        ApplyColors(dark);
+    }
+
+    /// <summary>Fenster, Fehlermeldung und Systemdialoge hell oder dunkel – passend zur Oberfläche (Farben wie in app.css).</summary>
+    private void ApplyColors(bool dark)
+    {
+        if (Avalonia.Application.Current is { } app)
+            app.RequestedThemeVariant = dark ? Avalonia.Styling.ThemeVariant.Dark : Avalonia.Styling.ThemeVariant.Light;
+        var background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse(dark ? "#1C1A22" : "#F7F6FA"));
+        Background = background;
+        web.Background = background;
+        errorLabel.Foreground = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse(dark ? "#E8E6ED" : "#1E1B24"));
     }
 }

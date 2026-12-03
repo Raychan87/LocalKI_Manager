@@ -55,6 +55,8 @@ internal sealed class Settings
     public string? LastModel { get; set; }
     public bool ImageToolsEnabled { get; set; } = true;
     public bool WebToolsEnabled { get; set; } = true;
+    /// <summary>Design der Oberfläche: "system" (folgt Hell/Dunkel des Systems), "light" oder "dark".</summary>
+    public string Theme { get; set; } = "system";
     public int WindowWidth { get; set; } = 1200;
     public int WindowHeight { get; set; } = 820;
 

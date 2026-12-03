@@ -40,7 +40,7 @@ internal sealed class MainWindow : Form
         DoubleBuffered = true;
         MinimumSize = new Size(S(780), S(460));
         Size = new Size(Math.Max(S(780), S(settings.WindowWidth)), Math.Max(S(460), S(settings.WindowHeight)));
-        HandleCreated += (_, _) => Dwm.DarkTitleBar(Handle);
+        HandleCreated += (_, _) => Dwm.TitleBar(Handle);
 
         title = new Label { Text = "Local KI Translate", Font = Ui.TitleFont, AutoSize = true, ForeColor = Palette.Text, BackColor = Color.Transparent };
         settingsButton = Ui.NewButton("Einstellungen");

@@ -96,7 +96,7 @@ internal sealed class Popup : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        Dwm.DarkTitleBar(Handle);
+        Dwm.TitleBar(Handle);
     }
 
     protected override void OnPaint(PaintEventArgs e)

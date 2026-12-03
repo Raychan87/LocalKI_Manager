@@ -22,7 +22,7 @@ internal sealed class SettingsWindow : Form
 
     private readonly TextBox server, key;
     private readonly NumericUpDown port, ccTime;
-    private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton;
+    private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme;
     private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey;
     private readonly HotkeyBox hotkey;
     private readonly TextBox exclusions;
@@ -44,7 +44,7 @@ internal sealed class SettingsWindow : Form
         KeyPreview = true;
         MinimumSize = new Size(S(600), S(420));
         Size = new Size(S(700), S(560));
-        HandleCreated += (_, _) => Dwm.DarkTitleBar(Handle);
+        HandleCreated += (_, _) => Dwm.TitleBar(Handle);
 
         // Steuerelemente
         model = Ui.NewCombo();
@@ -71,12 +71,13 @@ internal sealed class SettingsWindow : Form
         clickEnabled = Ui.NewCheckBox("Taste + Mausklick");
         clickModifier = Ui.NewCombo("Alt", "Strg", "Umschalt");
         clickButton = Ui.NewCombo("Rechtsklick", "Mittelklick");
+        theme = Ui.NewCombo("Wie System", "Hell", "Dunkel");   // Reihenfolge wie AppTheme
         exclusions = Ui.NewInput("z. B. game.exe, photoshop.exe");
         joinLines = Ui.NewCheckBox("Zeilenumbrüche aus PDFs zu Absätzen zusammenfügen");
         translateWhileTyping = Ui.NewCheckBox("Im Fenster beim Tippen automatisch übersetzen");
         autostart = Ui.NewCheckBox("Mit Windows starten (nur im Tray)");
 
-        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions })
+        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme })
             c.Margin = new Padding(0, S(3), S(8), S(3));
         server.Width = S(220);
         port.Width = S(90);
@@ -88,6 +89,7 @@ internal sealed class SettingsWindow : Form
         hotkey.Width = S(240);
         clickModifier.Width = S(120);
         clickButton.Width = S(150);
+        theme.Width = S(200);
         exclusions.Width = S(380);
         foreach (Button b in new[] { testButton, reloadButton })
         {
@@ -133,6 +135,7 @@ internal sealed class SettingsWindow : Form
         NewPage();   // Allgemein
         Field("", translateWhileTyping);
         Field("", autostart);
+        Field("Design", theme);
 
         content.Resize += (_, _) => WrapHints();
 
@@ -229,7 +232,7 @@ internal sealed class SettingsWindow : Form
             pages[i].Visible = active;
             tabs[i].BackColor = active ? Palette.AccentDark : Palette.Surface;
             tabs[i].FlatAppearance.BorderColor = active ? Palette.Accent : Palette.Border;
-            tabs[i].FlatAppearance.MouseOverBackColor = active ? Color.FromArgb(0x5A, 0x40, 0x8C) : Palette.Border;
+            tabs[i].FlatAppearance.MouseOverBackColor = active ? Palette.AccentHover : Palette.Border;
         }
         WrapHints();
     }
@@ -286,7 +289,7 @@ internal sealed class SettingsWindow : Form
                     b.Size = new Size(Ui.ButtonWidth(b), h);
                     c.Margin = new Padding(0, 0, rightMargin, 0);
                     break;
-                case DarkComboBox combo:
+                case ThemedComboBox combo:
                     combo.SetHeight(h);
                     c.Margin = new Padding(0, Math.Max(0, (h - combo.Height) / 2), rightMargin, 0);
                     break;
@@ -344,6 +347,7 @@ internal sealed class SettingsWindow : Form
         exclusions.Text = settings.Exclusions;
         joinLines.Checked = settings.JoinLines;
         translateWhileTyping.Checked = settings.TranslateWhileTyping;
+        theme.SelectedIndex = (int)settings.Theme;
         autostart.Checked = Autostart.IsEnabled;
         UpdateEnabled();
         UpdateFormatHint();
@@ -424,13 +428,14 @@ internal sealed class SettingsWindow : Form
         settings.Exclusions = exclusions.Text.Trim();
         settings.JoinLines = joinLines.Checked;
         settings.TranslateWhileTyping = translateWhileTyping.Checked;
+        settings.Theme = (AppTheme)Math.Max(0, theme.SelectedIndex);
         settings.Save();
 
         var problems = new List<string>();
         try { if (autostart.Checked != Autostart.IsEnabled) Autostart.Set(autostart.Checked); }
         catch (Exception ex) { problems.Add("Autostart: " + ex.Message); }
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
-        settings.NotifyChanged();   // Tray richtet die Auslöser neu ein und meldet ggf. ein belegtes Kürzel
+        settings.NotifyChanged();   // Tray richtet die Auslöser neu ein, wechselt ggf. das Design und meldet ein belegtes Kürzel
         if (settings.HotkeyEnabled && !Triggers.HotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.HotkeyKeys)} ist schon belegt.");
         status.Text = problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems);
         status.ForeColor = problems.Count == 0 ? Palette.Green : Palette.Yellow;

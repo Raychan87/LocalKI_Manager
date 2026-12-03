@@ -6,7 +6,8 @@
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' https://data.local data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'">
   <title>Local KI Chat</title>
-  <link rel="stylesheet" href="lib/cdn-assets/github-dark.min.css">
+  <link id="codeDark" rel="stylesheet" href="lib/cdn-assets/github-dark.min.css">
+  <link id="codeLight" rel="stylesheet" href="lib/cdn-assets/github.min.css" disabled>
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -84,6 +85,7 @@
     <label>API-Key (LLAMA_SWAP_KEY)<input id="settingsKey" type="password" autocomplete="off"></label>
     <label class="small"><input id="settingsDeleteKey" type="checkbox"> gespeicherten Key löschen (dann gilt die Umgebungsvariable LLAMA_SWAP_KEY)</label>
     <label>Systemanweisung<textarea id="settingsSystemPrompt" rows="7"></textarea></label>
+    <label>Design<select id="settingsTheme"><option value="system">Wie System</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></label>
     <div class="bar">
       <button id="settingsDefault" class="btn flat">Standard-Anweisung</button>
       <span class="spacer"></span>

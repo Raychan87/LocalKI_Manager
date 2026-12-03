@@ -1,4 +1,4 @@
-<!-- Der Chat ist (wie unter Windows) dunkel; Hell/Dunkel kommt später für beide Fassungen (docs\todo\chat.md). -->
+<!-- Hell oder Dunkel stellt die Oberfläche ein (Einstellung „Design“); das Fenster folgt über MainWindow.SetDarkMode. -->
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Local_KI_Chat.App"
@@ -7,6 +7,7 @@
     <FluentTheme>
       <FluentTheme.Palettes>
         <ColorPaletteResources x:Key="Dark" Accent="#A66BFF" RegionColor="#1C1A22" BaseHigh="#E8E6ED" />
+        <ColorPaletteResources x:Key="Light" Accent="#7B3FE4" RegionColor="#F7F6FA" BaseHigh="#1E1B24" />
       </FluentTheme.Palettes>
     </FluentTheme>
   </Application.Styles>

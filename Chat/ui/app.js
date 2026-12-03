@@ -618,15 +618,29 @@ function openSettings() {
   $("#settingsServer").value = e.server || "127.0.0.1"; $("#settingsSwapPort").value = e.swapPort || 9292; $("#settingsMcpPort").value = e.mcpPort || 9294;
   $("#settingsKey").value = ""; $("#settingsKey").placeholder = e.keySet ? "gespeichert – leer lassen, um ihn zu behalten" : "Key aus der Datei config.yaml bzw. LLAMA_SWAP_KEY";
   $("#settingsDeleteKey").checked = false; $("#settingsSystemPrompt").value = e.systemPrompt || "";
+  $("#settingsTheme").value = e.theme || "system";
   $("#settings").hidden = false; $("#settingsServer").focus();
 }
 $("#settingsButton").onclick = openSettings;
+
+// Design: „system“ folgt dem Hell/Dunkel des Systems (auch bei einem Wechsel); das Fenster (Titelleiste) zieht über {type:"theme"} mit
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function applyTheme() {
+  const theme = state.settings.theme || "system";
+  const dark = theme === "dark" || (theme === "system" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("#codeDark").disabled = !dark; $("#codeLight").disabled = dark;
+  post({ type: "theme", dark });
+}
+systemDark.addEventListener("change", () => { if ((state.settings.theme || "system") === "system") applyTheme(); });
 $("#settingsCancel").onclick = () => $("#settings").hidden = true;
 $("#settingsDefault").onclick = () => $("#settingsSystemPrompt").value = state.settings.defaultSystemPrompt || "";
 $("#settingsSave").onclick = () => {
   const e = { type: "saveSettings", server: $("#settingsServer").value.trim() || "127.0.0.1", swapPort: Number($("#settingsSwapPort").value) || 9292,
-    mcpPort: Number($("#settingsMcpPort").value) || 9294, key: $("#settingsKey").value.trim(), deleteKey: $("#settingsDeleteKey").checked, systemPrompt: $("#settingsSystemPrompt").value };
-  Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, systemPrompt: e.systemPrompt, keySet: state.settings.keySet || !!e.key });
+    mcpPort: Number($("#settingsMcpPort").value) || 9294, key: $("#settingsKey").value.trim(), deleteKey: $("#settingsDeleteKey").checked, systemPrompt: $("#settingsSystemPrompt").value,
+    theme: $("#settingsTheme").value };
+  Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, systemPrompt: e.systemPrompt, theme: e.theme, keySet: state.settings.keySet || !!e.key });
+  applyTheme();
   post(e); $("#settings").hidden = true; $("#connectionText").textContent = "verbinde …";
 };
 
@@ -754,7 +768,7 @@ function showGallery(list) {
 
 bridge.listen((m) => {
   switch (m.type) {
-    case "init": state.settings = m.settings;
+    case "init": state.settings = m.settings; applyTheme();
       $("#toggleWeb").classList.toggle("on", m.settings.webTools);
       $("#toggleImages").classList.toggle("on", m.settings.imageTools); break;
     case "connection":

@@ -12,8 +12,10 @@ namespace Local_KI_Chat;
 /// </summary>
 internal sealed class MainWindow : Form, IChatHost
 {
-    private readonly WebView2 web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1C, 0x1A, 0x22) };
+    private static readonly Color DarkBackground = Color.FromArgb(0x1C, 0x1A, 0x22), LightBackground = Color.FromArgb(0xF7, 0xF6, 0xFA);
+    private readonly WebView2 web = new() { Dock = DockStyle.Fill };
     private readonly Settings settings = Settings.Load();
+    private bool dark;
     private readonly ChatController controller;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
 
@@ -25,7 +27,9 @@ internal sealed class MainWindow : Form, IChatHost
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(Math.Max(800, settings.WindowWidth), Math.Max(600, settings.WindowHeight));
         MinimumSize = new Size(760, 520);
-        BackColor = Color.FromArgb(0x1C, 0x1A, 0x22);
+        // Bis die Oberfläche ihr Design meldet ({type:"theme"}): nach der Einstellung, damit beim Start nichts aufblitzt
+        dark = settings.Theme switch { "light" => false, "dark" => true, _ => !SystemUsesLightTheme() };
+        BackColor = web.DefaultBackgroundColor = dark ? DarkBackground : LightBackground;
         Controls.Add(web);
         Load += async (_, _) => await StartAsync();
         FormClosing += (_, _) =>
@@ -110,32 +114,57 @@ internal sealed class MainWindow : Form, IChatHost
         return Task.CompletedTask;
     }
 
+    public void SetDarkMode(bool isDark)
+    {
+        if (InvokeRequired) { BeginInvoke(() => SetDarkMode(isDark)); return; }
+        dark = isDark;
+        BackColor = web.DefaultBackgroundColor = dark ? DarkBackground : LightBackground;
+        if (IsHandleCreated) ApplyTitleBar();
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing) { timer.Dispose(); controller.Dispose(); }
         base.Dispose(disposing);
     }
 
-    // ------------------------------------------------------------------ Dunkle Titelleiste
+    // ------------------------------------------------------------------ Titelleiste (hell/dunkel)
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
-    /// <summary>Titelleiste dunkel (Windows 10/11) und in den Farben des Chats (Windows 11).</summary>
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        ApplyTitleBar();
+    }
+
+    /// <summary>Titelleiste hell oder dunkel (Windows 10/11) und in den Farben des Chats (Windows 11).</summary>
+    private void ApplyTitleBar()
+    {
         try
         {
-            int on = 1;
+            int on = dark ? 1 : 0;
             DwmSetWindowAttribute(Handle, 20, ref on, sizeof(int));          // DWMWA_USE_IMMERSIVE_DARK_MODE
-            int background = 0x00221A1C;                                    // #1C1A22 als COLORREF (0x00BBGGRR)
-            int text = 0x00EDE6E8;                                          // #E8E6ED
-            int border = 0x0045353A;                                        // #3A3545 (Linienfarbe)
+            // Farben als COLORREF (0x00BBGGRR): Hintergrund, Text, Rand (Linienfarbe) wie in app.css
+            int background = dark ? 0x00221A1C : 0x00FAF6F7;               // #1C1A22 / #F7F6FA
+            int text = dark ? 0x00EDE6E8 : 0x00241B1E;                     // #E8E6ED / #1E1B24
+            int border = dark ? 0x0045353A : 0x00DED2D6;                   // #3A3545 / #D6D2DE
             DwmSetWindowAttribute(Handle, 35, ref background, sizeof(int)); // DWMWA_CAPTION_COLOR (ab Windows 11)
             DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));       // DWMWA_TEXT_COLOR
             DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));     // DWMWA_BORDER_COLOR
         }
         catch { }
+    }
+
+    /// <summary>Windows-Einstellung „Standard-App-Modus“ (Hell/Dunkel).</summary>
+    private static bool SystemUsesLightTheme()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+            return key?.GetValue("AppsUseLightTheme") is int v && v != 0;
+        }
+        catch { return false; }
     }
 }
