@@ -6,7 +6,7 @@ namespace Local_KI_Manager;
 
 internal sealed record GpuInfo(string Name, int Last, int VramUsedMb, int VramTotalMb, int? Temperature, double? Watt);
 
-/// <summary>RAM und CPU über die Windows-API, Grafikkarte über nvidia-smi.</summary>
+/// <summary>RAM und CPU über die Windows-API bzw. unter Linux aus /proc, Grafikkarte über nvidia-smi.</summary>
 internal static class SystemInfo
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -37,6 +37,7 @@ internal static class SystemInfo
     /// <summary>Belegter und gesamter Arbeitsspeicher in GB.</summary>
     public static (double Used, double Total) Ram()
     {
+        if (!OperatingSystem.IsWindows()) return LinuxRam();
         var m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         if (!GlobalMemoryStatusEx(ref m)) return (0, 0);
         const double gb = 1024.0 * 1024 * 1024;
@@ -46,12 +47,60 @@ internal static class SystemInfo
     /// <summary>CPU-Last in Prozent seit dem letzten Aufruf.</summary>
     public static double? Cpu()
     {
-        if (!GetSystemTimes(out long idle, out long kernel, out long user)) return null;
+        long idle, kernel, user;
+        if (!OperatingSystem.IsWindows())
+        {
+            if (!LinuxCpuTimes(out idle, out kernel, out user)) return null;
+        }
+        else if (!GetSystemTimes(out idle, out kernel, out user)) return null;
         long dIdle = idle - prevIdle, dTotal = (kernel - prevKernel) + (user - prevUser);   // kernel enthält idle
         bool firstOne = prevKernel == 0;
         prevIdle = idle; prevKernel = kernel; prevUser = user;
         if (firstOne || dTotal <= 0) return null;
         return Math.Clamp(100.0 * (dTotal - dIdle) / dTotal, 0, 100);
+    }
+
+    /// <summary>Linux: MemTotal und MemAvailable aus /proc/meminfo (Angaben in kB).</summary>
+    private static (double Used, double Total) LinuxRam()
+    {
+        try
+        {
+            long total = 0, available = 0;
+            foreach (string line in File.ReadLines("/proc/meminfo"))
+            {
+                if (line.StartsWith("MemTotal:", StringComparison.Ordinal)) total = KiloBytes(line);
+                else if (line.StartsWith("MemAvailable:", StringComparison.Ordinal)) available = KiloBytes(line);
+            }
+            const double gb = 1024.0 * 1024;
+            return total > 0 ? ((total - available) / gb, total / gb) : (0, 0);
+        }
+        catch { return (0, 0); }
+    }
+
+    private static long KiloBytes(string line) =>
+        long.TryParse(line.Split(' ', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1), out long v) ? v : 0;
+
+    /// <summary>
+    /// Linux: Summen aus der ersten Zeile von /proc/stat (user nice system idle iowait irq softirq steal), so aufbereitet
+    /// wie GetSystemTimes unter Windows: kernel enthält idle.
+    /// </summary>
+    private static bool LinuxCpuTimes(out long idle, out long kernel, out long user)
+    {
+        idle = kernel = user = 0;
+        try
+        {
+            string? first = File.ReadLines("/proc/stat").FirstOrDefault();
+            if (first == null || !first.StartsWith("cpu ", StringComparison.Ordinal)) return false;
+            long[] v = first.Split(' ', StringSplitOptions.RemoveEmptyEntries).Skip(1).Take(8)
+                            .Select(x => long.TryParse(x, out long n) ? n : 0).ToArray();
+            if (v.Length < 5) return false;
+            long Value(int i) => i < v.Length ? v[i] : 0;
+            idle = Value(3) + Value(4);                               // idle + iowait
+            user = Value(0) + Value(1);                               // user + nice
+            kernel = Value(2) + Value(5) + Value(6) + Value(7) + idle;  // system + irq + softirq + steal + idle
+            return true;
+        }
+        catch { return false; }
     }
 
     public static bool NvidiaMissing => nvidiaMissing;
@@ -96,6 +145,27 @@ internal static class SystemInfo
         {
             p?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Höchste CUDA-Version, die der NVIDIA-Treiber kann (Zeile "CUDA Version: 13.0" von nvidia-smi), z. B. (13, 0).
+    /// null = keine NVIDIA-Karte bzw. nvidia-smi fehlt.
+    /// </summary>
+    public static async Task<(int Major, int Minor)?> DriverCudaAsync()
+    {
+        try
+        {
+            using Process p = Process.Start(new ProcessStartInfo("nvidia-smi")
+            {
+                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
+            }) ?? throw new Exception();
+            using var cts = new CancellationTokenSource(8000);
+            string text = await p.StandardOutput.ReadToEndAsync(cts.Token);
+            await p.WaitForExitAsync(cts.Token);
+            var m = System.Text.RegularExpressions.Regex.Match(text, @"CUDA Version:\s*(\d+)\.(\d+)");
+            return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
+        }
+        catch { return null; }
     }
 
     private static int? Whole(string s) =>

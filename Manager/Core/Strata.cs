@@ -29,12 +29,10 @@ internal static class Strata
         if (!Setup.StrataPresent()) { Presets = null; return null; }
         try
         {
-            using Process p = Process.Start(new ProcessStartInfo("cmd.exe", "/c strata launch --list-presets --output json")
-            {
-                UseShellExecute = false, CreateNoWindow = true,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-            }) ?? throw new Exception("strata startet nicht");
+            ProcessStartInfo psi = Platform.Shell("strata launch --list-presets --output json");
+            psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            psi.StandardOutputEncoding = Encoding.UTF8;
+            using Process p = Process.Start(psi) ?? throw new Exception("strata startet nicht");
             Task<string> disabled = p.StandardOutput.ReadToEndAsync();
             _ = p.StandardError.ReadToEndAsync();
             using var cts = new CancellationTokenSource(30000);
@@ -61,10 +59,9 @@ internal static class Strata
     /// <summary>Preset in Strata löschen (Modelldateien bleiben). true = danach wirklich weg.</summary>
     public static async Task<bool> DeletePresetAsync(string name)
     {
-        using Process p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c strata launch --delete-preset \"{name}\" --yes")
-        {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-        }) ?? throw new Exception("strata startet nicht");
+        ProcessStartInfo psi = Platform.Shell($"strata launch --delete-preset \"{name}\" --yes");
+        psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+        using Process p = Process.Start(psi) ?? throw new Exception("strata startet nicht");
         _ = p.StandardOutput.ReadToEndAsync();
         _ = p.StandardError.ReadToEndAsync();
         using var cts = new CancellationTokenSource(30000);
@@ -73,15 +70,16 @@ internal static class Strata
         return after != null && !after.Any(x => string.Equals(x.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>Strata-Launcher (geführte Bildschirme) im Konsolenfenster öffnen und warten, bis er geschlossen wird.</summary>
+    /// <summary>Strata-Launcher (geführte Bildschirme) im Konsolen- bzw. Terminalfenster öffnen und warten, bis er geschlossen wird.</summary>
     public static async Task LauncherAsync()
     {
-        using Process p = Process.Start(new ProcessStartInfo("cmd.exe", "/c title Strata-Launcher && strata launch")
-        {
-            UseShellExecute = true, WorkingDirectory = Paths.Root, WindowStyle = ProcessWindowStyle.Normal,
-        }) ?? throw new Exception("Strata-Launcher startet nicht");
-        await p.WaitForExitAsync();
+        await Platform.TerminalAsync("strata launch", "Strata-Launcher", Paths.Root, Paths.Log("strata-launcher.log"));
     }
+
+    /// <summary>Befehl, mit dem llama-swap ein Strata-Preset startet (Windows: PowerShell-Skript, Linux: Shell-Skript).</summary>
+    public static string ServeCommand(string preset, string context) => OperatingSystem.IsWindows()
+        ? $"powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${{PORT}} -Preset \"{preset}\" -Context {context} -Set none"
+        : $"/bin/sh Config/Strata/strata-serve.sh -Port ${{PORT}} -Preset \"{preset}\" -Context {context} -Set none";
 
     /// <summary>
     /// Neue Presets (in config.yaml noch nirgends mit "-Preset &lt;Name&gt;" genutzt) als Modelle eintragen.
@@ -110,7 +108,7 @@ internal static class Strata
             {
                 $"  {id}:   # Strata-Preset {p.Name}" + (description.Length > 0 ? $" ({description})" : "") + $", übernommen am {DateTime.Now:dd.MM.yyyy}",
                 $"    name: (Strata) {p.Name}",
-                $"    cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${{PORT}} -Preset \"{p.Name}\" -Context {context} -Set none",
+                $"    cmd: {ServeCommand(p.Name, context)}",
                 "    cmdStop: strata launch --stop",
                 "    proxy: http://127.0.0.1:${PORT}",
                 "    checkEndpoint: /v1/models",

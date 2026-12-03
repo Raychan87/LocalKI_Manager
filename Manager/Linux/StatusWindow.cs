@@ -1,0 +1,508 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+
+namespace Local_KI_Manager;
+
+/// <summary>
+/// Statusfenster unter Linux, wie unter Windows: Kopfzeile mit Knöpfen und LED, darunter die selbst gezeichneten
+/// Abschnitte (StatusView), unten Modell auswählen und vorladen. Ohne Tray-Symbol hat die Kopfzeile einen Menüknopf.
+/// </summary>
+internal sealed class StatusWindow : Window
+{
+    private readonly StatusView view = new();
+    private readonly TextBlock ledText = new() { VerticalAlignment = VerticalAlignment.Center, FontSize = 13 };
+    private readonly Ellipse led = new() { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ComboBox selection = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly Button load = new() { Content = "Laden", Width = 84 };
+    private readonly Button unload = new() { Content = "Entladen", Width = 84 };
+    private AppState z = new();
+
+    public event Action<string>? LoadClicked;
+    public event Action<string>? UnloadClicked;
+    public event Action<Tool>? UpdateClicked;
+    public event Action? ChatClicked;
+    public event Action? TranslateClicked;
+
+    /// <param name="menu">Befehle des Tray-Menüs: als Kontextmenü (Rechtsklick) und – ohne Tray – hinter dem Menüknopf.</param>
+    public StatusWindow(Func<ContextMenu> menu, bool menuButton)
+    {
+        Title = "Local KI Manager";
+        Icon = Ui.AppIcon();
+        Width = 540;
+        SizeToContent = SizeToContent.Height;
+        CanResize = false;
+        Background = new SolidColorBrush(Color.FromRgb(0x1C, 0x1A, 0x22));
+        ContextMenu = menu();
+
+        // Kopfzeile: Titel, Chat, Translate, (Menü), rechts LED und Status
+        var title = new TextBlock { Text = "Local KI Manager", FontSize = 18, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(10, 0, 0, 0) };
+        buttons.Children.Add(SmallButton("Chat", () => ChatClicked?.Invoke()));
+        buttons.Children.Add(SmallButton("Translate", () => TranslateClicked?.Invoke()));
+        if (menuButton)
+        {
+            var more = new Button { Content = "☰ Menü", Padding = new Thickness(10, 2), MinHeight = 28 };
+            more.Click += (_, _) => { ContextMenu c = menu(); c.Open(more); };
+            buttons.Children.Add(more);
+        }
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
+        right.Children.Add(led);
+        right.Children.Add(ledText);
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), Margin = new Thickness(16, 12, 16, 0) };
+        header.Children.Add(title);
+        Grid.SetColumn(buttons, 1);
+        header.Children.Add(buttons);
+        Grid.SetColumn(right, 2);
+        header.Children.Add(right);
+
+        // Leiste unten: Modell auswählen und vorladen
+        load.Classes.Add("accent");
+        load.Click += (_, _) => { if (Selected is ModelEntry m) LoadClicked?.Invoke(m.Id); };
+        unload.Click += (_, _) => { if (Selected is ModelEntry m) UnloadClicked?.Invoke(m.Id); };
+        selection.SelectionChanged += (_, _) => CheckButtons();
+        var strip = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), Margin = new Thickness(16, 0, 16, 14), ColumnSpacing = 8 };
+        strip.Children.Add(selection);
+        Grid.SetColumn(load, 1);
+        strip.Children.Add(load);
+        Grid.SetColumn(unload, 2);
+        strip.Children.Add(unload);
+
+        view.UpdateClicked += w => UpdateClicked?.Invoke(w);
+        var root = new DockPanel();
+        DockPanel.SetDock(header, Dock.Top);
+        root.Children.Add(header);
+        DockPanel.SetDock(strip, Dock.Bottom);
+        root.Children.Add(strip);
+        root.Children.Add(view);
+        Content = root;
+        Display(z);
+    }
+
+    private static Button SmallButton(string text, Action click)
+    {
+        var b = new Button { Content = text, Padding = new Thickness(10, 2), MinHeight = 28 };
+        b.Click += (_, _) => click();
+        return b;
+    }
+
+    private ModelEntry? Selected => (selection.SelectedItem as ComboBoxItem)?.Tag as ModelEntry;
+
+    /// <summary>Modellliste für die Auswahl aktualisieren (Auswahl bleibt erhalten).</summary>
+    public void SetModels(IReadOnlyList<ModelEntry> models)
+    {
+        var current = selection.Items.OfType<ComboBoxItem>().Select(i => (ModelEntry)i.Tag!).ToList();
+        if (current.Select(m => m.Id).SequenceEqual(models.Select(m => m.Id))) return;
+        string? selected = Selected?.Id;
+        selection.Items.Clear();
+        foreach (ModelEntry m in models) selection.Items.Add(new ComboBoxItem { Tag = m, Content = m.ToString() });
+        int i = models.ToList().FindIndex(m => m.Id == selected);
+        selection.SelectedIndex = i >= 0 ? i : (models.Count > 0 ? 0 : -1);
+        MarkLoaded();
+        CheckButtons();
+    }
+
+    /// <summary>Geladene Modelle in der Auswahl grün mit Punkt.</summary>
+    private void MarkLoaded()
+    {
+        foreach (ComboBoxItem item in selection.Items.OfType<ComboBoxItem>())
+        {
+            var m = (ModelEntry)item.Tag!;
+            bool loaded = z.Models.Any(x => x.Id == m.Id);
+            string text = (loaded ? "●  " : "") + m;
+            if (!Equals(item.Content, text)) item.Content = text;
+            item.Foreground = loaded ? StatusView.Green : StatusView.TextBrush;
+        }
+    }
+
+    private void CheckButtons()
+    {
+        string? id = Selected?.Id;
+        RunningModel? run = id == null ? null : z.Models.FirstOrDefault(m => m.Id == id);
+        load.IsEnabled = id != null && z.SwapRunning && run is not { Ready: true };
+        unload.IsEnabled = run != null;
+        load.Content = run is { Switching: true } ? "lädt …" : run is { Ready: true } ? "geladen" : "Laden";
+    }
+
+    public void Display(AppState updated)
+    {
+        z = updated;
+        IBrush color = StatusView.From(z.Led);
+        led.Fill = color;
+        ledText.Foreground = color;
+        ledText.Text = z.Led switch
+        {
+            Led.Red => "aus",
+            Led.Yellow => z.SwapRunning ? "lädt …" : "startet …",
+            Led.Blue => "rechnet",
+            _ => "bereit",
+        };
+        MarkLoaded();
+        CheckButtons();
+        view.Display(z);
+    }
+}
+
+/// <summary>Die Abschnitte des Statusfensters, selbst gezeichnet wie unter Windows (StatusWindow.OnPaint).</summary>
+internal sealed class StatusView : Control
+{
+    public static readonly IBrush TextBrush = new SolidColorBrush(Color.FromRgb(0xE8, 0xE6, 0xED));
+    public static readonly IBrush Dimmed = new SolidColorBrush(Color.FromRgb(0x9A, 0x95, 0xA6));
+    public static readonly IBrush Surface = new SolidColorBrush(Color.FromRgb(0x26, 0x23, 0x2E));
+    public static readonly IBrush Border = new SolidColorBrush(Color.FromRgb(0x3A, 0x35, 0x45));
+    public static readonly IBrush Accent = new SolidColorBrush(Color.FromRgb(0xA6, 0x6B, 0xFF));
+    public static readonly IBrush Red = new SolidColorBrush(Color.FromRgb(0xE5, 0x53, 0x4B));
+    public static readonly IBrush Yellow = new SolidColorBrush(Color.FromRgb(0xE8, 0xC1, 0x3E));
+    public static readonly IBrush Green = new SolidColorBrush(Color.FromRgb(0x3F, 0xC3, 0x80));
+    public static readonly IBrush Blue = new SolidColorBrush(Color.FromRgb(0x4B, 0x9B, 0xFF));
+
+    public static IBrush From(Led led) => led switch
+    {
+        Led.Red => Red,
+        Led.Yellow => Yellow,
+        Led.Blue => Blue,
+        _ => Green,
+    };
+
+    private const double FText = 13, FSmall = 11.5, FTitle = 12.5;
+    private static readonly Typeface Regular = new(FontFamily.Default);
+    private static readonly Typeface SemiBold = new(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
+
+    private AppState z = new();
+    private DrawingContext? g;
+    private double y, width;
+    private double contentHeight = 300;
+    private readonly List<(Rect Field, Tool W)> updateFields = new();
+
+    public event Action<Tool>? UpdateClicked;
+
+    public void Display(AppState updated)
+    {
+        z = updated;
+        InvalidateVisual();
+    }
+
+    protected override Size MeasureOverride(Size availableSize) =>
+        new(double.IsFinite(availableSize.Width) ? availableSize.Width : 540, contentHeight);
+
+    public override void Render(DrawingContext context)
+    {
+        g = context;
+        width = Bounds.Width;
+        y = 0;
+
+        if (z.KeyMissing)
+            TextLine("API-Key fehlt: im Menü unter „Zugangsschlüssel“ bzw. Data/keys.json", null, Red, FSmall);
+        Models();
+        Utilization();
+        Images();
+        TextModels();
+        Versions();
+        y += 8;
+        Section("Modell vorladen");
+        y += 4;
+        g = null;
+
+        // Höhe an den Inhalt anpassen (das Fenster wächst mit, SizeToContent)
+        if (Math.Abs(y - contentHeight) > 1)
+        {
+            contentHeight = y;
+            Dispatcher.UIThread.Post(InvalidateMeasure);
+        }
+    }
+
+    // ------------------------------------------------------------------ Abschnitte (wie unter Windows)
+
+    private void Models()
+    {
+        Section("Modelle (llama-swap)");
+        if (!z.SwapRunning)
+        {
+            TextLine(z.SwapStarting ? "llama-swap wird gestartet …" : "llama-swap ist aus", null, z.SwapStarting ? Yellow : Dimmed);
+            return;
+        }
+        if (z.Models.Count == 0)
+            TextLine("kein Modell geladen – Grafikkarte frei", null, Dimmed);
+        foreach (RunningModel m in z.Models)
+        {
+            IBrush c = m.Ready ? Green : m.Switching ? Yellow : Dimmed;
+            TextLine("●  " + m.DisplayName, m.StatusText, TextBrush, FText, c);
+        }
+        // Modelle fehlender Teile bietet llama-swap nicht an (config.aktiv.yaml) – nach Grund zusammengefasst
+        foreach (var group in z.Hidden.Select(a => (Id: a[..Math.Max(0, a.IndexOf(" ("))], Reason: a[(a.IndexOf(" (") + 2)..].TrimEnd(')')))
+                                      .GroupBy(a => a.Reason))
+            TextLine($"ausgeblendet ({group.Key}): " + string.Join(", ", group.Select(a => a.Id)), null, Dimmed, FSmall);
+    }
+
+    private void Utilization()
+    {
+        Section("Auslastung");
+        double ram = z.RamTotalGb > 0 ? z.RamUsedGb / z.RamTotalGb : 0;
+        Bar("RAM", ram, $"{z.RamUsedGb:0.0} / {z.RamTotalGb:0} GB");
+        if (z.Gpu is GpuInfo gpu)
+        {
+            double vram = gpu.VramTotalMb > 0 ? (double)gpu.VramUsedMb / gpu.VramTotalMb : 0;
+            Bar("VRAM", vram, $"{gpu.VramUsedMb / 1024.0:0.0} / {gpu.VramTotalMb / 1024.0:0} GB");
+            Bar("GPU", gpu.Last / 100.0, $"{gpu.Last} %");
+        }
+        Bar("CPU", (z.CpuPercent ?? 0) / 100.0, z.CpuPercent is double cpu ? $"{cpu:0} %" : "…");
+        if (z.Gpu is GpuInfo g2)
+        {
+            string temp = g2.Temperature is int t ? $"{t} °C" : "– °C";
+            string watt = g2.Watt is double w ? $"{w:0} W" : "– W";
+            TextLine($"{g2.Name.Replace("NVIDIA ", "")}   ·   {temp}   ·   {watt}", null, Dimmed, FSmall);
+        }
+        else if (z.GpuMissing)
+            TextLine("Grafikkarte: nvidia-smi nicht gefunden", null, Dimmed, FSmall);
+    }
+
+    private void Images()
+    {
+        Section("Bilder (ComfyUI)");
+        RunningModel? cm = z.ComfyModel;
+        if (z.ComfyMissing)
+            TextLine("ComfyUI nicht installiert (optional)", null, Dimmed);
+        else if (cm == null && z.Mcp is { Running: true })
+            TextLine("ComfyUI wird gleich gestartet (GPU wird frei gemacht) …", null, Yellow);
+        else if (cm == null)
+            TextLine("ComfyUI aus – startet automatisch beim nächsten Bild", null, Dimmed);
+        else if (!cm.Ready) TextLine("ComfyUI " + cm.StatusText, null, Yellow);
+        else if (z.Comfy is ComfyState c)
+        {
+            if (c.Computing && c.Step is int s && c.Max is int mx && mx > 0)
+                Bar("Schritt", (double)s / mx, $"{s} / {mx}" + (c.Pass > 1 ? $"  (Teil {c.Pass})" : ""), Blue);
+            else if (c.Computing)
+                TextLine("rechnet …", null, Blue);
+            else
+                TextLine("bereit – wartet auf Aufträge", null, Green);
+            if (c.Queued > 0)
+                TextLine($"Warteschlange: {c.Queued} weitere(r) Auftrag/Aufträge", null, TextBrush, FSmall);
+        }
+        else TextLine("ComfyUI bereit", null, Green);
+
+        // Bild-MCP als Dauerdienst (läuft zusammen mit llama-swap)
+        if (z.McpMissing)
+            TextLine("Bild-MCP: unter Linux noch nicht eingerichtet (kommt in einer späteren Version)", null, Dimmed, FSmall);
+        else if (z.ComfyMissing)
+            TextLine("Bild-MCP aus – ComfyUI ist nicht installiert (optional, siehe Versionen)", null, Dimmed, FSmall);
+        else if (z.McpServiceError != null)
+            TextLine($"Bild-MCP (Port {ImageMcp.Port}):  " + z.McpServiceError, null, Red, FSmall);
+        else if (z.McpServiceReady)
+            TextLine($"Bild-MCP bereit  ·  Port {ImageMcp.Port}", null, Dimmed, FSmall);
+        else if (z.McpServiceRunning)
+            TextLine("Bild-MCP startet …", null, Yellow, FSmall);
+        else
+            TextLine("Bild-MCP aus (startet mit llama-swap)", null, Dimmed, FSmall);
+
+        // Rezept aus comfy-mcp
+        McpState? r = z.Mcp;
+        if (r == null) return;
+        y += 4;
+        if (r.Running)
+            TextLine("Rezept:  " + r.Recipe, "läuft " + TimeText.Duration(DateTime.Now - r.Start), Accent, FText, Accent);
+        else if (r.State == "done")
+        {
+            string duration = r.End is DateTime end ? $"{(int)(end - r.Start).TotalSeconds} s" : "";
+            TextLine("Zuletzt:  " + r.Recipe, $"{duration}  ·  {TimeText.Ago(r.End ?? r.Start)}", TextBrush, FText, Dimmed);
+        }
+        else if (r.State == "error")
+        {
+            TextLine("Fehler:  " + r.Recipe, TimeText.Ago(r.End ?? r.Start), Red, FText, Dimmed);
+            if (!string.IsNullOrEmpty(r.Error)) TextLine(r.Error, null, Red, FSmall);
+        }
+        else if (r.Hung)
+            TextLine("Rezept:  " + r.Recipe, "keine Rückmeldung", Yellow, FText, Yellow);
+
+        if (r.Models.Length > 0) TextLine("Modell:  " + string.Join(", ", r.Models), null, Dimmed, FSmall);
+        var extra = new List<string>();
+        if (r.Loras.Length > 0) extra.Add("LoRA: " + string.Join(", ", r.Loras));
+        if (!string.IsNullOrEmpty(r.Style) && r.Style != "ohne") extra.Add("Stil: " + r.Style);
+        if (!string.IsNullOrEmpty(r.Character) && r.Character != "keine") extra.Add("Figur: " + r.Character);
+        if (extra.Count > 0) TextLine(string.Join("   ·   ", extra), null, Dimmed, FSmall);
+        var info = new List<string>();
+        if (!string.IsNullOrEmpty(r.Size)) info.Add(r.Size.Replace("Groesse ", ""));
+        if (!string.IsNullOrEmpty(r.Seed)) info.Add("Seed " + r.Seed);
+        if (info.Count > 0) TextLine(string.Join("   ·   ", info), null, Dimmed, FSmall);
+    }
+
+    private void TextModels()
+    {
+        if (z.TextLive is TextLive l)
+        {
+            Section("Text (läuft)");
+            string status = l.Phase == "Antwort" ? "schreibt …" : "liest den Prompt …";
+            if (l.QueueCount > 0) status += $"  ·  {l.QueueCount} warten";
+            TextLine(l.Model, status, TextBrush, FText, Accent);
+
+            if (l.PromptTotal is int total && total > 0)
+            {
+                if (l.Phase == "Antwort" || l.PromptRead is int)
+                {
+                    int read = l.Phase == "Antwort" ? total : Math.Min(l.PromptRead ?? 0, total);
+                    Bar("Prompt", (double)read / total, $"{read:N0} / {total:N0}", Blue);
+                }
+                else TextLine("Prompt", $"{total:N0} Token", Dimmed, FText, TextBrush);   // Fortschritt liefert die Engine nicht
+            }
+            var prompt = new List<string>();
+            if (l.PromptTokS is double ps) prompt.Add((l.Phase == "Antwort" ? "ca. " : "") + $"{ps:N0} Token/s");
+            if (l.Reused > 0) prompt.Add($"{l.Reused:N0} aus Cache");
+            if (prompt.Count > 0) TextLine("Prompt lesen", string.Join("  ·  ", prompt), Dimmed, FSmall, TextBrush);
+
+            if (l.Phase == "Antwort")
+                TextLine($"Antwort   {l.Generated:N0} Token", l.TokS is double ts ? $"{ts:0.0} Token/s" : "…", TextBrush, FText, Accent);
+            var info = new List<string>();
+            if (l.TokSAverage is double medium) info.Add($"Mittel {medium:0.0} Token/s");
+            if (l.Seconds is double sec) info.Add("läuft " + TimeText.Duration(TimeSpan.FromSeconds(sec)));
+            if (info.Count > 0) TextLine(string.Join("   ·   ", info), null, Dimmed, FSmall);
+            return;
+        }
+
+        Section("Text (letzte Anfrage)");
+        if (z.TextLast is TextLast e)
+        {
+            TextLine(e.Model, TimeText.Ago(e.End), TextBrush, FText, Dimmed);
+            string prompt = $"Prompt lesen   {e.PromptTokens:N0} Token";
+            if (e.Reused > 0) prompt += $" ({e.Reused:N0} aus Cache)";
+            if (e.PromptSec is double ps) prompt += $"  ·  {ps:0.0} s";
+            TextLine(prompt, e.PromptTokS is double pts ? $"{pts:N0} Token/s" : "–", Dimmed, FSmall, TextBrush);
+            string response = $"Antwort   {e.Output:N0} Token";
+            if (e.ResponseSec is double responseSec) response += $"  ·  {responseSec:0.0} s";
+            TextLine(response, e.TokS is double ts ? $"{ts:0.0} Token/s" : "–", Dimmed, FText, Accent);
+        }
+        else if (z.TokenUnavailable)
+            TextLine("llama-swap liefert keine Token-Werte (/api/metrics/activity fehlt)", null, Dimmed, FSmall);
+        else
+            TextLine(z.SwapRunning ? "noch keine Anfrage" : "–", null, Dimmed);
+    }
+
+    private void Versions()
+    {
+        Section("Versionen");
+        updateFields.Clear();
+        if (z.Versions.Count == 0 || z.VersionsChecked == DateTime.MinValue)
+        {
+            TextLine("wird geprüft …", null, Dimmed, FSmall);
+            return;
+        }
+        foreach (VersionRow v in z.Versions)
+        {
+            double h = LineHeight(FText) + 2;
+            bool missing = !Updater.Exists(v.Tool);
+            bool installable = Updater.Installable(v.Tool);
+            string inst = missing ? (Updater.Required(v.Tool) ? "fehlt" : "fehlt (optional)") : v.Installed ?? "?";
+            double rightX = width - 16;
+            if (z.UpdateRunning == v.Tool)
+            {
+                string t = z.UpdateText ?? "wird aktualisiert …";
+                FormattedText ft = Format(t, FSmall, Yellow, Math.Max(40, width - 160));
+                g!.DrawText(ft, new Point(rightX - ft.Width, y + (h - ft.Height) / 2));
+                rightX -= ft.Width + 10;
+            }
+            else if ((v.IsNew != null || missing) && installable)
+            {
+                string t = missing ? "→ installieren" : "→ " + v.IsNew + " (Update)";
+                FormattedText ft = Format(t, FText, Red);
+                var field = new Rect(rightX - ft.Width, y, ft.Width, h);
+                g!.DrawText(ft, new Point(field.X, y + (h - ft.Height) / 2));
+                g.DrawLine(new Pen(Red, 1), new Point(field.Left, field.Bottom - 2), new Point(field.Right, field.Bottom - 2));
+                if (z.UpdateRunning == null) updateFields.Add((field, v.Tool));
+                rightX -= ft.Width + 10;
+            }
+            else if (missing && !installable)
+            {
+                FormattedText ft = Format("sudo apt install " + v.Name, FSmall, Dimmed);
+                g!.DrawText(ft, new Point(rightX - ft.Width, y + (h - ft.Height) / 2));
+                rightX -= ft.Width + 10;
+            }
+            IBrush instColor = missing ? (Updater.Required(v.Tool) ? Red : Dimmed) : v.IsNew == null ? Green : TextBrush;
+            FormattedText fi = Format(inst, FText, instColor);
+            g!.DrawText(fi, new Point(rightX - fi.Width, y + (h - fi.Height) / 2));
+            FormattedText fn = Format(v.Name, FText, TextBrush, 110);
+            g.DrawText(fn, new Point(16, y + (h - fn.Height) / 2));
+            y += h;
+            if (v.Error != null && v.Installed == null && !missing)
+                TextLine(v.Error, null, Dimmed, FSmall);
+        }
+    }
+
+    // ------------------------------------------------------------------ Klicks auf "→ installieren / Update"
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        Point p = e.GetPosition(this);
+        Cursor = updateFields.Any(f => f.Field.Contains(p)) ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        Point p = e.GetPosition(this);
+        foreach (var (field, w) in updateFields)
+            if (field.Contains(p)) { UpdateClicked?.Invoke(w); return; }
+    }
+
+    // ------------------------------------------------------------------ Bausteine
+
+    private static FormattedText Format(string text, double size, IBrush brush, double maxWidth = double.PositiveInfinity, bool semiBold = false)
+    {
+        var ft = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, semiBold ? SemiBold : Regular, size, brush)
+        {
+            MaxLineCount = 1,
+            Trimming = TextTrimming.CharacterEllipsis,
+        };
+        if (double.IsFinite(maxWidth)) ft.MaxTextWidth = Math.Max(10, maxWidth);
+        return ft;
+    }
+
+    private static double LineHeight(double size) => Format("Ag", size, TextBrush).Height;
+
+    private void Section(string title)
+    {
+        y += 12;
+        FormattedText ft = Format(title.ToUpperInvariant(), FTitle, Accent, width - 32, semiBold: true);
+        g!.DrawText(ft, new Point(16, y));
+        y += ft.Height;
+        g.DrawLine(new Pen(Border, 1), new Point(16, y + 2.5), new Point(width - 16, y + 2.5));
+        y += 6;
+    }
+
+    private void TextLine(string left, string? right, IBrush color, double size = FText, IBrush? rightColor = null)
+    {
+        double h = LineHeight(size) + 2;
+        double rightWidth = 0;
+        if (!string.IsNullOrEmpty(right))
+        {
+            FormattedText fr = Format(right, size, rightColor ?? color);
+            rightWidth = fr.Width;
+            g!.DrawText(fr, new Point(width - 16 - rightWidth, y + 1));
+        }
+        double w = width - 32 - (rightWidth > 0 ? rightWidth + 10 : 0);
+        g!.DrawText(Format(left, size, color, w), new Point(16, y + 1));
+        y += h;
+    }
+
+    private void Bar(string name, double share, string val, IBrush? color = null)
+    {
+        share = Math.Clamp(double.IsFinite(share) ? share : 0, 0, 1);
+        double h = LineHeight(FText) + 4;
+        const double nameWidth = 58, valueWidth = 130;
+        FormattedText fn = Format(name, FText, Dimmed, nameWidth);
+        g!.DrawText(fn, new Point(16, y + (h - fn.Height) / 2));
+        FormattedText fv = Format(val, FText, TextBrush, valueWidth);
+        g.DrawText(fv, new Point(width - 16 - fv.Width, y + (h - fv.Height) / 2));
+
+        double x0 = 16 + nameWidth, x1 = width - 16 - valueWidth - 10;
+        double bh = 8, by = y + (h - bh) / 2;
+        IBrush c = color ?? (share >= 0.92 ? Red : share >= 0.75 ? Yellow : Accent);
+        g.DrawRectangle(Surface, null, new Rect(x0, by, Math.Max(0, x1 - x0), bh));
+        g.DrawRectangle(c, null, new Rect(x0, by, Math.Max(0, (x1 - x0) * share), bh));
+        y += h;
+    }
+}

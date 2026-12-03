@@ -4,8 +4,6 @@ using System.Runtime.InteropServices;
 
 namespace Local_KI_Manager;
 
-internal enum Led { Red, Yellow, Green, Blue }
-
 /// <summary>Dunkles Farbschema mit Lila als Akzent.</summary>
 internal static class ThemeColors
 {

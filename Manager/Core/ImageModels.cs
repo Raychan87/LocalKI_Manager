@@ -63,9 +63,5 @@ internal static class ImageModels
         File.Move(part, target, true);
     }
 
-    private static string? EnvVar(string name)
-    {
-        string? w = Environment.GetEnvironmentVariable(name) ?? Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User);
-        return string.IsNullOrWhiteSpace(w) ? null : w.Trim();
-    }
+    private static string? EnvVar(string name) => AccessKeys.Read(name);
 }

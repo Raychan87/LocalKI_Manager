@@ -12,7 +12,9 @@ namespace Local_KI_Manager;
 /// </summary>
 internal static class Setup
 {
-    public static string SwapTemplate => Path.Combine(Path.GetDirectoryName(Paths.SwapConfig)!, "config.vorlage.yaml");
+    /// <summary>Vorlage für config.yaml: Windows config.vorlage.yaml, Linux config.vorlage.linux.yaml (andere Befehle).</summary>
+    public static string SwapTemplate => Path.Combine(Path.GetDirectoryName(Paths.SwapConfig)!,
+        OperatingSystem.IsWindows() ? "config.vorlage.yaml" : "config.vorlage.linux.yaml");
     public static string SwapActive => Path.Combine(Path.GetDirectoryName(Paths.SwapConfig)!, "config.aktiv.yaml");
     private static string SettingsFile => Path.Combine(Paths.Root, "Data", "manager.json");
 
@@ -20,7 +22,7 @@ internal static class Setup
 
     public static void CreateFolders()
     {
-        foreach (string d in new[] { "Tools", @"Data\Models", @"Data\Strata", @"Data\Images", @"Data\Logs", @"Data\Downloads\Characters" })
+        foreach (string d in new[] { "Tools", "Data/Models", "Data/Strata", "Data/Images", "Data/Logs", "Data/Downloads/Characters" })
         {
             try { Directory.CreateDirectory(Path.Combine(Paths.Root, d)); } catch { }
         }
@@ -39,22 +41,21 @@ internal static class Setup
     }
 
     /// <summary>
-    /// Fehlt der API-Key (Umgebung LLAMA_SWAP_KEY oder fester Eintrag in config.yaml), wird einer erzeugt und als
-    /// Benutzer-Umgebungsvariable gesetzt. Gibt den neuen Key zurück, sonst null.
+    /// Fehlt der API-Key (Umgebung LLAMA_SWAP_KEY oder fester Eintrag in config.yaml), wird einer erzeugt und gespeichert
+    /// (Windows: Benutzer-Umgebungsvariable, Linux: Data/keys.json, siehe AccessKeys). Gibt den neuen Key zurück, sonst null.
     /// </summary>
     public static string? EnsureKey()
     {
         if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY"))) return null;
-        string? userName = Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY", EnvironmentVariableTarget.User);
-        if (!string.IsNullOrWhiteSpace(userName))
+        string? stored = AccessKeys.Read("LLAMA_SWAP_KEY");
+        if (stored != null)
         {
-            Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", userName);   // gerade erst gesetzt: auch für diesen Prozess
+            Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", stored);   // gerade erst gesetzt: auch für diesen Prozess
             return null;
         }
         if (KeyFromConfig() != null) return null;
         string key = "sk-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-        Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", key, EnvironmentVariableTarget.User);
-        Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", key);   // llama-swap und Bild-MCP erben ihn
+        AccessKeys.Set("LLAMA_SWAP_KEY", key);   // auch für diesen Prozess: llama-swap und Bild-MCP erben ihn
         return key;
     }
 
@@ -81,12 +82,30 @@ internal static class Setup
     // ------------------------------------------------------------------ Was ist installiert?
 
     public static bool ComfyPresent() => File.Exists(Paths.Python) && File.Exists(Path.Combine(Paths.ComfyUI, "ComfyUI", "main.py"));
-    public static bool LlamaCppPresent() => File.Exists(Path.Combine(Paths.LlamaCpp, "llama-server.exe"));
+    public static bool LlamaCppPresent() => File.Exists(Path.Combine(Paths.LlamaCpp, Platform.Exe("llama-server")));
     public static bool StrataPresent() => FindInPath("strata") != null;
+
+    /// <summary>Linux: Ordner für Programme des Benutzers (Strata installiert sich dorthin), fehlt oft im PATH des Desktops.</summary>
+    private static string UserBin => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin");
 
     /// <summary>Programm im PATH suchen (Prozess, Benutzer und System – auch direkt nach einer Installation).</summary>
     public static string? FindInPath(string name)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries).ToList();
+            folders.Add(UserBin);
+            foreach (string folder in folders)
+            {
+                try
+                {
+                    string p = Path.Combine(folder, name);
+                    if (File.Exists(p) && (File.GetUnixFileMode(p) & UnixFileMode.UserExecute) != 0) return p;
+                }
+                catch { }
+            }
+            return null;
+        }
         string path = string.Join(';', Environment.GetEnvironmentVariable("PATH"),
             Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
             Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine));
@@ -106,6 +125,13 @@ internal static class Setup
     /// <summary>PATH dieses Prozesses um neue Einträge (z. B. nach der Strata-Installation) ergänzen; llama-swap erbt ihn.</summary>
     public static void RefreshPath()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            string current = Environment.GetEnvironmentVariable("PATH") ?? "/usr/local/bin:/usr/bin:/bin";
+            if (Directory.Exists(UserBin) && !current.Split(':').Contains(UserBin))
+                Environment.SetEnvironmentVariable("PATH", UserBin + ":" + current);
+            return;
+        }
         var entryList = new List<string>();
         foreach (string? part in new[] { Environment.GetEnvironmentVariable("PATH"),
                      Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine),

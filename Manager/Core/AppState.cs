@@ -1,5 +1,8 @@
 namespace Local_KI_Manager;
 
+/// <summary>Farbe der Status-LED im Tray-Symbol.</summary>
+internal enum Led { Red, Yellow, Green, Blue }
+
 /// <summary>Momentaufnahme aller Anzeigen, wird alle 1,5 s neu erstellt.</summary>
 internal sealed class AppState
 {
@@ -23,6 +26,9 @@ internal sealed class AppState
     public bool McpServiceRunning;        // Bild-MCP als Dauerdienst (Port 9294)
     public bool McpServiceReady;
     public string? McpServiceError;
+    public bool McpMissing;               // Linux: Bild-MCP (ComfyUI-MCP) noch nicht eingerichtet
+
+    public List<ModelEntry>? ModelList;   // Modelle für die Auswahl im Statusfenster (null = diesmal nicht abgefragt)
 
     public TextLive? TextLive;          // Anfrage läuft gerade
     public TextLast? TextLast;      // zuletzt abgeschlossene Anfrage

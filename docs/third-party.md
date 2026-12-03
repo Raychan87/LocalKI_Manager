@@ -3,6 +3,16 @@
 Die eigenen Programme stehen unter der MIT-Lizenz des Repos (`LICENSE`). Hier stehen die eingebundenen Komponenten
 anderer Anbieter und ihre Lizenzen, je Programm.
 
+## Local KI Manager
+
+Die Windows-Fassung (`Manager/Windows`, WinForms) bindet keine fremden Bibliotheken ein. Die Linux-Fassung
+(`Manager/Linux`, Paket `local-ki-manager`) nutzt dieselben Avalonia-Komponenten wie Local KI Translate (siehe dort,
+Abschnitt „Oberfläche der Linux-Fassung“), per NuGet beim Bauen.
+
+Die Programme, die der Manager herunterlädt und startet (llama-swap, llama.cpp, ComfyUI mit PyTorch, ffmpeg, Strata),
+gehören nicht zum Repo und nicht zum Paket: Sie kommen direkt von ihren Anbietern (GitHub-Releases, PyPI bzw. unter Linux
+ffmpeg aus dem Systempaket) und stehen unter deren eigenen Lizenzen.
+
 ## Local KI Chat
 
 ### Oberfläche (Windows und Linux)

@@ -494,11 +494,7 @@ internal static class ImageCatalog
         return Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
     }
 
-    private static string? EnvVar(string name)
-    {
-        string? w = Environment.GetEnvironmentVariable(name) ?? Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User);
-        return string.IsNullOrWhiteSpace(w) ? null : w.Trim();
-    }
+    private static string? EnvVar(string name) => AccessKeys.Read(name);
 
     public static string Number(object o) => o is double d ? d.ToString(d % 1 == 0 ? "0" : "0.###", CultureInfo.InvariantCulture) : o.ToString() ?? "";
 }

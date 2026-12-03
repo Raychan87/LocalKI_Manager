@@ -26,12 +26,13 @@
 !/docs/install.de.md
 !/docs/third-party.md
 
-# ---- Manager (Quellcode des Tray-Programms)
+# ---- Manager (Quellcode des Tray-Programms: Core, Windows, Linux; exe und .deb kommen ins Release)
 !/Manager/
-/Manager/bin/
-/Manager/obj/
-/Manager/.vs/
-/Manager/*.user
+/Manager/**/bin/
+/Manager/**/obj/
+/Manager/**/.vs/
+/Manager/**/*.user
+/Manager/Linux/deb/
 
 # ---- Chat (Quellcode: Core, Windows, Linux, Oberfläche ui; exe und .deb kommen ins Release,
 #      Verläufe liegen in %APPDATA%\Local_KI_Chat bzw. ~/.local/share/Local_KI_Chat)
@@ -72,6 +73,7 @@
 # in Config\llama-swap nur die Vorlage – config.yaml, config.aktiv.yaml und alle Sicherungen enthalten ggf. den Key
 /Config/llama-swap/*
 !/Config/llama-swap/config.vorlage.yaml
+!/Config/llama-swap/config.vorlage.linux.yaml
 
 # ---- Leere Ordnerstruktur mit Erklärung (Inhalt bleibt draußen)
 !/Tools/

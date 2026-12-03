@@ -49,7 +49,7 @@ Local AI on a Windows PC with an NVIDIA graphics card: chat/code models and imag
 LokalKI\
 ├─ Local_KI_Manager.exe      tray program (built from Manager\)
 ├─ Local_KI_Chat.exe         chat program (built from Chat\, also runs on its own on a laptop)
-├─ Manager\                  source code of the Manager (C#, .NET 10), icon, build.bat
+├─ Manager\                  source code of the Manager (C#, .NET 10: Core\, Windows\, Linux\), icon, build.bat, build.sh
 ├─ Chat\                     source code of the chat (C# + WebView2, UI in ui\), build.bat
 ├─ ComfyUI-MCP\              image MCP: comfy_mcp.py, recipes, characters, extras, custom ComfyUI nodes (custom_nodes)
 ├─ Config\

@@ -168,8 +168,8 @@ internal static class Civitai
         return x;
     }
 
-    /// <summary>Vorschaubild in kleiner Größe laden (Civitai skaliert über "/width=…/" im Pfad).</summary>
-    public static async Task<Image?> PreviewAsync(string url, CancellationToken ct)
+    /// <summary>Vorschaubild in kleiner Größe laden (Civitai skaliert über "/width=…/" im Pfad). Liefert die Bilddatei.</summary>
+    public static async Task<byte[]?> PreviewAsync(string url, CancellationToken ct)
     {
         try
         {
@@ -177,10 +177,7 @@ internal static class Civitai
             if (small == url) small = Regex.Replace(url, @"/([^/]+)$", "/width=450/$1");
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(20));
-            byte[] data = await Http.GetByteArrayAsync(small, cts.Token);
-            using var ms = new MemoryStream(data);
-            using var image = Image.FromStream(ms);
-            return new Bitmap(image);
+            return await Http.GetByteArrayAsync(small, cts.Token);
         }
         catch { return null; }
     }

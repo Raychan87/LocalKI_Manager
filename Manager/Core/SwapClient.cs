@@ -110,15 +110,8 @@ internal sealed class SwapClient : IDisposable
         catch (Exception ex) { return ex.Message; }
     }
 
-    // Reihenfolge: Umgebung, Benutzer-Umgebung, erster fester Eintrag unter apiKeys in config.yaml
-    private static string ReadKey()
-    {
-        string? k = Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY");
-        if (string.IsNullOrWhiteSpace(k))
-            k = Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY", EnvironmentVariableTarget.User);
-        if (!string.IsNullOrWhiteSpace(k)) return k.Trim();
-        return Setup.KeyFromConfig() ?? "";
-    }
+    // Reihenfolge: Umgebung, gespeicherter Key (AccessKeys), erster fester Eintrag unter apiKeys in config.yaml
+    private static string ReadKey() => AccessKeys.Read("LLAMA_SWAP_KEY") ?? Setup.KeyFromConfig() ?? "";
 
     public async Task<bool> RunningAsync()
     {
@@ -217,8 +210,11 @@ internal sealed class SwapClient : IDisposable
             }
         }
         catch { }
-        await Task.Run(() => Run("cmd.exe", "/c strata launch --stop", 30000));
+        await Task.Run(() => Platform.StopStrata(30000));
     }
+
+    /// <summary>Pfad von llama-swap (Windows llama-swap.exe, Linux llama-swap).</summary>
+    public static string Exe => Path.Combine(Paths.SwapFolder, Platform.Exe("llama-swap"));
 
     public static bool ProcessRunning() => Process.GetProcessesByName("llama-swap").Length > 0;
 
@@ -229,14 +225,14 @@ internal sealed class SwapClient : IDisposable
     private static StreamWriter? swapLog;
 
     /// <summary>
-    /// llama-swap unsichtbar starten (kein Konsolenfenster). Die Ausgabe landet in Data\Logs\llama-swap.log.
+    /// llama-swap unsichtbar starten (kein Konsolenfenster). Die Ausgabe landet in Data/Logs/llama-swap.log.
     /// Was llama-swap startet (Strata, ComfyUI, llama-server), erbt die unsichtbare Konsole.
     /// Arbeitsordner ist der LokalKI-Ordner: die Pfade in config.yaml (Tools/…, Data/…, Config/…) sind relativ dazu.
     /// Fehlt ein Teil (Strata, ComfyUI …), startet llama-swap mit config.aktiv.yaml, in der dessen Modelle ausgeblendet sind.
     /// </summary>
     public static bool Launch()
     {
-        string exe = Path.Combine(Paths.SwapFolder, "llama-swap.exe");
+        string exe = Exe;
         if (!File.Exists(exe) || !File.Exists(Paths.SwapConfig)) return false;
         string config = Setup.ActiveConfig(out List<string> disabled);
         Hidden = disabled;
@@ -275,23 +271,8 @@ internal sealed class SwapClient : IDisposable
     {
         foreach (Process p in Process.GetProcessesByName("llama-swap"))
         {
-            try { p.Kill(); } catch { }
+            Platform.Terminate(p);
             p.Dispose();
         }
-    }
-
-    public static void Run(string file, string arguments, int waitMs)
-    {
-        try
-        {
-            using Process? p = Process.Start(new ProcessStartInfo(file, arguments)
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WindowStyle = ProcessWindowStyle.Hidden,
-            });
-            p?.WaitForExit(waitMs);
-        }
-        catch { }
     }
 }

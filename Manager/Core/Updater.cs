@@ -37,30 +37,46 @@ internal sealed class Updater : IDisposable
 
     public static IEnumerable<Tool> All => Items.Select(x => x.W);
     public static bool Required(Tool w) => w is Tool.LlamaSwap or Tool.LlamaCpp;
-    private static string FfmpegExe => Path.Combine(Paths.Root, "Tools", "ffmpeg", "bin", "ffmpeg.exe");
+    /// <summary>ffmpeg: Windows in Tools\ffmpeg (vom Manager geladen), Linux aus dem Systempaket (im PATH).</summary>
+    private static string? FfmpegExe => OperatingSystem.IsWindows()
+        ? Path.Combine(Paths.Root, "Tools", "ffmpeg", "bin", "ffmpeg.exe")
+        : Setup.FindInPath("ffmpeg");
     private static string WorkFolder => Path.Combine(Paths.Root, "Tools", "_installation");   // gleiche Platte wie Tools\: Verschieben statt Kopieren
+
+    /// <summary>Kann der Manager das Teil selbst installieren? (Linux: ffmpeg kommt aus dem Systempaket.)</summary>
+    public static bool Installable(Tool w) => OperatingSystem.IsWindows() || w != Tool.Ffmpeg;
 
     /// <summary>Schnelle Prüfung ohne Programmstart: ist das Teil installiert?</summary>
     public static bool Exists(Tool w) => w switch
     {
-        Tool.LlamaSwap => File.Exists(Path.Combine(Paths.SwapFolder, "llama-swap.exe")),
+        Tool.LlamaSwap => File.Exists(SwapClient.Exe),
         Tool.LlamaCpp => Setup.LlamaCppPresent(),
         Tool.ComfyUI => Setup.ComfyPresent(),
-        Tool.Ffmpeg => File.Exists(FfmpegExe),
+        Tool.Ffmpeg => FfmpegExe is string f && File.Exists(f),
         Tool.Strata => Setup.StrataPresent(),
         _ => false,
     };
 
     /// <summary>Kurzbeschreibung für den Einrichtungsdialog.</summary>
-    public static string Description(Tool w) => w switch
-    {
-        Tool.LlamaSwap => "schaltet die Modelle um (Port 9292) – Pflicht, ca. 20 MB",
-        Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – Pflicht, ca. 600 MB",
-        Tool.ComfyUI => "Bilder erzeugen, für den Bild-MCP – ca. 2 GB Download, entpackt ca. 6 GB",
-        Tool.Ffmpeg => "für animierte WEBM-Sticker – ca. 115 MB",
-        Tool.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (docs\\install.de.md, Schritt 4)",
-        _ => "",
-    };
+    public static string Description(Tool w) => OperatingSystem.IsWindows()
+        ? w switch
+        {
+            Tool.LlamaSwap => "schaltet die Modelle um (Port 9292) – Pflicht, ca. 20 MB",
+            Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – Pflicht, ca. 600 MB",
+            Tool.ComfyUI => "Bilder erzeugen, für den Bild-MCP – ca. 2 GB Download, entpackt ca. 6 GB",
+            Tool.Ffmpeg => "für animierte WEBM-Sticker – ca. 115 MB",
+            Tool.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (docs\\install.de.md, Schritt 4)",
+            _ => "",
+        }
+        : w switch
+        {
+            Tool.LlamaSwap => "schaltet die Modelle um (Port 9292) – Pflicht, ca. 20 MB",
+            Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13 oder 12 je nach Treiber, ohne NVIDIA Vulkan) – Pflicht, ca. 600 MB",
+            Tool.ComfyUI => "Bilder erzeugen, für den Bild-MCP – per git mit eigener Python-Umgebung (PyTorch mit CUDA), ca. 6 GB; braucht git und python3-venv",
+            Tool.Ffmpeg => "für animierte WEBM-Sticker – Systempaket: sudo apt install ffmpeg",
+            Tool.Strata => "schnelle Code-/Agent-Modelle, Installation mit dem install.sh von Strata (Terminalfenster); Modell danach selbst einrichten",
+            _ => "",
+        };
 
     public Updater()
     {
@@ -92,6 +108,7 @@ internal sealed class Updater : IDisposable
             {
                 string? inst = null, updated = null, error = null;
                 try { inst = await InstalledAsync(w); } catch (Exception ex) { error = ex.Message; }
+                if (!Installable(w)) { state[w] = new VersionRow(w, name, inst, null, error); continue; }   // Systempaket
                 try
                 {
                     // "latest" = stabiler Release (bei llama.cpp v1.x, nicht die taeglichen bNNNNN-Builds)
@@ -113,7 +130,7 @@ internal sealed class Updater : IDisposable
         switch (w)
         {
             case Tool.LlamaSwap:
-                string exe = Path.Combine(Paths.SwapFolder, "llama-swap.exe");
+                string exe = SwapClient.Exe;
                 if (!File.Exists(exe)) return null;
                 string a = await OutputAsync(exe, "--version");
                 m = Regex.Match(a, @"version[:\s]+v?(\d+(?:\.\d+)*)", RegexOptions.IgnoreCase);
@@ -121,7 +138,7 @@ internal sealed class Updater : IDisposable
                 return m.Success ? "v" + m.Groups[1].Value : null;
 
             case Tool.LlamaCpp:
-                string srv = Path.Combine(Paths.LlamaCpp, "llama-server.exe");
+                string srv = Path.Combine(Paths.LlamaCpp, Platform.Exe("llama-server"));
                 if (!File.Exists(srv)) return null;
                 string b = await OutputAsync(srv, "--version");
                 // neu: "version: 1.0.0 (build 12360, commit abc)"   alt: "version: 7123 (abc123)"
@@ -139,13 +156,13 @@ internal sealed class Updater : IDisposable
                 return m.Success ? "v" + m.Groups[1].Value : null;
 
             case Tool.Ffmpeg:
-                if (!File.Exists(FfmpegExe)) return null;
-                m = Regex.Match(await OutputAsync(FfmpegExe, "-version"), @"ffmpeg version (\d+(?:\.\d+)*)");
+                if (FfmpegExe is not string ff || !File.Exists(ff)) return null;
+                m = Regex.Match(await OutputAsync(ff, "-version"), @"ffmpeg version n?(\d+(?:\.\d+)*)");
                 return m.Success ? m.Groups[1].Value : null;
 
             case Tool.Strata:
                 if (!Setup.StrataPresent()) return null;
-                string c = await OutputAsync("cmd.exe", "/c strata --version");
+                string c = await OutputAsync(Platform.Shell("strata --version"));
                 m = Regex.Match(c, @"(\d+\.\d+\.\d+)");
                 return m.Success ? "v" + m.Groups[1].Value : null;
         }
@@ -202,11 +219,14 @@ internal sealed class Updater : IDisposable
                 case Tool.LlamaSwap: await LlamaSwapAsync(swap, startSwap); break;
                 case Tool.LlamaCpp: await LlamaCppAsync(swap, startSwap); break;
                 case Tool.ComfyUI: if (updated) await InstallComfyAsync(); else await ComfyAsync(swap); break;
-                case Tool.Ffmpeg: await FfmpegAsync(); break;
+                case Tool.Ffmpeg:
+                    if (!Installable(w)) throw new Exception("ffmpeg kommt unter Linux aus dem Systempaket: sudo apt install ffmpeg");
+                    await FfmpegAsync();
+                    break;
                 case Tool.Strata: if (updated) await InstallStrataAsync(); else await StrataAsync(swap); break;
             }
             // Neu installiertes ComfyUI/Strata: llama-swap neu starten, damit deren Modelle nicht mehr ausgeblendet sind
-            if (updated && startSwap && (w is Tool.ComfyUI or Tool.Strata) && File.Exists(Path.Combine(Paths.SwapFolder, "llama-swap.exe")))
+            if (updated && startSwap && (w is Tool.ComfyUI or Tool.Strata) && File.Exists(SwapClient.Exe))
             {
                 ProgressInfo = "starte llama-swap neu …";
                 await StopAllAsync(swap);
@@ -226,21 +246,25 @@ internal sealed class Updater : IDisposable
     private async Task LlamaSwapAsync(SwapClient swap, bool start)
     {
         Release rel = await ReleaseAsync("mostlygeek/llama-swap") ?? throw new Exception("kein Release gefunden");
-        var file = rel.Files.FirstOrDefault(d => d.Name.Contains("windows_amd64") && d.Name.EndsWith(".zip"));
-        if (file.Url == null) throw new Exception("keine Windows-Datei im Release " + rel.Tag);
-        string zip = await LoadAsync(file.Url, file.Name, file.Size);
-        string tmp = Extract(zip);
-        string updated = Directory.GetFiles(tmp, "llama-swap.exe", SearchOption.AllDirectories).FirstOrDefault()
-                     ?? throw new Exception("llama-swap.exe nicht im ZIP");
+        // Windows: …_windows_amd64.zip, Linux: …_linux_amd64.tar.gz
+        var file = OperatingSystem.IsWindows()
+            ? rel.Files.FirstOrDefault(d => d.Name.Contains("windows_amd64") && d.Name.EndsWith(".zip"))
+            : rel.Files.FirstOrDefault(d => d.Name.Contains("linux_amd64") && d.Name.EndsWith(".tar.gz"));
+        if (file.Url == null) throw new Exception($"keine {(OperatingSystem.IsWindows() ? "Windows" : "Linux")}-Datei im Release " + rel.Tag);
+        string archive = await LoadAsync(file.Url, file.Name, file.Size);
+        string tmp = Extract(archive);
+        string exeName = Platform.Exe("llama-swap");
+        string updated = Directory.GetFiles(tmp, exeName, SearchOption.AllDirectories).FirstOrDefault()
+                     ?? throw new Exception(exeName + " nicht im Archiv");
 
         ProgressInfo = "beende llama-swap …";
         await StopAllAsync(swap);
-        string target = Path.Combine(Paths.SwapFolder, "llama-swap.exe");
+        string target = SwapClient.Exe;
         Directory.CreateDirectory(Paths.SwapFolder);
         if (File.Exists(target)) File.Copy(target, target + ".alt", true);          // Sicherung der alten Version
         File.Copy(updated, target, true);
         foreach (string f in Directory.GetFiles(Path.GetDirectoryName(updated)!))   // Lizenz und Hinweise mitnehmen
-            if (!f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(Path.GetFileName(f), exeName, StringComparison.OrdinalIgnoreCase))
                 File.Copy(f, Path.Combine(Paths.SwapFolder, Path.GetFileName(f)), true);
         Directory.Delete(tmp, true);
         if (!start) return;
@@ -253,7 +277,8 @@ internal sealed class Updater : IDisposable
         Release rel = await ReleaseAsync("ggml-org/llama.cpp") ?? throw new Exception("kein Release gefunden");
         // Stabile Releases (v1.x) haben oft keine fertigen Programme, sondern verweisen auf den passenden
         // Build (bNNNNN). Dann die Dateien aus diesem Build nehmen.
-        if (!rel.Files.Any(d => d.Name.Contains("-bin-win-cuda-13")))
+        string system = OperatingSystem.IsWindows() ? "win" : "ubuntu";
+        if (!rel.Files.Any(d => d.Name.Contains($"-bin-{system}-")))
         {
             Match b = Regex.Match(rel.Text, @"\bb(\d{4,6})\b");
             if (b.Success)
@@ -263,42 +288,91 @@ internal sealed class Updater : IDisposable
                 if (build != null) rel = build with { Tag = $"{rel.Tag} (b{b.Groups[1].Value})" };
             }
         }
-        // gleiche Sorte wie installiert: Windows, CUDA 13, x64 (+ passende CUDA-Laufzeit)
-        var main = rel.Files.Where(d => Regex.IsMatch(d.Name, @"^llama-.*-bin-win-cuda-13[\d.]*-x64\.zip$"))
-                               .OrderByDescending(d => d.Name).FirstOrDefault();
-        var cudart = rel.Files.Where(d => Regex.IsMatch(d.Name, @"^cudart-.*win-cuda-13[\d.]*-x64\.zip$"))
-                                .OrderByDescending(d => d.Name).FirstOrDefault();
+        // Windows: wie installiert CUDA 13, x64 (+ passende CUDA-Laufzeit).
+        // Linux: nach Treiber – CUDA 13 bzw. 12 (+ CUDA-Laufzeit), ohne NVIDIA-Treiber Vulkan.
+        (string mainPattern, string? cudartPattern, string variant) = await LlamaVariantAsync();
+        var main = rel.Files.Where(d => Regex.IsMatch(d.Name, mainPattern)).OrderByDescending(d => d.Name).FirstOrDefault();
+        var cudart = cudartPattern == null ? default
+            : rel.Files.Where(d => Regex.IsMatch(d.Name, cudartPattern)).OrderByDescending(d => d.Name).FirstOrDefault();
         if (main.Url == null)
-            throw new Exception($"Im Release {rel.Tag} gibt es keinen Windows-CUDA-13-Build. Dateien: "
-                                + string.Join(", ", rel.Files.Select(d => d.Name).Where(n => n.Contains("win")).Take(8)));
-        string zip1 = await LoadAsync(main.Url, main.Name, main.Size);
-        string? zip2 = cudart.Url != null ? await LoadAsync(cudart.Url, cudart.Name, cudart.Size) : null;
+            throw new Exception($"Im Release {rel.Tag} gibt es keinen Build „{variant}“. Dateien: "
+                                + string.Join(", ", rel.Files.Select(d => d.Name).Where(n => n.Contains(system)).Take(8)));
+        string archive1 = await LoadAsync(main.Url, main.Name, main.Size);
+        string? archive2 = cudart.Url != null ? await LoadAsync(cudart.Url, cudart.Name, cudart.Size) : null;
 
         ProgressInfo = "beende llama-swap …";
         await StopAllAsync(swap);
-        foreach (Process p in Process.GetProcessesByName("llama-server")) { try { p.Kill(); } catch { } p.Dispose(); }
+        foreach (Process p in Process.GetProcessesByName("llama-server")) { Platform.Terminate(p, 3000); p.Dispose(); }
         await Task.Delay(1500);
 
         string folder = Paths.LlamaCpp;
         string old = folder + "_alt";
         string updated = folder + "_neu";
+        string serverName = Platform.Exe("llama-server");
         if (Directory.Exists(updated)) Directory.Delete(updated, true);
         ProgressInfo = "entpacke llama.cpp …";
-        ZipFile.ExtractToDirectory(zip1, updated, true);
-        if (zip2 != null) ZipFile.ExtractToDirectory(zip2, updated, true);
-        if (!File.Exists(Path.Combine(updated, "llama-server.exe")))
-            throw new Exception("llama-server.exe fehlt im neuen Build, alte Version bleibt");
+        ExtractTo(archive1, updated);
+        // Die Linux-Archive enthalten einen Unterordner: das Programm samt Bibliotheken nach oben holen
+        string? server = Directory.GetFiles(updated, serverName, SearchOption.AllDirectories).FirstOrDefault();
+        if (server == null) throw new Exception(serverName + " fehlt im neuen Build, alte Version bleibt");
+        string binFolder = Path.GetDirectoryName(server)!;
+        if (!string.Equals(binFolder, updated, StringComparison.Ordinal))
+        {
+            string moved = updated + "_bin";
+            if (Directory.Exists(moved)) Directory.Delete(moved, true);
+            Directory.Move(binFolder, moved);
+            Directory.Delete(updated, true);
+            Directory.Move(moved, updated);
+        }
+        if (archive2 != null)
+        {
+            if (OperatingSystem.IsWindows()) ExtractTo(archive2, updated);
+            else
+            {
+                // CUDA-Laufzeit (libcudart, libcublas …) neben llama-server legen, egal in welchem Unterordner sie liegt
+                string rt = updated + "_cudart";
+                if (Directory.Exists(rt)) Directory.Delete(rt, true);
+                ExtractTo(archive2, rt);
+                foreach (string f in Directory.GetFiles(rt, "*", SearchOption.AllDirectories))
+                    File.Move(f, Path.Combine(updated, Path.GetFileName(f)), true);
+                Directory.Delete(rt, true);
+            }
+        }
         if (Directory.Exists(folder))
         {
             if (Directory.Exists(old)) Directory.Delete(old, true);
             Directory.Move(folder, old);                // Sicherung: llama.cpp_alt
         }
         Directory.Move(updated, folder);
-        File.Delete(zip1);
-        if (zip2 != null) File.Delete(zip2);
+        File.Delete(archive1);
+        if (archive2 != null) File.Delete(archive2);
         if (!start) return;
         ProgressInfo = "starte llama-swap …";
         SwapClient.Launch();
+    }
+
+    /// <summary>
+    /// Welcher llama.cpp-Build: Muster für das Hauptarchiv, für die CUDA-Laufzeit (null = keine) und ein Name für Meldungen.
+    /// </summary>
+    private static async Task<(string Main, string? Cudart, string Name)> LlamaVariantAsync()
+    {
+        if (OperatingSystem.IsWindows())
+            return (@"^llama-.*-bin-win-cuda-13[\d.]*-x64\.zip$", @"^cudart-.*win-cuda-13[\d.]*-x64\.zip$", "Windows CUDA 13");
+        (int Major, int Minor)? cuda = await SystemInfo.DriverCudaAsync();
+        if (cuda is { Major: >= 13 })
+            return (@"^llama-.*-bin-ubuntu-cuda-13[\d.]*-x64\.tar\.gz$", @"^cudart-.*ubuntu-cuda-13[\d.]*-x64\.tar\.gz$", "Linux CUDA 13");
+        if (cuda is { Major: 12 })
+            return (@"^llama-.*-bin-ubuntu-cuda-12[\d.]*-x64\.tar\.gz$", @"^cudart-.*ubuntu-cuda-12[\d.]*-x64\.tar\.gz$", "Linux CUDA 12");
+        return (@"^llama-.*-bin-ubuntu-vulkan-x64\.tar\.gz$", null, "Linux Vulkan");
+    }
+
+    /// <summary>PyTorch-Paketquelle für ComfyUI unter Linux, passend zum NVIDIA-Treiber.</summary>
+    private static async Task<string> TorchIndexAsync()
+    {
+        (int Major, int Minor)? cuda = await SystemInfo.DriverCudaAsync();
+        return cuda is { Major: >= 13 } ? "https://download.pytorch.org/whl/cu130"
+             : cuda is { Major: 12 } ? "https://download.pytorch.org/whl/cu128"
+             : "https://download.pytorch.org/whl/cpu";
     }
 
     private async Task ComfyAsync(SwapClient swap)
@@ -306,6 +380,22 @@ internal sealed class Updater : IDisposable
         ProgressInfo = "entlade ComfyUI …";
         if (SwapClient.ProcessRunning()) await swap.UnloadAsync("comfyui_auto");
         await Task.Delay(3000);
+        if (!OperatingSystem.IsWindows())
+        {
+            // Linux: auf den neuesten Release-Tag wechseln, danach fehlende Python-Pakete nachinstallieren
+            Release rel = await ReleaseAsync("comfyanonymous/ComfyUI") ?? throw new Exception("kein Release gefunden");
+            ProgressInfo = "ComfyUI wird aktualisiert (Terminalfenster) …";
+            string tag = Platform.Quote(rel.Tag);
+            int c = await Platform.TerminalAsync(
+                "set -e\n" +
+                "cd ComfyUI\n" +
+                $"git fetch --depth 1 origin tag {tag}\n" +
+                $"git checkout -f {tag}\n" +
+                "../venv/bin/python -m pip install -r requirements.txt",
+                "ComfyUI-Update", Paths.ComfyUI, Paths.Log("comfyui-update.log"));
+            if (c != 0) throw new Exception($"Update endete mit Code {c} (Protokoll: Data/Logs/comfyui-update.log, falls kein Terminal da war)");
+            return;
+        }
         string upd = Path.Combine(Paths.ComfyUI, "update");
         ProgressInfo = "ComfyUI wird aktualisiert (Konsolenfenster) …";
         // Stabile Version (letzter Release-Tag), danach fehlende Python-Pakete nachinstallieren
@@ -319,9 +409,9 @@ internal sealed class Updater : IDisposable
     {
         ProgressInfo = "beende Strata …";
         if (SwapClient.ProcessRunning()) await swap.UnloadAsync();
-        else await Task.Run(() => SwapClient.Run("cmd.exe", "/c strata launch --stop", 30000));
-        ProgressInfo = "Strata wird aktualisiert (Konsolenfenster) …";
-        int code = await VisibleAsync("cmd.exe", "/c title Strata-Update && strata update", Paths.Root);
+        else await Task.Run(() => Platform.StopStrata(30000));
+        ProgressInfo = OperatingSystem.IsWindows() ? "Strata wird aktualisiert (Konsolenfenster) …" : "Strata wird aktualisiert (Terminalfenster) …";
+        int code = await Platform.TerminalAsync("strata update", "Strata-Update", Paths.Root, Paths.Log("strata-update.log"));
         if (code != 0) throw new Exception($"strata update endete mit Code {code}");
     }
 
@@ -330,6 +420,7 @@ internal sealed class Updater : IDisposable
     /// <summary>ComfyUI Portable (NVIDIA) aus dem GitHub-Release nach Tools\ComfyUI, dazu der Zusatzknoten der Rezepte.</summary>
     private async Task InstallComfyAsync()
     {
+        if (!OperatingSystem.IsWindows()) { await InstallComfyLinuxAsync(); return; }
         const string name = "ComfyUI_windows_portable_nvidia.7z";
         Release rel = await ReleaseAsync("comfyanonymous/ComfyUI") ?? throw new Exception("kein Release gefunden");
         var file = rel.Files.FirstOrDefault(d => d.Name == name);
@@ -351,6 +442,36 @@ internal sealed class Updater : IDisposable
         File.Delete(archive);
 
         // Zusatzknoten, den Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft Knoten.Pruefen
+        await NodesFromGitHubAsync("Mooshieblob1/ComfyUI-MooshieTiledDiffusion", "ComfyUI-MooshieTiledDiffusion");
+        CustomNodes.Check();
+    }
+
+    /// <summary>
+    /// Linux: ComfyUI (neuester Release-Tag) per git nach Tools/ComfyUI/ComfyUI, eigene Python-Umgebung in Tools/ComfyUI/venv
+    /// mit PyTorch passend zum Treiber, dann die Pakete aus requirements.txt. Läuft im Terminalfenster (dauert einige Minuten).
+    /// </summary>
+    private async Task InstallComfyLinuxAsync()
+    {
+        if (Setup.FindInPath("git") == null) throw new Exception("git fehlt: sudo apt install git");
+        if (Setup.FindInPath("python3") == null) throw new Exception("python3 fehlt: sudo apt install python3 python3-venv");
+        Release rel = await ReleaseAsync("comfyanonymous/ComfyUI") ?? throw new Exception("kein Release gefunden");
+        string index = await TorchIndexAsync();
+        if (Directory.Exists(Paths.ComfyUI)) Directory.Move(Paths.ComfyUI, Paths.ComfyUI + "_alt_" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        Directory.CreateDirectory(Paths.ComfyUI);
+        ProgressInfo = "ComfyUI wird installiert (Terminalfenster, einige Minuten) …";
+        int code = await Platform.TerminalAsync(
+            "set -e\n" +
+            $"git clone --depth 1 --branch {Platform.Quote(rel.Tag)} https://github.com/comfyanonymous/ComfyUI.git ComfyUI\n" +
+            "python3 -m venv venv\n" +
+            "venv/bin/python -m pip install --upgrade pip\n" +
+            $"venv/bin/python -m pip install torch torchvision torchaudio --index-url {index}\n" +
+            "venv/bin/python -m pip install -r ComfyUI/requirements.txt",
+            "ComfyUI-Installation", Paths.ComfyUI, Paths.Log("comfyui-install.log"));
+        if (code != 0 || !Setup.ComfyPresent())
+            throw new Exception($"Installation endete mit Code {code}. Fehlt python3-venv? sudo apt install python3-venv " +
+                                "(Protokoll: Data/Logs/comfyui-install.log, falls kein Terminal da war)");
+
+        // Zusatzknoten, den Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft CustomNodes.Check
         await NodesFromGitHubAsync("Mooshieblob1/ComfyUI-MooshieTiledDiffusion", "ComfyUI-MooshieTiledDiffusion");
         CustomNodes.Check();
     }
@@ -393,6 +514,18 @@ internal sealed class Updater : IDisposable
     /// <summary>Strata mit dem offiziellen Installationsskript (sichtbares Fenster). Modelle richtet der Nutzer danach ein.</summary>
     private async Task InstallStrataAsync()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // Linux: install.sh von Strata laden und im Terminalfenster ausführen (kann Rückfragen stellen)
+            string script = await LoadAsync("https://github.com/Niko1221/Strata/releases/latest/download/install.sh", "strata-install.sh", 0);
+            ProgressInfo = "Strata wird installiert (Terminalfenster) …";
+            int c = await Platform.TerminalAsync($"sh {Platform.Quote(script)}", "Strata-Installation", Paths.Root,
+                                                 Paths.Log("strata-install.log"));
+            try { File.Delete(script); } catch { }
+            Setup.RefreshPath();
+            if (!Setup.StrataPresent()) throw new Exception($"Strata ist nach der Installation nicht zu finden (Code {c}).");
+            return;
+        }
         ProgressInfo = "Strata wird installiert (Konsolenfenster) …";
         int code = await VisibleAsync("powershell.exe",
             "-NoProfile -ExecutionPolicy Bypass -Command \"irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex; " +
@@ -437,24 +570,41 @@ internal sealed class Updater : IDisposable
         return target;
     }
 
-    private static string Extract(string zip)
+    /// <summary>Archiv (.zip oder .tar.gz) in einen neuen Ordner im Arbeitsordner entpacken und löschen.</summary>
+    private static string Extract(string archive)
     {
-        string target = Path.Combine(WorkFolder, Path.GetFileNameWithoutExtension(zip));
+        string name = Path.GetFileName(archive);
+        name = name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) ? name[..^7] : Path.GetFileNameWithoutExtension(name);
+        string target = Path.Combine(WorkFolder, name);
         if (Directory.Exists(target)) Directory.Delete(target, true);
-        ZipFile.ExtractToDirectory(zip, target, true);
-        File.Delete(zip);
+        ExtractTo(archive, target);
+        File.Delete(archive);
         return target;
     }
 
-    private static async Task<string> OutputAsync(string file, string arguments, int ms = 20000)
+    /// <summary>.zip oder .tar.gz entpacken. Bei .tar.gz bleiben Ausführungsrechte und symbolische Links (Linux-Bibliotheken) erhalten.</summary>
+    private static void ExtractTo(string archive, string target)
     {
-        using Process p = Process.Start(new ProcessStartInfo(file, arguments)
+        Directory.CreateDirectory(target);
+        if (archive.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase) || archive.EndsWith(".tgz", StringComparison.OrdinalIgnoreCase))
         {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true,
-        }) ?? throw new Exception(file + " startet nicht");
+            using FileStream fs = File.OpenRead(archive);
+            using var gz = new GZipStream(fs, CompressionMode.Decompress);
+            System.Formats.Tar.TarFile.ExtractToDirectory(gz, target, true);
+        }
+        else ZipFile.ExtractToDirectory(archive, target, true);
+    }
+
+    private static Task<string> OutputAsync(string file, string arguments, int ms = 20000) =>
+        OutputAsync(new ProcessStartInfo(file, arguments), ms);
+
+    private static async Task<string> OutputAsync(ProcessStartInfo psi, int ms = 20000)
+    {
+        psi.UseShellExecute = false;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.CreateNoWindow = true;
+        using Process p = Process.Start(psi) ?? throw new Exception(psi.FileName + " startet nicht");
         Task<string> o = p.StandardOutput.ReadToEndAsync(), e = p.StandardError.ReadToEndAsync();
         using var cts = new CancellationTokenSource(ms);
         try { await p.WaitForExitAsync(cts.Token); }

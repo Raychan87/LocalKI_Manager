@@ -1,0 +1,64 @@
+<!-- Dunkles Farbschema mit Lila als Akzent, wie der Local KI Manager unter Windows (ThemeColors).
+     Eigene Farben: LkSurface, LkBorder, LkDimmed, LkAccent, LkAccentDark, LkRed, LkYellow, LkGreen. -->
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Local_KI_Manager.App"
+             x:ClassModifier="internal"
+             RequestedThemeVariant="Dark">
+
+  <Application.Resources>
+    <SolidColorBrush x:Key="LkSurface" Color="#26232E" />
+    <SolidColorBrush x:Key="LkBorder" Color="#3A3545" />
+    <SolidColorBrush x:Key="LkDimmed" Color="#9A95A6" />
+    <SolidColorBrush x:Key="LkAccent" Color="#A66BFF" />
+    <SolidColorBrush x:Key="LkAccentDark" Color="#4A3375" />
+    <SolidColorBrush x:Key="LkRed" Color="#E5534B" />
+    <SolidColorBrush x:Key="LkYellow" Color="#E8C13E" />
+    <SolidColorBrush x:Key="LkGreen" Color="#3FC380" />
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#A66BFF" RegionColor="#1C1A22" BaseHigh="#E8E6ED" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+
+    <Style Selector="TextBlock.dimmed">
+      <Setter Property="Foreground" Value="{DynamicResource LkDimmed}" />
+    </Style>
+    <Style Selector="TextBlock.red">
+      <Setter Property="Foreground" Value="{DynamicResource LkRed}" />
+    </Style>
+    <Style Selector="TextBlock.yellow">
+      <Setter Property="Foreground" Value="{DynamicResource LkYellow}" />
+    </Style>
+    <Style Selector="TextBlock.green">
+      <Setter Property="Foreground" Value="{DynamicResource LkGreen}" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="Foreground" Value="{DynamicResource LkAccent}" />
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="{DynamicResource LkDimmed}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <!-- Bedienelemente einer Zeile gleich hoch, Text senkrecht mittig -->
+    <Style Selector="Button">
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="Padding" Value="14,4" />
+    </Style>
+    <Style Selector="Button.accent">
+      <Setter Property="Background" Value="{DynamicResource LkAccentDark}" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="MinHeight" Value="32" />
+    </Style>
+  </Application.Styles>
+
+</Application>

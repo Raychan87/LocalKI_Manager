@@ -1,8 +1,9 @@
 namespace Local_KI_Manager;
 
 /// <summary>
-/// Alle Pfade relativ zum LokalKI-Ordner (Local_KI_Manager.exe liegt direkt darin). Der Ordner darf überall liegen
-/// und kopiert werden – nur Strata ist fest installiert.
+/// Alle Pfade relativ zum LokalKI-Ordner. Windows: Local_KI_Manager.exe liegt direkt darin; der Ordner darf überall liegen
+/// und kopiert werden – nur Strata ist fest installiert. Linux: das Programm liegt in /opt/local-ki-manager, der
+/// Datenordner (Standard ~/LocalKI) wird beim Start gesetzt (Root).
 ///   Manager\      Quellcode des Managers, Icon            (Projekt)
 ///   ComfyUI-MCP\  Bild-MCP, Rezepte, Figuren, Knoten       (Projekt)
 ///   Config\       llama-swap, Strata, VSCode               (Projekt; config.yaml mit Key nicht im Repo)
@@ -12,8 +13,8 @@ namespace Local_KI_Manager;
 internal static class Paths
 {
     public static readonly string ExeFolder = AppContext.BaseDirectory.TrimEnd('\\', '/');
-    public static readonly string Root = FindRoot();
-    public static string ExePath => Environment.ProcessPath ?? Application.ExecutablePath;
+    public static string Root { get; set; } = FindRoot();
+    public static string ExePath => Environment.ProcessPath ?? Path.Combine(ExeFolder, Platform.Exe("Local_KI_Manager"));
 
     public static string Manager => Path.Combine(Root, "Manager");
     public static string Mcp => Path.Combine(Root, "ComfyUI-MCP");
@@ -24,7 +25,10 @@ internal static class Paths
     public static string SwapFolder => Path.Combine(Root, "Tools", "llama-swap");
     public static string LlamaCpp => Path.Combine(Root, "Tools", "llama.cpp");
     public static string ComfyUI => Path.Combine(Root, "Tools", "ComfyUI");
-    public static string Python => Path.Combine(ComfyUI, "python_embeded", "python.exe");
+    /// <summary>Python von ComfyUI: Windows aus dem Portable-Paket, Linux aus der eigenen venv.</summary>
+    public static string Python => OperatingSystem.IsWindows()
+        ? Path.Combine(ComfyUI, "python_embeded", "python.exe")
+        : Path.Combine(ComfyUI, "venv", "bin", "python");
 
     public static string Logs => Path.Combine(Root, "Data", "Logs");
     public static string Downloads => Path.Combine(Root, "Data", "Downloads");

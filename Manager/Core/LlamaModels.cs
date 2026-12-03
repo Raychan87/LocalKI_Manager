@@ -43,8 +43,8 @@ internal static class LlamaModels
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
         {
             string host = r.RequestUri?.Host ?? "";
-            string? token = host.EndsWith("huggingface.co", StringComparison.OrdinalIgnoreCase) ? AccessKeysDialog.Read("HF_TOKEN")
-                          : host.EndsWith("civitai.com", StringComparison.OrdinalIgnoreCase) ? AccessKeysDialog.Read("CIVITAI_TOKEN") : null;
+            string? token = host.EndsWith("huggingface.co", StringComparison.OrdinalIgnoreCase) ? AccessKeys.Read("HF_TOKEN")
+                          : host.EndsWith("civitai.com", StringComparison.OrdinalIgnoreCase) ? AccessKeys.Read("CIVITAI_TOKEN") : null;
             if (token != null && r.Headers.Authorization == null) r.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
             return base.SendAsync(r, ct);
         }

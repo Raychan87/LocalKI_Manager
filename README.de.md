@@ -47,7 +47,7 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
 LokalKI\
 ├─ Local_KI_Manager.exe      Tray-Programm (gebaut aus Manager\)
 ├─ Local_KI_Chat.exe         Chat-Programm (gebaut aus Chat\, läuft auch allein auf dem Notebook)
-├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, build.bat
+├─ Manager\                  Quellcode des Managers (C#, .NET 10: Core\, Windows\, Linux\), Icon, build.bat, build.sh
 ├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), build.bat
 ├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, Extras, eigene ComfyUI-Knoten (custom_nodes)
 ├─ Config\

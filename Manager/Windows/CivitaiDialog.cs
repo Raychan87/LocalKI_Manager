@@ -261,7 +261,17 @@ internal sealed class CivitaiDialog : WindowBase
         var v = versions.SelectedItem as VersionEntry ?? versions.Items.OfType<VersionEntry>().FirstOrDefault();
         string? url = v?.V.Images.Where(b => nsfw.Checked || b.NsfwLevel <= 1).Select(b => b.Url).FirstOrDefault();
         if (url == null) return;
-        Image? b = await Civitai.PreviewAsync(url, ct);
+        Image? b = null;
+        if (await Civitai.PreviewAsync(url, ct) is byte[] data)
+        {
+            try
+            {
+                using var ms = new MemoryStream(data);
+                using var loaded = Image.FromStream(ms);
+                b = new Bitmap(loaded);
+            }
+            catch { }
+        }
         if (!ct.IsCancellationRequested && !IsDisposed) image.Image = b; else b?.Dispose();
     }
 

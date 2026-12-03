@@ -4,7 +4,8 @@ namespace Local_KI_Manager;
 
 /// <summary>
 /// Eigene ComfyUI-Knoten: die Dateien liegen in ComfyUI-MCP\custom_nodes (im Repo), in
-/// Tools\ComfyUI\ComfyUI\custom_nodes steht nur eine Verknüpfung (Junction, keine Adminrechte nötig).
+/// Tools\ComfyUI\ComfyUI\custom_nodes steht nur eine Verknüpfung (Windows: Junction, keine Adminrechte nötig;
+/// Linux: symbolischer Link).
 /// Wird bei jedem Start geprüft – so stimmt die Verknüpfung auch nach dem Verschieben oder Kopieren des LokalKI-Ordners.
 /// Ein echter Ordner gleichen Namens (Kopie) wird nicht angefasst, nur gemeldet.
 /// </summary>
@@ -28,16 +29,20 @@ internal static class CustomNodes
                 var info = new DirectoryInfo(link);
                 if (info.Exists && info.LinkTarget != null)
                 {
-                    if (string.Equals(Path.GetFullPath(info.LinkTarget).TrimEnd('\\'), nodes.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(Path.GetFullPath(info.LinkTarget, target).TrimEnd('\\', '/'), nodes.TrimEnd('\\', '/'),
+                                      OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                         continue;   // stimmt
-                    Run($"rmdir \"{link}\"");   // zeigt auf den alten Ort: nur die Verknüpfung entfernen
+                    // zeigt auf den alten Ort: nur die Verknüpfung entfernen
+                    if (OperatingSystem.IsWindows()) Run($"rmdir \"{link}\"");
+                    else info.Delete();
                 }
                 else if (info.Exists)
                 {
                     hints.Add($"{name}: in ComfyUI liegt eine Kopie statt einer Verknüpfung – Änderungen in ComfyUI-MCP kommen dort nicht an.");
                     continue;
                 }
-                Run($"mklink /J \"{link}\" \"{nodes}\"");
+                if (OperatingSystem.IsWindows()) Run($"mklink /J \"{link}\" \"{nodes}\"");
+                else Directory.CreateSymbolicLink(link, nodes);
                 if (!Directory.Exists(link)) hints.Add($"{name}: Verknüpfung nach ComfyUI konnte nicht angelegt werden.");
             }
             catch (Exception ex)

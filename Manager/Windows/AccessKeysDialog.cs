@@ -7,19 +7,7 @@ namespace Local_KI_Manager;
 /// </summary>
 internal sealed class AccessKeysDialog : WindowBase
 {
-    public static string? Read(string name)
-    {
-        string? w = Environment.GetEnvironmentVariable(name);
-        if (string.IsNullOrWhiteSpace(w)) w = Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User);
-        return string.IsNullOrWhiteSpace(w) ? null : w.Trim();
-    }
-
-    public static void Set(string name, string? val)
-    {
-        val = string.IsNullOrWhiteSpace(val) ? null : val.Trim();
-        Environment.SetEnvironmentVariable(name, val, EnvironmentVariableTarget.User);
-        Environment.SetEnvironmentVariable(name, val);   // sofort für diesen Prozess
-    }
+    private static string? Read(string name) => AccessKeys.Read(name);
 
     public AccessKeysDialog(Icon icon, string swapKey) : base("Local KI Manager – Zugangsschlüssel", icon)
     {
@@ -78,7 +66,7 @@ internal sealed class AccessKeysDialog : WindowBase
         {
             try
             {
-                foreach (var (name, fieldControl) in fields) Set(name, fieldControl.Text);
+                foreach (var (name, fieldControl) in fields) AccessKeys.Set(name, fieldControl.Text);
                 status.ForeColor = ThemeColors.Green;
                 status.Text = "Gespeichert. Gilt sofort für den Manager; andere schon laufende Programme sehen es erst nach ihrem Neustart.";
             }
