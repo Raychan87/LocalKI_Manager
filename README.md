@@ -49,7 +49,7 @@ Local AI on a Windows PC with an NVIDIA graphics card: chat/code models and imag
 LokalKI\
 ├─ Local_KI_Manager.exe      tray program (built from Manager\)
 ├─ Local_KI_Chat.exe         chat program (built from Chat\, also runs on its own on a laptop)
-├─ Manager\                  source code of the Manager (C#, .NET 10), icon, Bauen.bat
+├─ Manager\                  source code of the Manager (C#, .NET 10), icon, build.bat
 ├─ Chat\                     source code of the chat (C# + WebView2, UI in ui\), build.bat
 ├─ ComfyUI-MCP\              image MCP: comfy_mcp.py, recipes, characters, extras, custom ComfyUI nodes (custom_nodes)
 ├─ Config\
@@ -74,7 +74,7 @@ All paths are **relative** to the LokalKI folder – it can live anywhere and be
 In detail: **[docs/install.md](docs/install.md)**.
 
 1. Clone the repo into any folder, or download it as a ZIP and extract it (e.g. `D:\LokalKI`).
-2. Put `Local_KI_Manager.exe` from the [release](https://github.com/Raychan87/LocalKI_Manager/releases) into this folder (or build it yourself: `Manager\Bauen.bat`, needs the .NET 10 SDK) and start it.
+2. Put `Local_KI_Manager.exe` from the [release](https://github.com/Raychan87/LocalKI_Manager/releases) into this folder (or build it yourself: `Manager\build.bat`, needs the .NET 10 SDK) and start it.
 3. On first start the Manager sets up everything needed:
    - creates `Config\llama-swap\config.yaml` from the template,
    - generates an API key and sets it as the environment variable `LLAMA_SWAP_KEY`,
@@ -133,7 +133,7 @@ If an optional part or a model file is missing, the Manager hides the affected m
 - **Input bar:** choose a model (👁 = understands images), attach files and images (📎, drag and drop or **Ctrl+V**), switches for **Web** and **Bilder** (images). Enter sends, Shift+Enter = new line, Esc stops.
 - **Tools:** the model can search the web (DuckDuckGo, no key) and read pages, and create or edit images with the image MCP – images appear in the chat; right click: save (full size), copy, attach.
 - **Display:** Markdown, tables, code with highlighting, diagrams (` ```mermaid `), "thoughts" collapsed; below each answer tokens/s, prompt speed, tokens and duration. Header: next to the tabs live tokens/s and token count while an answer is running; on the right the loaded models as in the Manager. Image jobs with a progress bar (step x/y, part, queue – from the Manager via the image MCP, also over the network). Dark title bar.
-- **Image attached, model cannot see images:** the chat suggests a model with image understanding (`metadata: {bilder: true}` in `config.yaml`).
+- **Image attached, model cannot see images:** the chat suggests a model with image understanding (`metadata: {vision: true}` in `config.yaml`).
 - **„Bilder“ tab (images):** image tools directly, without a language model – recipe, prompt, format, character, style, input image; gallery of results.
 - **Edit:** „✎ Bearbeiten“ (edit) on your last message (e.g. after stopping) – change the text, „Neu senden“ (send again); everything after it is replaced. „↻ Neu generieren“ (regenerate) asks the same message again.
 - **Delete:** „🗑 Löschen“ (delete) on every message (a second click confirms). An AI answer disappears together with its tool results and images – this way you can, for example, remove the last messages one by one and continue from an earlier point.

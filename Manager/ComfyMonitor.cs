@@ -1,9 +1,9 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
-internal sealed record ComfyStand(bool Rechnet, int Wartend, int? Schritt, int? Max, int Durchgang, bool Live);
+internal sealed record ComfyState(bool Computing, int Queued, int? Step, int? Max, int Pass, bool Live);
 
 /// <summary>
 /// Beobachtet ComfyUI direkt über dessen eigenen Port (nicht über llama-swap),
@@ -12,62 +12,62 @@ internal sealed record ComfyStand(bool Rechnet, int Wartend, int? Schritt, int? 
 /// </summary>
 internal sealed class ComfyMonitor : IDisposable
 {
-    private readonly object sperre = new();
+    private readonly object syncLock = new();
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(3) };
     private readonly string clientId = Guid.NewGuid().ToString("N");
     private CancellationTokenSource? cts;
-    private string? adresse;
+    private string? address;
 
-    private bool wsVerbunden, wsRechnet;
-    private int? schritt, max;
-    private int durchgang, wsWartend;
+    private bool wsConnected, wsComputing;
+    private int? step, max;
+    private int pass, wsQueued;
 
     /// <summary>Mit ComfyUI verbinden (Adresse wie http://127.0.0.1:5801) oder mit null trennen.</summary>
-    public void Verbinden(string? httpAdresse)
+    public void Connect(string? httpUrl)
     {
-        if (httpAdresse == adresse) return;
+        if (httpUrl == address) return;
         cts?.Cancel();
         cts?.Dispose();
         cts = null;
-        adresse = httpAdresse;
-        lock (sperre) { wsVerbunden = false; wsRechnet = false; schritt = null; max = null; durchgang = 0; wsWartend = 0; }
-        if (httpAdresse == null) return;
+        address = httpUrl;
+        lock (syncLock) { wsConnected = false; wsComputing = false; step = null; max = null; pass = 0; wsQueued = 0; }
+        if (httpUrl == null) return;
 
         cts = new CancellationTokenSource();
-        string ws = httpAdresse.Replace("https://", "wss://").Replace("http://", "ws://").TrimEnd('/') + "/ws?clientId=" + clientId;
+        string ws = httpUrl.Replace("https://", "wss://").Replace("http://", "ws://").TrimEnd('/') + "/ws?clientId=" + clientId;
         CancellationToken token = cts.Token;
-        _ = Task.Run(() => SchleifeAsync(ws, token));
+        _ = Task.Run(() => LoopAsync(ws, token));
     }
 
-    public async Task<ComfyStand?> StandAsync()
+    public async Task<ComfyState?> StateAsync()
     {
-        string? a = adresse;
+        string? a = address;
         if (a == null) return null;
-        int laufend = 0, wartend = 0;
+        int current = 0, queued = 0;
         bool queueOk = false;
         try
         {
             string text = await http.GetStringAsync(a.TrimEnd('/') + "/queue");
             using JsonDocument doc = JsonDocument.Parse(text);
-            JsonElement? r = Json.Feld(doc.RootElement, "queue_running");
-            JsonElement? p = Json.Feld(doc.RootElement, "queue_pending");
-            if (r is JsonElement ra && ra.ValueKind == JsonValueKind.Array) laufend = ra.GetArrayLength();
-            if (p is JsonElement pa && pa.ValueKind == JsonValueKind.Array) wartend = pa.GetArrayLength();
+            JsonElement? r = Json.Field(doc.RootElement, "queue_running");
+            JsonElement? p = Json.Field(doc.RootElement, "queue_pending");
+            if (r is JsonElement ra && ra.ValueKind == JsonValueKind.Array) current = ra.GetArrayLength();
+            if (p is JsonElement pa && pa.ValueKind == JsonValueKind.Array) queued = pa.GetArrayLength();
             queueOk = true;
         }
         catch { }
 
-        lock (sperre)
+        lock (syncLock)
         {
-            bool rechnet = laufend > 0 || wsRechnet;
-            if (!queueOk) wartend = Math.Max(0, wsWartend - (rechnet ? 1 : 0));
-            return new ComfyStand(rechnet, wartend, rechnet ? schritt : null, rechnet ? max : null, durchgang, wsVerbunden);
+            bool computing = current > 0 || wsComputing;
+            if (!queueOk) queued = Math.Max(0, wsQueued - (computing ? 1 : 0));
+            return new ComfyState(computing, queued, computing ? step : null, computing ? max : null, pass, wsConnected);
         }
     }
 
-    private async Task SchleifeAsync(string ws, CancellationToken ct)
+    private async Task LoopAsync(string ws, CancellationToken ct)
     {
-        var puffer = new byte[64 * 1024];
+        var buffer = new byte[64 * 1024];
         while (!ct.IsCancellationRequested)
         {
             using (var sock = new ClientWebSocket())
@@ -75,7 +75,7 @@ internal sealed class ComfyMonitor : IDisposable
                 try
                 {
                     await sock.ConnectAsync(new Uri(ws), ct);
-                    lock (sperre) wsVerbunden = true;
+                    lock (syncLock) wsConnected = true;
                     using var text = new MemoryStream();
                     while (sock.State == WebSocketState.Open && !ct.IsCancellationRequested)
                     {
@@ -83,63 +83,63 @@ internal sealed class ComfyMonitor : IDisposable
                         WebSocketReceiveResult r;
                         do
                         {
-                            r = await sock.ReceiveAsync(new ArraySegment<byte>(puffer), ct);
-                            if (r.MessageType == WebSocketMessageType.Text) text.Write(puffer, 0, r.Count);
+                            r = await sock.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                            if (r.MessageType == WebSocketMessageType.Text) text.Write(buffer, 0, r.Count);
                         } while (!r.EndOfMessage && r.MessageType != WebSocketMessageType.Close);
 
                         if (r.MessageType == WebSocketMessageType.Close) break;
                         if (r.MessageType == WebSocketMessageType.Text && text.Length > 0)
-                            Verarbeite(text.GetBuffer(), (int)text.Length);   // Binärnachrichten = Vorschaubilder, ignorieren
+                            HandleMessage(text.GetBuffer(), (int)text.Length);   // Binärnachrichten = Vorschaubilder, ignorieren
                     }
                 }
                 catch (OperationCanceledException) { break; }
                 catch { }
             }
-            lock (sperre) { wsVerbunden = false; wsRechnet = false; schritt = null; max = null; }
+            lock (syncLock) { wsConnected = false; wsComputing = false; step = null; max = null; }
             try { await Task.Delay(3000, ct); } catch { break; }
         }
     }
 
-    private void Verarbeite(byte[] daten, int laenge)
+    private void HandleMessage(byte[] payload, int length)
     {
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(new ReadOnlyMemory<byte>(daten, 0, laenge));
+            using JsonDocument doc = JsonDocument.Parse(new ReadOnlyMemory<byte>(payload, 0, length));
             JsonElement root = doc.RootElement;
-            string? typ = Json.Text(root, "type");
-            JsonElement data = Json.Feld(root, "data") ?? default;
-            lock (sperre)
+            string? type = Json.Text(root, "type");
+            JsonElement data = Json.Field(root, "data") ?? default;
+            lock (syncLock)
             {
-                switch (typ)
+                switch (type)
                 {
                     case "status":
-                        JsonElement? st = Json.Feld(data, "status");
-                        JsonElement? ei = st is JsonElement s ? Json.Feld(s, "exec_info") : null;
-                        if (ei is JsonElement e && Json.Zahl(e, "queue_remaining") is double rest)
+                        JsonElement? st = Json.Field(data, "status");
+                        JsonElement? ei = st is JsonElement s ? Json.Field(s, "exec_info") : null;
+                        if (ei is JsonElement e && Json.Number(e, "queue_remaining") is double rest)
                         {
-                            wsWartend = (int)rest;
-                            if (rest == 0) { wsRechnet = false; schritt = null; max = null; }
+                            wsQueued = (int)rest;
+                            if (rest == 0) { wsComputing = false; step = null; max = null; }
                         }
                         break;
                     case "execution_start":
-                        wsRechnet = true; schritt = null; max = null; durchgang = 0;
+                        wsComputing = true; step = null; max = null; pass = 0;
                         break;
                     case "executing":
-                        if (Json.Feld(data, "node") is null) { wsRechnet = false; schritt = null; max = null; }
-                        else wsRechnet = true;
+                        if (Json.Field(data, "node") is null) { wsComputing = false; step = null; max = null; }
+                        else wsComputing = true;
                         break;
                     case "progress":
-                        int? v = (int?)Json.Zahl(data, "value"), m = (int?)Json.Zahl(data, "max");
-                        if (v is int wert)
+                        int? v = (int?)Json.Number(data, "value"), m = (int?)Json.Number(data, "max");
+                        if (v is int val)
                         {
-                            if (schritt is null || wert < schritt) durchgang++;   // neuer Sampler-Durchgang (z. B. Hires-Fix)
-                            schritt = wert; max = m; wsRechnet = true;
+                            if (step is null || val < step) pass++;   // neuer Sampler-Durchgang (z. B. Hires-Fix)
+                            step = val; max = m; wsComputing = true;
                         }
                         break;
                     case "execution_success":
                     case "execution_error":
                     case "execution_interrupted":
-                        wsRechnet = false; schritt = null; max = null;
+                        wsComputing = false; step = null; max = null;
                         break;
                 }
             }

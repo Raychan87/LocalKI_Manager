@@ -24,7 +24,7 @@ models:
   unsloth-ud-iq4_xs-v31:
     name: (Strata) Qwen3.8 Flash Next
     metadata:              # fuer den Local KI Chat: Bilder per Strata (Preset Q4: vision cpu)
-      bilder: true
+      vision: true
     cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${PORT} -Preset Q4
     cmdStop: strata launch --stop
     proxy: http://127.0.0.1:${PORT}
@@ -47,7 +47,7 @@ models:
   inkling-2-mini:
     name: (Strata) Inkling 2 Mini
     metadata:              # fuer den Local KI Chat: versteht Bilder (Preset Inkling2Mini: vision on)
-      bilder: true
+      vision: true
     cmd: powershell -NoProfile -ExecutionPolicy Bypass -File Config/Strata/strata-serve.ps1 -Port ${PORT} -Preset Inkling2Mini -Context 64k -Set none -Drafting dflash2
     cmdStop: strata launch --stop
     proxy: http://127.0.0.1:${PORT}

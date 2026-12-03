@@ -26,7 +26,7 @@ Grundidee: Ordner anlegen (aus GitHub oder als Kopie eines bestehenden PCs), `Lo
 git clone https://github.com/Raychan87/LocalKI_Manager.git D:\LokalKI
 ```
 
-Das Repo enthält die eigenen Dateien und die leere Ordnerstruktur (`Tools\`, `Data\…` mit je einer `LIESMICH.txt`). `Local_KI_Manager.exe` aus dem Release in den Ordner legen (oder `Manager\Bauen.bat`, braucht das .NET 10 SDK).
+Das Repo enthält die eigenen Dateien und die leere Ordnerstruktur (`Tools\`, `Data\…` mit je einer `LIESMICH.txt`). `Local_KI_Manager.exe` aus dem Release in den Ordner legen (oder `Manager\build.bat`, braucht das .NET 10 SDK).
 
 **Kopie eines bestehenden PCs:** Ganzen Ordner an einen beliebigen Ort kopieren (z. B. `robocopy <Quelle> D:\LokalKI /E /MT:8`). Alle Pfade sind relativ – nichts anpassen. Nur Strata merkt sich seinen Datenordner (siehe Schritt 4).
 

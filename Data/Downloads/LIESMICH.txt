@@ -1,1 +1,1 @@
-Ablage fuer neue Downloads. Unterordner Charaktere = Startordner beim Dialog "Figur (LoRA) einrichten ...".
+Ablage fuer neue Downloads. Unterordner Characters = Startordner beim Dialog "Figur (LoRA) einrichten ...".

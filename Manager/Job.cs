@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
 /// <summary>
 /// Windows-Job-Objekt: llama-swap (und alles, was es startet) gehoert zum Local KI Manager.
@@ -65,7 +65,7 @@ internal static class Job
     // Bewusst nie geschlossen: Windows schliesst das Handle erst, wenn dieser Prozess endet.
     private static IntPtr handle = IntPtr.Zero;
 
-    public static void Aufnehmen(Process p)
+    public static void Record(Process p)
     {
         try
         {

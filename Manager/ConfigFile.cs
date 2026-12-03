@@ -1,0 +1,258 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Local_KI_Manager;
+
+/// <summary>
+/// Modelle in Config\llama-swap\config.yaml eintragen, ohne Bestehendes zu ändern: neuer Block in einem markierten
+/// Abschnitt am Ende von "models:", Name in eine Gruppe (gpu/cpu), vorher Sicherung config.yaml.bak-&lt;Zeit&gt;.
+/// </summary>
+internal static class ConfigFile
+{
+    /// <summary>Modell-IDs (oberste Schlüssel unter models:).</summary>
+    public static HashSet<string> ModelIds(IEnumerable<string> lines) =>
+        Regex.Matches(string.Join("\n", lines), @"(?m)^  ([^\s#][^:]*):").Select(m => m.Groups[1].Value.Trim().Trim('"'))
+             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Freie ID aus einem Vorschlag (klein, nur a-z0-9-, bei Bedarf -2, -3 …).</summary>
+    public static string FreeId(string suggestion, ISet<string> usedBytes)
+    {
+        string basis = Regex.Replace(suggestion.ToLowerInvariant(), "[^a-z0-9._]+", "-").Trim('-', '.');
+        if (basis.Length == 0) basis = "modell";
+        string id = basis;
+        for (int n = 2; usedBytes.Contains(id); n++) id = basis + "-" + n;
+        return id;
+    }
+
+    /// <summary>
+    /// Blöcke (je Modell die Zeilen ab "  id:") unter der Markierung einfügen und die IDs in groups → gruppe → members eintragen.
+    /// </summary>
+    public static void Insert(string marker, IReadOnlyList<(string Id, List<string> Lines)> models2, string groupName)
+    {
+        string file = Paths.SwapConfig;
+        var lines = File.ReadAllLines(file).ToList();
+
+        int models = lines.FindIndex(z => z.StartsWith("models:", StringComparison.Ordinal));
+        if (models < 0) throw new Exception("config.yaml hat keinen Abschnitt models:");
+        // Ende des Abschnitts: unter der eigenen Markierung zuerst deren Ende, sonst das Ende von models:
+        int end = lines.FindIndex(models + 1, z => z.Length > 0 && !char.IsWhiteSpace(z[0]) && !z.StartsWith('#'));
+        if (end < 0) end = lines.Count;
+        int mark = lines.FindIndex(models + 1, z => z == marker);
+        if (mark >= 0 && mark < end)
+        {
+            // hinter den letzten Block dieser Markierung (bis zur nächsten Markierung "  # --- " oder Abschnittsende)
+            int next = lines.FindIndex(mark + 1, z => z.StartsWith("  # --- ", StringComparison.Ordinal));
+            if (next >= 0 && next < end) end = next;
+        }
+        int insert = end;
+        while (insert > models + 1 && (lines[insert - 1].Trim().Length == 0 || lines[insert - 1].StartsWith('#')))
+            insert--;
+
+        var block = new List<string>();
+        if (mark < 0) block.AddRange(new[] { "", marker });
+        foreach (var (_, z) in models2) { block.Add(""); block.AddRange(z); }
+        lines.InsertRange(insert, block);
+
+        InGroup(lines, models2.Select(m => m.Id), groupName);
+        Save(lines);
+    }
+
+    /// <summary>IDs in groups → gruppe → members anhängen.</summary>
+    private static void InGroup(List<string> lines, IEnumerable<string> ids, string groupName)
+    {
+        int groups = lines.FindIndex(z => z.StartsWith("groups:", StringComparison.Ordinal));
+        int g = groups < 0 ? -1 : lines.FindIndex(groups + 1, z => Regex.IsMatch(z, $@"^  {Regex.Escape(groupName)}:\s*(#.*)?$"));
+        int members = g < 0 ? -1 : lines.FindIndex(g + 1, z => Regex.IsMatch(z, @"^    members:\s*(#.*)?$"));
+        if (members < 0) return;
+        int latest = members;
+        for (int i = members + 1; i < lines.Count && Regex.IsMatch(lines[i], @"^\s{6,}-\s"); i++) latest = i;
+        lines.InsertRange(latest + 1, ids.Select(id => $"      - {id}   # vom Local KI Manager"));
+    }
+
+    /// <summary>Bereich des Abschnitts groups: (Start, Ende exklusiv) oder (-1, -1).</summary>
+    private static (int From, int Until) GroupRange(IReadOnlyList<string> lines)
+    {
+        int src = -1;
+        for (int i = 0; i < lines.Count; i++) if (lines[i].StartsWith("groups:", StringComparison.Ordinal)) { src = i; break; }
+        if (src < 0) return (-1, -1);
+        int until = src + 1;
+        while (until < lines.Count && (lines[until].Length == 0 || char.IsWhiteSpace(lines[until][0]) || lines[until].StartsWith('#'))) until++;
+        return (src, until);
+    }
+
+    /// <summary>Gruppe (gpu, cpu, …), in der das Modell steht, oder null.</summary>
+    public static string? GroupOf(string id)
+    {
+        string[] lines = File.ReadAllLines(Paths.SwapConfig);
+        var (src, until) = GroupRange(lines);
+        string? current = null;
+        for (int i = src + 1; src >= 0 && i < until; i++)
+        {
+            Match g = Regex.Match(lines[i], @"^  ([^\s#][^:]*):");
+            if (g.Success) { current = g.Groups[1].Value.Trim(); continue; }
+            if (Regex.IsMatch(lines[i], $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$")) return current;
+        }
+        return null;
+    }
+
+    /// <summary>Zeilen des Modell-Blocks (ab "  id:"), oder null.</summary>
+    public static List<string>? Block(string id)
+    {
+        string[] lines = File.ReadAllLines(Paths.SwapConfig);
+        int i = HeaderRow(lines, id);
+        return i < 0 ? null : lines[i..BlockEnd(lines, i)].ToList();
+    }
+
+    private static int HeaderRow(IReadOnlyList<string> lines, string id)
+    {
+        int models = -1;
+        for (int k = 0; k < lines.Count; k++) if (lines[k].StartsWith("models:", StringComparison.Ordinal)) { models = k; break; }
+        for (int k = models + 1; models >= 0 && k < lines.Count; k++)
+        {
+            if (lines[k].Length > 0 && !char.IsWhiteSpace(lines[k][0]) && !lines[k].StartsWith('#')) break;
+            if (Regex.IsMatch(lines[k], $@"^  ""?{Regex.Escape(id)}""?:\s*(#.*)?$")) return k;
+        }
+        return -1;
+    }
+
+    /// <summary>Block eines Modells ersetzen und es (falls gruppe != null) in genau diese Gruppe verschieben.</summary>
+    public static void ReplaceBlock(string id, List<string> updated, string? groupName)
+    {
+        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
+        int i = HeaderRow(lines, id);
+        if (i < 0) throw new Exception($"Modell {id} steht nicht in config.yaml.");
+        int j = BlockEnd(lines.ToArray(), i);
+        lines.RemoveRange(i, j - i);
+        lines.InsertRange(i, updated);
+        if (groupName != null && GroupOf(id) != groupName)
+        {
+            var (src, until) = GroupRange(lines);
+            if (src >= 0)
+                for (int k = until - 1; k > src; k--)
+                    if (Regex.IsMatch(lines[k], $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$")) lines.RemoveAt(k);
+            InGroup(lines, new[] { id }, groupName);
+        }
+        Save(lines);
+    }
+
+    /// <summary>Ein Modell aus config.yaml: ID, Anzeigename, Art und genutzte Dateien.</summary>
+    internal sealed record Model(string Id, string? Name, string Kind, string? StrataPreset, List<string> Gguf)
+    {
+        public override string ToString() => $"{Name ?? Id}   [{Kind}: {Id}]";
+    }
+
+    /// <summary>Alle Modelle unter models: (Blöcke wie in Setup.ActiveConfig).</summary>
+    public static List<Model> Models()
+    {
+        var list = new List<Model>();
+        string[] lines = File.ReadAllLines(Paths.SwapConfig);
+        int start = Array.FindIndex(lines, z => z.StartsWith("models:", StringComparison.Ordinal));
+        for (int i = start + 1; start >= 0 && i < lines.Length; i++)
+        {
+            if (lines[i].Length > 0 && !char.IsWhiteSpace(lines[i][0]) && !lines[i].StartsWith('#')) break;
+            Match header = Regex.Match(lines[i], "^  ([^\\s#][^:]*):\\s*(#.*)?$");
+            if (!header.Success) continue;
+            int j = BlockEnd(lines, i);
+            string b = string.Join("\n", lines[(i + 1)..j]);
+            Match preset = Regex.Match(b, Strata.PresetPattern);
+            string kind = preset.Success || b.Contains("strata-serve", StringComparison.OrdinalIgnoreCase) ? "Strata"
+                       : b.Contains("${llama}") || b.Contains("llama-server", StringComparison.OrdinalIgnoreCase) ? "llama.cpp"
+                       : b.Contains("ComfyUI", StringComparison.OrdinalIgnoreCase) ? "ComfyUI" : "anderes";
+            string? name = Regex.Match(b, @"(?m)^\s{4}name:\s*(.+?)\s*$") is { Success: true } n ? n.Groups[1].Value.Trim('"') : null;
+            var gguf = Regex.Matches(b, @"(?:-m|--model|--mmproj)\s+(\S+\.gguf)").Select(m => Path.GetFileName(m.Groups[1].Value.Replace('/', '\\'))).ToList();
+            list.Add(new Model(header.Groups[1].Value.Trim().Trim('"'), name, kind, preset.Success ? Strata.PresetName(preset) : null, gguf));
+            i = j - 1;
+        }
+        return list;
+    }
+
+    /// <summary>Modell-Eintrag samt Gruppen-Zeilen entfernen; leere Markierung "vom Local KI Manager" fällt mit weg.</summary>
+    public static void Remove(string id)
+    {
+        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
+        int i = lines.FindIndex(z => Regex.IsMatch(z, $@"^  ""?{Regex.Escape(id)}""?:\s*(#.*)?$"));
+        if (i < 0) throw new Exception($"Modell {id} steht nicht in config.yaml.");
+        int j = BlockEnd(lines.ToArray(), i);
+        // Kommentarzeilen direkt darüber (Beschreibung des Modells, Einrückung 2) und eine Leerzeile gehören dazu
+        int src = i;
+        while (src > 0 && lines[src - 1].StartsWith("  #", StringComparison.Ordinal) && !lines[src - 1].StartsWith("  # --- ", StringComparison.Ordinal)) src--;
+        if (src > 0 && lines[src - 1].Trim().Length == 0) src--;
+        lines.RemoveRange(src, j - src);
+
+        lines.RemoveAll(z => Regex.IsMatch(z, $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$"));
+
+        // Markierung ohne Modelle darunter entfernen
+        for (int k = lines.Count - 1; k >= 0; k--)
+        {
+            if (!lines[k].StartsWith("  # --- vom Local KI Manager", StringComparison.Ordinal)) continue;
+            int n = k + 1;
+            while (n < lines.Count && lines[n].Trim().Length == 0) n++;
+            bool empty = n >= lines.Count || !Regex.IsMatch(lines[n], "^  [^\\s#]");
+            if (empty)
+            {
+                lines.RemoveAt(k);
+                if (k > 0 && k <= lines.Count && lines[k - 1].Trim().Length == 0) lines.RemoveAt(k - 1);
+            }
+        }
+        Save(lines);
+    }
+
+    private static int BlockEnd(string[] lines, int header)
+    {
+        int j = header + 1;
+        while (j < lines.Length && (lines[j].Trim().Length == 0 || lines[j].Length - lines[j].TrimStart(' ').Length > 2)) j++;
+        // Leerzeilen am Ende gehören zum Abstand, nicht zum Block
+        while (j > header + 1 && lines[j - 1].Trim().Length == 0) j--;
+        return j;
+    }
+
+    /// <summary>
+    /// Strata-Modelle heißen immer „(Strata) …“, damit man sofort sieht, woher sie kommen. Ältere Einträge
+    /// („Strata X“ oder ohne Vorsilbe) werden einmalig umbenannt. Gibt die Zahl der geänderten Namen zurück.
+    /// </summary>
+    public static int AdjustStrataNames()
+    {
+        if (!File.Exists(Paths.SwapConfig)) return 0;
+        var strata = Models().Where(m => m.Kind == "Strata").Select(m => m.Id).ToHashSet();
+        if (strata.Count == 0) return 0;
+        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
+        int changed = 0;
+        foreach (string id in strata)
+        {
+            int k = HeaderRow(lines, id);
+            if (k < 0) continue;
+            int end = BlockEnd(lines.ToArray(), k);
+            for (int i = k + 1; i < end; i++)
+            {
+                Match n = Regex.Match(lines[i], @"^(    name:\s*)(""?)(.*?)\2(\s*#.*)?$");
+                if (!n.Success) continue;
+                string name = n.Groups[3].Value.Trim();
+                if (name.StartsWith("(Strata)", StringComparison.Ordinal)) break;
+                name = "(Strata) " + Regex.Replace(name, @"^Strata\s+", "");
+                lines[i] = n.Groups[1].Value + name + n.Groups[4].Value;
+                changed++;
+                break;
+            }
+        }
+        if (changed > 0) Save(lines);
+        return changed;
+    }
+
+/// <summary>Sicherungen von config.yaml – in Data\Backup\config (nie im Repo: config.yaml kann den API-Key enthalten).</summary>
+    public static string BackupFolder => Path.Combine(Paths.Root, "Data", "Backup", "config");
+
+    /// <summary>Sicherung anlegen, schreiben, nur die letzten 10 Sicherungen behalten.</summary>
+    private static void Save(List<string> lines)
+    {
+        string file = Paths.SwapConfig;
+        Directory.CreateDirectory(BackupFolder);
+        File.Copy(file, Path.Combine(BackupFolder, "config.yaml.bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")), true);
+        File.WriteAllLines(file, lines, new UTF8Encoding(false));
+        try
+        {
+            foreach (string old in Directory.GetFiles(BackupFolder, "config.yaml.bak-*").OrderByDescending(f => f).Skip(10))
+                File.Delete(old);
+        }
+        catch { }
+    }
+}

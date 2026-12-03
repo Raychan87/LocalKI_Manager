@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
-internal sealed record GpuInfo(string Name, int Last, int VramBelegtMb, int VramGesamtMb, int? Temperatur, double? Watt);
+internal sealed record GpuInfo(string Name, int Last, int VramUsedMb, int VramTotalMb, int? Temperature, double? Watt);
 
 /// <summary>RAM und CPU über die Windows-API, Grafikkarte über nvidia-smi.</summary>
 internal static class SystemInfo
@@ -31,11 +31,11 @@ internal static class SystemInfo
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetSystemTimes(out long idleTime, out long kernelTime, out long userTime);
 
-    private static long altIdle, altKernel, altUser;
-    private static bool nvidiaFehlt;
+    private static long prevIdle, prevKernel, prevUser;
+    private static bool nvidiaMissing;
 
     /// <summary>Belegter und gesamter Arbeitsspeicher in GB.</summary>
-    public static (double Belegt, double Gesamt) Ram()
+    public static (double Used, double Total) Ram()
     {
         var m = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         if (!GlobalMemoryStatusEx(ref m)) return (0, 0);
@@ -47,18 +47,18 @@ internal static class SystemInfo
     public static double? Cpu()
     {
         if (!GetSystemTimes(out long idle, out long kernel, out long user)) return null;
-        long dIdle = idle - altIdle, dGesamt = (kernel - altKernel) + (user - altUser);   // kernel enthält idle
-        bool erster = altKernel == 0;
-        altIdle = idle; altKernel = kernel; altUser = user;
-        if (erster || dGesamt <= 0) return null;
-        return Math.Clamp(100.0 * (dGesamt - dIdle) / dGesamt, 0, 100);
+        long dIdle = idle - prevIdle, dTotal = (kernel - prevKernel) + (user - prevUser);   // kernel enthält idle
+        bool firstOne = prevKernel == 0;
+        prevIdle = idle; prevKernel = kernel; prevUser = user;
+        if (firstOne || dTotal <= 0) return null;
+        return Math.Clamp(100.0 * (dTotal - dIdle) / dTotal, 0, 100);
     }
 
-    public static bool NvidiaFehlt => nvidiaFehlt;
+    public static bool NvidiaMissing => nvidiaMissing;
 
     public static async Task<GpuInfo?> GpuAsync()
     {
-        if (nvidiaFehlt) return null;
+        if (nvidiaMissing) return null;
         string exe = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
         if (!File.Exists(exe)) exe = "nvidia-smi";
         Process? p = null;
@@ -76,15 +76,15 @@ internal static class SystemInfo
             string text = await p.StandardOutput.ReadToEndAsync(cts.Token);
             await p.WaitForExitAsync(cts.Token);
 
-            string? zeile = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
-            if (zeile == null) return null;
-            string[] t = zeile.Split(',', StringSplitOptions.TrimEntries);
+            string? textLine = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            if (textLine == null) return null;
+            string[] t = textLine.Split(',', StringSplitOptions.TrimEntries);
             if (t.Length < 6) return null;
-            return new GpuInfo(t[0], Ganz(t[1]) ?? 0, Ganz(t[2]) ?? 0, Ganz(t[3]) ?? 0, Ganz(t[4]), Komma(t[5]));
+            return new GpuInfo(t[0], Whole(t[1]) ?? 0, Whole(t[2]) ?? 0, Whole(t[3]) ?? 0, Whole(t[4]), Comma(t[5]));
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            nvidiaFehlt = true;   // nvidia-smi nicht vorhanden
+            nvidiaMissing = true;   // nvidia-smi nicht vorhanden
             return null;
         }
         catch
@@ -98,9 +98,9 @@ internal static class SystemInfo
         }
     }
 
-    private static int? Ganz(string s) =>
+    private static int? Whole(string s) =>
         double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? (int)Math.Round(d) : null;
 
-    private static double? Komma(string s) =>
+    private static double? Comma(string s) =>
         double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : null;
 }

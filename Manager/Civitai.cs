@@ -2,38 +2,38 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
-internal sealed class CvDatei
+internal sealed class CivitaiFile
 {
     public string Name = "", Url = "";
     public string? Sha256;
-    public long Groesse;
-    public bool Primaer;
+    public long Size;
+    public bool Primary;
 }
 
-internal sealed class CvVersion
+internal sealed class CivitaiVersion
 {
     public long Id;
     public string Name = "", BaseModel = "";
     public List<string> Trigger = new();
-    public List<CvDatei> Dateien = new();
-    public List<(string Url, int NsfwStufe)> Bilder = new();
-    public DateTime? Datum;
+    public List<CivitaiFile> Files = new();
+    public List<(string Url, int NsfwLevel)> Images = new();
+    public DateTime? Date;
     /// <summary>Unsere Familie (anima, illustrious …) oder null, wenn kein Rezept dazu passt.</summary>
-    public string? Familie => Civitai.FamilieVon(BaseModel);
-    public CvDatei? Datei => Dateien.FirstOrDefault(d => d.Primaer) ?? Dateien.FirstOrDefault();
+    public string? Family => Civitai.FamilyOf(BaseModel);
+    public CivitaiFile? FileName => Files.FirstOrDefault(d => d.Primary) ?? Files.FirstOrDefault();
 }
 
-internal sealed class CvModell
+internal sealed class CivitaiModel
 {
     public long Id;
-    public string Name = "", Typ = "", Ersteller = "", Beschreibung = "";
+    public string Name = "", NodeType = "", Creator = "", Description = "";
     public bool Nsfw;
-    public long Downloads, Daumen;
+    public long Downloads, Thumb;
     public List<string> Tags = new();
-    public List<CvVersion> Versionen = new();
-    public string Seite => $"https://civitai.com/models/{Id}";
+    public List<CivitaiVersion> Versions = new();
+    public string Page => $"https://civitai.com/models/{Id}";
 }
 
 /// <summary>
@@ -43,7 +43,7 @@ internal sealed class CvModell
 internal static class Civitai
 {
     /// <summary>Unsere Modell-Familie → Basismodell-Namen bei Civitai.</summary>
-    public static readonly Dictionary<string, string[]> Basis = new()
+    public static readonly Dictionary<string, string[]> Base = new()
     {
         ["anima"] = new[] { "Anima" },
         ["illustrious"] = new[] { "Illustrious", "NoobAI" },
@@ -55,11 +55,11 @@ internal static class Civitai
         ["ernie"] = new[] { "Ernie" },
     };
 
-    public static string? FamilieVon(string baseModel) =>
-        Basis.FirstOrDefault(x => x.Value.Contains(baseModel, StringComparer.OrdinalIgnoreCase)).Key;
+    public static string? FamilyOf(string baseModel) =>
+        Base.FirstOrDefault(x => x.Value.Contains(baseModel, StringComparer.OrdinalIgnoreCase)).Key;
 
     /// <summary>Kategorie bei Civitai (Tag) → unsere Art (kind). "character" legt eine Figur statt eines Extras an.</summary>
-    public static readonly (string Tag, string Art, string Anzeige)[] Kategorien =
+    public static readonly (string Tag, string Kind, string Label)[] Categories =
     {
         ("", "", "Alle Arten"), ("style", "style", "Stil"), ("clothing", "clothing", "Kleidung"), ("character", "character", "Charakter (→ Figur)"),
         ("poses", "pose", "Pose"), ("action", "action", "Aktion"), ("background", "background", "Hintergrund"),
@@ -67,53 +67,53 @@ internal static class Civitai
         ("concept", "concept", "Konzept"), ("assets", "asset", "Asset"),
     };
 
-    public static string ArtAusTags(IEnumerable<string> tags)
+    public static string KindFromTags(IEnumerable<string> tags)
     {
         var t = tags.Select(x => x.ToLowerInvariant()).ToHashSet();
-        foreach (var (tag, art, _) in Kategorien.Skip(1))
-            if (t.Contains(tag) || t.Contains(tag.TrimEnd('s'))) return art;
+        foreach (var (tag, kind, _) in Categories.Skip(1))
+            if (t.Contains(tag) || t.Contains(tag.TrimEnd('s'))) return kind;
         return "other";
     }
 
-    private static HttpClient Http => LlamaModelle.Http;
+    private static HttpClient Http => LlamaModels.Http;
 
     /// <summary>LoRAs suchen. familien = unsere Familien (leer = alle), tag = Civitai-Kategorie.</summary>
-    public static async Task<(List<CvModell> Liste, string? Weiter)> SuchenAsync(string text, string tag, IEnumerable<string> familien,
-                                                                              string sortierung, bool nsfw, string? weiter, CancellationToken ct)
+    public static async Task<(List<CivitaiModel> Items, string? NextCursor)> SearchAsync(string text, string tag, IEnumerable<string> families,
+                                                                              string sorting, bool nsfw, string? nextCursor, CancellationToken ct)
     {
-        string url = weiter ?? Adresse(text, tag, familien, sortierung, nsfw);
+        string url = nextCursor ?? Address(text, tag, families, sorting, nsfw);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(40));
         using HttpResponseMessage r = await Http.GetAsync(url, cts.Token);
         r.EnsureSuccessStatusCode();
         using JsonDocument doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(cts.Token));
-        var liste = new List<CvModell>();
-        if (Json.Feld(doc.RootElement, "items") is JsonElement items && items.ValueKind == JsonValueKind.Array)
-            foreach (JsonElement m in items.EnumerateArray()) liste.Add(Lesen(m));
-        string? naechste = Json.Feld(doc.RootElement, "metadata") is JsonElement md ? Json.Text(md, "nextPage") : null;
-        return (liste, naechste);
+        var list = new List<CivitaiModel>();
+        if (Json.Field(doc.RootElement, "items") is JsonElement items && items.ValueKind == JsonValueKind.Array)
+            foreach (JsonElement m in items.EnumerateArray()) list.Add(Read(m));
+        string? next = Json.Field(doc.RootElement, "metadata") is JsonElement md ? Json.Text(md, "nextPage") : null;
+        return (list, next);
     }
 
-    private static string Adresse(string text, string tag, IEnumerable<string> familien, string sortierung, bool nsfw)
+    private static string Address(string text, string tag, IEnumerable<string> families, string sorting, bool nsfw)
     {
-        var q = new List<string> { "limit=40", "types=LORA", "types=LoCon", "types=DoRA", "sort=" + Uri.EscapeDataString(sortierung) };
+        var q = new List<string> { "limit=40", "types=LORA", "types=LoCon", "types=DoRA", "sort=" + Uri.EscapeDataString(sorting) };
         if (!string.IsNullOrWhiteSpace(text)) q.Add("query=" + Uri.EscapeDataString(text.Trim()));
         if (tag.Length > 0) q.Add("tag=" + Uri.EscapeDataString(tag));
-        foreach (string f in familien)
-            foreach (string b in Basis.GetValueOrDefault(f) ?? Array.Empty<string>()) q.Add("baseModels=" + Uri.EscapeDataString(b));
+        foreach (string f in families)
+            foreach (string b in Base.GetValueOrDefault(f) ?? Array.Empty<string>()) q.Add("baseModels=" + Uri.EscapeDataString(b));
         if (!nsfw) q.Add("nsfw=false");
         return "https://civitai.com/api/v1/models?" + string.Join("&", q);
     }
 
     /// <summary>Modell-ID aus einer Adresse wie civitai.com/models/2988535/…?modelVersionId=3396789.</summary>
-    public static (long Modell, long? Version)? AusAdresse(string text)
+    public static (long Model, long? Version)? FromUrl(string text)
     {
         Match m = Regex.Match(text, @"civitai\.(?:com|green)/models/(\d+)(?:[^?\s]*\?(?:.*&)?modelVersionId=(\d+))?");
         if (!m.Success) return null;
         return (long.Parse(m.Groups[1].Value), m.Groups[2].Success ? long.Parse(m.Groups[2].Value) : null);
     }
 
-    public static async Task<CvModell> ModellAsync(long id, CancellationToken ct)
+    public static async Task<CivitaiModel> ModelAsync(long id, CancellationToken ct)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(30));
@@ -121,71 +121,71 @@ internal static class Civitai
         if ((int)r.StatusCode == 404) throw new Exception($"Modell {id} gibt es auf Civitai nicht (mehr).");
         r.EnsureSuccessStatusCode();
         using JsonDocument doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync(cts.Token));
-        return Lesen(doc.RootElement);
+        return Read(doc.RootElement);
     }
 
-    private static CvModell Lesen(JsonElement m)
+    private static CivitaiModel Read(JsonElement m)
     {
-        var x = new CvModell
+        var x = new CivitaiModel
         {
-            Id = (long)(Json.Zahl(m, "id") ?? 0), Name = Json.Text(m, "name") ?? "", Typ = Json.Text(m, "type") ?? "",
-            Nsfw = Json.Feld(m, "nsfw") is JsonElement n && n.ValueKind == JsonValueKind.True, Tags = Json.Liste(m, "tags").ToList(),
-            Beschreibung = OhneHtml(Json.Text(m, "description") ?? ""),
+            Id = (long)(Json.Number(m, "id") ?? 0), Name = Json.Text(m, "name") ?? "", NodeType = Json.Text(m, "type") ?? "",
+            Nsfw = Json.Field(m, "nsfw") is JsonElement n && n.ValueKind == JsonValueKind.True, Tags = Json.Items(m, "tags").ToList(),
+            Description = StripHtml(Json.Text(m, "description") ?? ""),
         };
-        if (Json.Feld(m, "creator") is JsonElement c) x.Ersteller = Json.Text(c, "username") ?? "";
-        if (Json.Feld(m, "stats") is JsonElement s)
+        if (Json.Field(m, "creator") is JsonElement c) x.Creator = Json.Text(c, "username") ?? "";
+        if (Json.Field(m, "stats") is JsonElement s)
         {
-            x.Downloads = (long)(Json.Zahl(s, "downloadCount") ?? 0);
-            x.Daumen = (long)(Json.Zahl(s, "thumbsUpCount") ?? 0);
+            x.Downloads = (long)(Json.Number(s, "downloadCount") ?? 0);
+            x.Thumb = (long)(Json.Number(s, "thumbsUpCount") ?? 0);
         }
-        if (Json.Feld(m, "modelVersions") is JsonElement vs && vs.ValueKind == JsonValueKind.Array)
+        if (Json.Field(m, "modelVersions") is JsonElement vs && vs.ValueKind == JsonValueKind.Array)
             foreach (JsonElement v in vs.EnumerateArray())
             {
-                var ver = new CvVersion
+                var ver = new CivitaiVersion
                 {
-                    Id = (long)(Json.Zahl(v, "id") ?? 0), Name = Json.Text(v, "name") ?? "", BaseModel = Json.Text(v, "baseModel") ?? "",
-                    Trigger = Json.Liste(v, "trainedWords").Select(t => t.Trim().TrimEnd(',')).Where(t => t.Length > 0).ToList(),
+                    Id = (long)(Json.Number(v, "id") ?? 0), Name = Json.Text(v, "name") ?? "", BaseModel = Json.Text(v, "baseModel") ?? "",
+                    Trigger = Json.Items(v, "trainedWords").Select(t => t.Trim().TrimEnd(',')).Where(t => t.Length > 0).ToList(),
                 };
-                if (DateTime.TryParse(Json.Text(v, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out DateTime d)) ver.Datum = d.ToLocalTime();
-                if (Json.Feld(v, "files") is JsonElement fs && fs.ValueKind == JsonValueKind.Array)
+                if (DateTime.TryParse(Json.Text(v, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out DateTime d)) ver.Date = d.ToLocalTime();
+                if (Json.Field(v, "files") is JsonElement fs && fs.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement f in fs.EnumerateArray())
                     {
-                        if (Json.Text(f, "type") is string typ && typ != "Model") continue;
-                        ver.Dateien.Add(new CvDatei
+                        if (Json.Text(f, "type") is string type && type != "Model") continue;
+                        ver.Files.Add(new CivitaiFile
                         {
                             Name = Json.Text(f, "name") ?? "", Url = Json.Text(f, "downloadUrl") ?? "",
-                            Groesse = (long)((Json.Zahl(f, "sizeKB") ?? 0) * 1024),
-                            Sha256 = Json.Feld(f, "hashes") is JsonElement h ? Json.Text(h, "SHA256")?.ToLowerInvariant() : null,
-                            Primaer = Json.Feld(f, "primary") is JsonElement p && p.ValueKind == JsonValueKind.True,
+                            Size = (long)((Json.Number(f, "sizeKB") ?? 0) * 1024),
+                            Sha256 = Json.Field(f, "hashes") is JsonElement h ? Json.Text(h, "SHA256")?.ToLowerInvariant() : null,
+                            Primary = Json.Field(f, "primary") is JsonElement p && p.ValueKind == JsonValueKind.True,
                         });
                     }
-                if (Json.Feld(v, "images") is JsonElement bs && bs.ValueKind == JsonValueKind.Array)
+                if (Json.Field(v, "images") is JsonElement bs && bs.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement b in bs.EnumerateArray())
                         if (Json.Text(b, "type") is null or "image" && Json.Text(b, "url") is string u)
-                            ver.Bilder.Add((u, (int)(Json.Zahl(b, "nsfwLevel") ?? 1)));
-                x.Versionen.Add(ver);
+                            ver.Images.Add((u, (int)(Json.Number(b, "nsfwLevel") ?? 1)));
+                x.Versions.Add(ver);
             }
         return x;
     }
 
     /// <summary>Vorschaubild in kleiner Größe laden (Civitai skaliert über "/width=…/" im Pfad).</summary>
-    public static async Task<Image?> VorschauAsync(string url, CancellationToken ct)
+    public static async Task<Image?> PreviewAsync(string url, CancellationToken ct)
     {
         try
         {
-            string klein = Regex.Replace(url, @"/(original=true|width=\d+)/", "/width=450/");
-            if (klein == url) klein = Regex.Replace(url, @"/([^/]+)$", "/width=450/$1");
+            string small = Regex.Replace(url, @"/(original=true|width=\d+)/", "/width=450/");
+            if (small == url) small = Regex.Replace(url, @"/([^/]+)$", "/width=450/$1");
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(20));
-            byte[] daten = await Http.GetByteArrayAsync(klein, cts.Token);
-            using var ms = new MemoryStream(daten);
-            using var bild = Image.FromStream(ms);
-            return new Bitmap(bild);
+            byte[] data = await Http.GetByteArrayAsync(small, cts.Token);
+            using var ms = new MemoryStream(data);
+            using var image = Image.FromStream(ms);
+            return new Bitmap(image);
         }
         catch { return null; }
     }
 
-    private static string OhneHtml(string html)
+    private static string StripHtml(string html)
     {
         string t = Regex.Replace(html, @"<(br|/p|/li|/h\d)\s*/?>", "\n", RegexOptions.IgnoreCase);
         t = Regex.Replace(t, "<[^>]+>", "");
@@ -196,7 +196,7 @@ internal static class Civitai
     }
 
     /// <summary>Kurzname für Ordner und Parameter: "French Maid Dress" → "french_maid_dress".</summary>
-    public static string Kurzname(string name)
+    public static string ShortName(string name)
     {
         string n = name.ToLowerInvariant()
             .Replace("ä", "ae").Replace("ö", "oe").Replace("ü", "ue").Replace("ß", "ss");

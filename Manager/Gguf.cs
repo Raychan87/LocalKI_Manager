@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
 /// <summary>
 /// Was im Kopf einer GGUF-Datei steht – genug für Fähigkeiten und eine VRAM-Schätzung. Liest nur den Kopf
@@ -9,46 +9,46 @@ namespace LokalKI.Tray;
 /// </summary>
 internal sealed class GgufInfo
 {
-    public string Architektur = "";
-    public string? Name, Groessenklasse, Vorlage;
-    public int Schichten, KontextTrainiert, Embedding, Vokabular, Experten, ExpertenAktiv, FileType = -1;
-    public int[] KopfKv = Array.Empty<int>();   // je Schicht (0 = keine Aufmerksamkeit, z. B. lineare Schichten)
-    public int Koepfe, KeyLaenge, ValueLaenge, KvLoraRang, RopeDim, VollAufmerksamkeitAlle, SlidingWindow, SwaMuster;
-    public bool[] SwaSchichten = Array.Empty<bool>();   // je Schicht: true = nur Sliding Window (kleiner KV-Cache)
-    public int LoopAnzahl = 1, LoopStart, LoopEnde;    // Schichten LoopStart..LoopEnde-1 laufen mehrfach (eigener KV je Durchlauf)
+    public string Architecture = "";
+    public string? Name, SizeClass, Template;
+    public int Layers, ContextTrained, Embedding, Vocabulary, Experts, ExpertsActive, FileType = -1;
+    public int[] HeadKv = Array.Empty<int>();   // je Schicht (0 = keine Aufmerksamkeit, z. B. lineare Schichten)
+    public int Heads, KeyLength, ValueLength, KvLoraRank, RopeDim, FullAttentionEvery, SlidingWindow, SwaPattern;
+    public bool[] SwaLayers = Array.Empty<bool>();   // je Schicht: true = nur Sliding Window (kleiner KV-Cache)
+    public int LoopCount = 1, LoopStart, LoopEnd;    // Schichten LoopStart..LoopEnde-1 laufen mehrfach (eigener KV je Durchlauf)
 
     /// <summary>Nutzt Schicht l nur das Sliding Window?</summary>
-    public bool IstSwa(int l) =>
-        SlidingWindow > 0 && (SwaSchichten.Length > 0 ? l < SwaSchichten.Length && SwaSchichten[l] : SwaMuster > 1 && (l + 1) % SwaMuster != 0);
+    public bool IsSwa(int l) =>
+        SlidingWindow > 0 && (SwaLayers.Length > 0 ? l < SwaLayers.Length && SwaLayers[l] : SwaPattern > 1 && (l + 1) % SwaPattern != 0);
 
     /// <summary>Wie oft Schicht l je Token durchlaufen wird (Loop-Architekturen).</summary>
-    public int Durchlaeufe(int l) => LoopAnzahl > 1 && l >= LoopStart && l < LoopEnde ? LoopAnzahl : 1;
-    public long ParameterZahl;
-    public bool IstMmproj, HatBild, HatAudio;
-    public int Teile = 1;
+    public int Passes(int l) => LoopCount > 1 && l >= LoopStart && l < LoopEnd ? LoopCount : 1;
+    public long ParameterCount;
+    public bool IsMmproj, HasImage, HasAudio;
+    public int Parts = 1;
 
     // Tensorgrößen in Byte
-    public long Gesamt, Einbettung, Ausgabe;
-    public long[] SchichtBytes = Array.Empty<long>(), ExpertenBytes = Array.Empty<long>();
+    public long Total, EmbeddingSize, Output;
+    public long[] LayerBytes = Array.Empty<long>(), ExpertBytes = Array.Empty<long>();
 
-    public bool IstMoe => Experten > 1;
+    public bool IsMoe => Experts > 1;
 
     /// <summary>Gleiche Architektur, andere Dateigröße (andere Quantisierung): Tensorgrößen anteilig umrechnen.</summary>
-    public GgufInfo Skaliert(long groesse)
+    public GgufInfo Scaled(long size)
     {
         var k = (GgufInfo)MemberwiseClone();
-        double f = Gesamt > 0 ? (double)groesse / Gesamt : 1;
-        k.Gesamt = groesse;
-        k.Einbettung = (long)(Einbettung * f);
-        k.Ausgabe = (long)(Ausgabe * f);
-        k.SchichtBytes = SchichtBytes.Select(x => (long)(x * f)).ToArray();
-        k.ExpertenBytes = ExpertenBytes.Select(x => (long)(x * f)).ToArray();
+        double f = Total > 0 ? (double)size / Total : 1;
+        k.Total = size;
+        k.EmbeddingSize = (long)(EmbeddingSize * f);
+        k.Output = (long)(Output * f);
+        k.LayerBytes = LayerBytes.Select(x => (long)(x * f)).ToArray();
+        k.ExpertBytes = ExpertBytes.Select(x => (long)(x * f)).ToArray();
         return k;
     }
-    public bool KannWerkzeuge => Vorlage != null && Regex.IsMatch(Vorlage, @"\btools\b");
-    public bool KannDenken => Vorlage != null && Regex.IsMatch(Vorlage, @"<think>|enable_thinking|reasoning_content|thinking", RegexOptions.IgnoreCase);
+    public bool CanUseTools => Template != null && Regex.IsMatch(Template, @"\btools\b");
+    public bool CanThink => Template != null && Regex.IsMatch(Template, @"<think>|enable_thinking|reasoning_content|thinking", RegexOptions.IgnoreCase);
 
-    public string Quantisierung => FileType switch
+    public string Quantization => FileType switch
     {
         0 => "F32", 1 => "F16", 2 => "Q4_0", 3 => "Q4_1", 7 => "Q8_0", 8 => "Q5_0", 9 => "Q5_1", 10 => "Q2_K",
         11 => "Q3_K_S", 12 => "Q3_K_M", 13 => "Q3_K_L", 14 => "Q4_K_S", 15 => "Q4_K_M", 16 => "Q5_K_S", 17 => "Q5_K_M",
@@ -63,8 +63,8 @@ internal sealed class GgufInfo
     {
         get
         {
-            if (Groessenklasse is { Length: > 0 }) return Groessenklasse;
-            return ParameterZahl > 0 ? Gguf.ParameterText(ParameterZahl) : null;
+            if (SizeClass is { Length: > 0 }) return SizeClass;
+            return ParameterCount > 0 ? Gguf.ParameterText(ParameterCount) : null;
         }
     }
 }
@@ -76,149 +76,149 @@ internal static class Gguf
     public static string ParameterText(long n) => n >= 1e9 ? $"{n / 1e9:0.#}B" : $"{n / 1e6:0}M";
 
     /// <summary>Kopf einer lokalen Datei (bei geteilten Modellen Teil 1 + Größe aller Teile). null = unlesbar.</summary>
-    public static GgufInfo? Lesen(string pfad)
+    public static GgufInfo? Read(string path)
     {
         try
         {
-            var fi = new FileInfo(pfad);
+            var fi = new FileInfo(path);
             if (!fi.Exists) return null;
-            string schluessel = $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
-            lock (cache) if (cache.TryGetValue(schluessel, out GgufInfo? alt)) return alt;
-            long gesamt = fi.Length;
-            Match teil = Regex.Match(fi.Name, @"^(.*)-\d{5}-of-(\d{5})\.gguf$", RegexOptions.IgnoreCase);
-            if (teil.Success)
-                gesamt = Directory.GetFiles(fi.DirectoryName!, $"{teil.Groups[1].Value}-*-of-{teil.Groups[2].Value}.gguf").Sum(f => new FileInfo(f).Length);
-            using var fs = new FileStream(pfad, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16);
-            GgufInfo g = Parsen(fs, fi.Length, gesamt);
-            lock (cache) cache[schluessel] = g;
+            string key = $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+            lock (cache) if (cache.TryGetValue(key, out GgufInfo? old)) return old;
+            long total = fi.Length;
+            Match part = Regex.Match(fi.Name, @"^(.*)-\d{5}-of-(\d{5})\.gguf$", RegexOptions.IgnoreCase);
+            if (part.Success)
+                total = Directory.GetFiles(fi.DirectoryName!, $"{part.Groups[1].Value}-*-of-{part.Groups[2].Value}.gguf").Sum(f => new FileInfo(f).Length);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 16);
+            GgufInfo g = Parse(fs, fi.Length, total);
+            lock (cache) cache[key] = g;
             return g;
         }
         catch { return null; }
     }
 
     /// <summary>Kopf aus einem Stream (z. B. HTTP); teilGroesse = Größe dieser Datei, gesamt = alle Teile.</summary>
-    public static GgufInfo Parsen(Stream s, long teilGroesse, long gesamt)
+    public static GgufInfo Parse(Stream s, long partSize, long total)
     {
-        var r = new Leser(s);
+        var r = new Reader(s);
         if (r.U32() != 0x46554747) throw new InvalidDataException("keine GGUF-Datei");
         uint version = r.U32();
         if (version < 2) throw new InvalidDataException("GGUF-Version 1 wird nicht unterstützt");
-        long tensoren = (long)r.U64();
-        long kvAnzahl = (long)r.U64();
+        long tensors = (long)r.U64();
+        long kvCount = (long)r.U64();
 
-        var werte = new Dictionary<string, object?>(StringComparer.Ordinal);
-        var g = new GgufInfo { Gesamt = gesamt };
-        for (long i = 0; i < kvAnzahl; i++)
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var g = new GgufInfo { Total = total };
+        for (long i = 0; i < kvCount; i++)
         {
             string key = r.Text();
-            uint typ = r.U32();
+            uint type = r.U32();
             // Große Arrays (Tokenizer) nur zählen bzw. überspringen
-            if (typ == 9)
+            if (type == 9)
             {
                 uint et = r.U32();
                 long n = (long)r.U64();
-                if (key == "tokenizer.ggml.tokens") g.Vokabular = (int)n;
-                if (et is 4 or 5 && n <= 4096) { var a = new int[n]; for (int k = 0; k < n; k++) a[k] = (int)r.U32(); werte[key] = a; }
-                else if (et == 7 && n <= 4096) { var a = new bool[n]; for (int k = 0; k < n; k++) a[k] = r.U8() != 0; werte[key] = a; }
-                else for (long k = 0; k < n; k++) r.Ueberspringen(et);
+                if (key == "tokenizer.ggml.tokens") g.Vocabulary = (int)n;
+                if (et is 4 or 5 && n <= 4096) { var a = new int[n]; for (int k = 0; k < n; k++) a[k] = (int)r.U32(); values[key] = a; }
+                else if (et == 7 && n <= 4096) { var a = new bool[n]; for (int k = 0; k < n; k++) a[k] = r.U8() != 0; values[key] = a; }
+                else for (long k = 0; k < n; k++) r.Skip(et);
                 continue;
             }
-            werte[key] = r.Wert(typ);
+            values[key] = r.ValueOf(type);
         }
 
-        string arch = werte.GetValueOrDefault("general.architecture") as string ?? "";
-        g.Architektur = arch;
-        g.Name = werte.GetValueOrDefault("general.name") as string;
-        g.Groessenklasse = werte.GetValueOrDefault("general.size_label") as string;
-        g.Vorlage = werte.GetValueOrDefault("tokenizer.chat_template") as string;
-        g.FileType = Ganz(werte.GetValueOrDefault("general.file_type")) ?? -1;
-        g.Teile = Ganz(werte.GetValueOrDefault("split.count")) ?? 1;
-        g.IstMmproj = arch == "clip";
-        g.HatBild = werte.GetValueOrDefault("clip.has_vision_encoder") is true;
-        g.HatAudio = werte.GetValueOrDefault("clip.has_audio_encoder") is true;
-        if (g.IstMmproj && !g.HatAudio && !werte.ContainsKey("clip.has_vision_encoder")) g.HatBild = true;
+        string arch = values.GetValueOrDefault("general.architecture") as string ?? "";
+        g.Architecture = arch;
+        g.Name = values.GetValueOrDefault("general.name") as string;
+        g.SizeClass = values.GetValueOrDefault("general.size_label") as string;
+        g.Template = values.GetValueOrDefault("tokenizer.chat_template") as string;
+        g.FileType = Whole(values.GetValueOrDefault("general.file_type")) ?? -1;
+        g.Parts = Whole(values.GetValueOrDefault("split.count")) ?? 1;
+        g.IsMmproj = arch == "clip";
+        g.HasImage = values.GetValueOrDefault("clip.has_vision_encoder") is true;
+        g.HasAudio = values.GetValueOrDefault("clip.has_audio_encoder") is true;
+        if (g.IsMmproj && !g.HasAudio && !values.ContainsKey("clip.has_vision_encoder")) g.HasImage = true;
 
-        int? A(string k) => Ganz(werte.GetValueOrDefault($"{arch}.{k}"));
-        g.Schichten = A("block_count") ?? 0;
-        g.KontextTrainiert = A("context_length") ?? 0;
+        int? A(string k) => Whole(values.GetValueOrDefault($"{arch}.{k}"));
+        g.Layers = A("block_count") ?? 0;
+        g.ContextTrained = A("context_length") ?? 0;
         g.Embedding = A("embedding_length") ?? 0;
-        g.Experten = A("expert_count") ?? 0;
-        g.ExpertenAktiv = A("expert_used_count") ?? 0;
-        g.KvLoraRang = A("attention.kv_lora_rank") ?? 0;
+        g.Experts = A("expert_count") ?? 0;
+        g.ExpertsActive = A("expert_used_count") ?? 0;
+        g.KvLoraRank = A("attention.kv_lora_rank") ?? 0;
         g.RopeDim = A("rope.dimension_count") ?? 0;
-        g.VollAufmerksamkeitAlle = A("full_attention_interval") ?? 0;
+        g.FullAttentionEvery = A("full_attention_interval") ?? 0;
         g.SlidingWindow = A("attention.sliding_window") ?? 0;
-        object? muster = werte.GetValueOrDefault($"{arch}.attention.sliding_window_pattern");
-        if (muster is bool[] swa) g.SwaSchichten = swa;
-        else g.SwaMuster = Ganz(muster) ?? (arch.StartsWith("gemma3") ? 6 : arch == "gemma2" ? 2 : 0);
-        g.LoopAnzahl = Math.Max(1, A("loop.count") ?? 1);
+        object? pattern = values.GetValueOrDefault($"{arch}.attention.sliding_window_pattern");
+        if (pattern is bool[] swa) g.SwaLayers = swa;
+        else g.SwaPattern = Whole(pattern) ?? (arch.StartsWith("gemma3") ? 6 : arch == "gemma2" ? 2 : 0);
+        g.LoopCount = Math.Max(1, A("loop.count") ?? 1);
         g.LoopStart = A("loop.start") ?? 0;
-        g.LoopEnde = A("loop.end") ?? 0;
+        g.LoopEnd = A("loop.end") ?? 0;
 
-        object? koepfe = werte.GetValueOrDefault($"{arch}.attention.head_count");
-        g.Koepfe = koepfe is int[] ka ? ka.DefaultIfEmpty(0).Max() : Ganz(koepfe) ?? 0;
-        object? kv = werte.GetValueOrDefault($"{arch}.attention.head_count_kv");
-        g.KopfKv = new int[Math.Max(0, g.Schichten)];
-        for (int i = 0; i < g.KopfKv.Length; i++)
-            g.KopfKv[i] = kv is int[] arr ? (i < arr.Length ? arr[i] : 0) : Ganz(kv) ?? g.Koepfe;
-        int kopfDim = g.Koepfe > 0 ? g.Embedding / g.Koepfe : 128;
-        g.KeyLaenge = A("attention.key_length") ?? kopfDim;
-        g.ValueLaenge = A("attention.value_length") ?? kopfDim;
+        object? heads = values.GetValueOrDefault($"{arch}.attention.head_count");
+        g.Heads = heads is int[] ka ? ka.DefaultIfEmpty(0).Max() : Whole(heads) ?? 0;
+        object? kv = values.GetValueOrDefault($"{arch}.attention.head_count_kv");
+        g.HeadKv = new int[Math.Max(0, g.Layers)];
+        for (int i = 0; i < g.HeadKv.Length; i++)
+            g.HeadKv[i] = kv is int[] arr ? (i < arr.Length ? arr[i] : 0) : Whole(kv) ?? g.Heads;
+        int headDim = g.Heads > 0 ? g.Embedding / g.Heads : 128;
+        g.KeyLength = A("attention.key_length") ?? headDim;
+        g.ValueLength = A("attention.value_length") ?? headDim;
 
         // Tensorliste: Namen, Typ, Offset → Größen über die Abstände
-        var liste = new List<(string Name, ulong Offset, long Elemente)>();
-        for (long t = 0; t < tensoren; t++)
+        var list = new List<(string Name, ulong Offset, long Elements)>();
+        for (long t = 0; t < tensors; t++)
         {
             string name = r.Text();
             uint dims = r.U32();
             long el = 1;
             for (int d = 0; d < dims; d++) el *= (long)r.U64();
             r.U32();   // Typ
-            liste.Add((name, r.U64(), el));
+            list.Add((name, r.U64(), el));
         }
-        long ausrichtung = Ganz(werte.GetValueOrDefault("general.alignment")) ?? 32;
-        long datenStart = (r.Position + ausrichtung - 1) / ausrichtung * ausrichtung;
-        liste.Sort((a, b) => a.Offset.CompareTo(b.Offset));
+        long alignment = Whole(values.GetValueOrDefault("general.alignment")) ?? 32;
+        long dataStart = (r.Position + alignment - 1) / alignment * alignment;
+        list.Sort((a, b) => a.Offset.CompareTo(b.Offset));
 
-        g.ParameterZahl = liste.Sum(t => t.Elemente);
-        var schicht = new long[Math.Max(1, g.Schichten)];
-        var experten = new long[schicht.Length];
-        long gesehen = 0, inSchichten = 0, extraSchichten = 0;
-        for (int i = 0; i < liste.Count; i++)
+        g.ParameterCount = list.Sum(t => t.Elements);
+        var layer = new long[Math.Max(1, g.Layers)];
+        var experts = new long[layer.Length];
+        long seen = 0, inLayers = 0, extraLayers = 0;
+        for (int i = 0; i < list.Count; i++)
         {
-            long ende = i + 1 < liste.Count ? (long)liste[i + 1].Offset : teilGroesse - datenStart;
-            long b = Math.Max(0, ende - (long)liste[i].Offset);
-            gesehen += b;
-            string n = liste[i].Name;
+            long end = i + 1 < list.Count ? (long)list[i + 1].Offset : partSize - dataStart;
+            long b = Math.Max(0, end - (long)list[i].Offset);
+            seen += b;
+            string n = list[i].Name;
             Match m = Regex.Match(n, @"^blk\.(\d+)\.");
             if (m.Success)
             {
                 int l = int.Parse(m.Groups[1].Value);
-                if (l < schicht.Length) { schicht[l] += b; if (n.Contains("_exps")) experten[l] += b; inSchichten += b; }
-                else extraSchichten += b;   // z. B. MTP-/NextN-Schichten: liegen bei voller Auslagerung auf der GPU
+                if (l < layer.Length) { layer[l] += b; if (n.Contains("_exps")) experts[l] += b; inLayers += b; }
+                else extraLayers += b;   // z. B. MTP-/NextN-Schichten: liegen bei voller Auslagerung auf der GPU
             }
-            else if (n.StartsWith("token_embd")) g.Einbettung += b;
-            else g.Ausgabe += b;   // output, output_norm, …
+            else if (n.StartsWith("token_embd")) g.EmbeddingSize += b;
+            else g.Output += b;   // output, output_norm, …
         }
-        g.Ausgabe += extraSchichten;
+        g.Output += extraLayers;
 
         // Geteilte Dateien: Teil 1 kennt nicht alle Tensoren → den Rest gleichmäßig auf die Schichten verteilen
-        long rest = gesamt - gesehen;
-        if (rest > 0 && g.Schichten > 0 && g.Teile > 1)
+        long rest = total - seen;
+        if (rest > 0 && g.Layers > 0 && g.Parts > 1)
         {
-            int ungesehen = schicht.Count(x => x == 0);
-            double expAnteil = inSchichten > 0 ? (double)experten.Sum() / inSchichten : 0;
-            long proSchicht = rest / Math.Max(1, ungesehen);
-            for (int l = 0; l < schicht.Length; l++)
-                if (schicht[l] == 0) { schicht[l] = proSchicht; experten[l] = (long)(proSchicht * expAnteil); }
+            int unseen = layer.Count(x => x == 0);
+            double expShare = inLayers > 0 ? (double)experts.Sum() / inLayers : 0;
+            long perLayer = rest / Math.Max(1, unseen);
+            for (int l = 0; l < layer.Length; l++)
+                if (layer[l] == 0) { layer[l] = perLayer; experts[l] = (long)(perLayer * expShare); }
         }
-        else if (g.Schichten == 0) schicht[0] = gesamt;
-        g.SchichtBytes = schicht;
-        g.ExpertenBytes = experten;
+        else if (g.Layers == 0) layer[0] = total;
+        g.LayerBytes = layer;
+        g.ExpertBytes = experts;
         return g;
     }
 
-    private static int? Ganz(object? o) => o switch
+    private static int? Whole(object? o) => o switch
     {
         int i => i, long l => (int)Math.Min(int.MaxValue, l), uint u => (int)Math.Min(int.MaxValue, u),
         ulong ul => (int)Math.Min(int.MaxValue, ul), short s => s, ushort us => us, byte b => b, sbyte sb => sb,
@@ -226,34 +226,34 @@ internal static class Gguf
     };
 
     /// <summary>Kleiner Binärleser, der auch auf nicht-suchbaren Streams (HTTP) funktioniert.</summary>
-    private sealed class Leser
+    private sealed class Reader
     {
         private readonly Stream s;
-        private readonly byte[] puffer = new byte[8];
+        private readonly byte[] buffer = new byte[8];
         public long Position { get; private set; }
-        public Leser(Stream s) { this.s = s; }
+        public Reader(Stream s) { this.s = s; }
 
-        private void Fuellen(byte[] ziel, int n)
+        private void Fill(byte[] target, int n)
         {
-            int gelesen = 0;
-            while (gelesen < n)
+            int readBytes = 0;
+            while (readBytes < n)
             {
-                int k = s.Read(ziel, gelesen, n - gelesen);
+                int k = s.Read(target, readBytes, n - readBytes);
                 if (k <= 0) throw new EndOfStreamException("GGUF-Kopf unvollständig");
-                gelesen += k;
+                readBytes += k;
             }
             Position += n;
         }
 
-        public byte U8() { Fuellen(puffer, 1); return puffer[0]; }
-        public uint U32() { Fuellen(puffer, 4); return BitConverter.ToUInt32(puffer, 0); }
-        public ulong U64() { Fuellen(puffer, 8); return BitConverter.ToUInt64(puffer, 0); }
+        public byte U8() { Fill(buffer, 1); return buffer[0]; }
+        public uint U32() { Fill(buffer, 4); return BitConverter.ToUInt32(buffer, 0); }
+        public ulong U64() { Fill(buffer, 8); return BitConverter.ToUInt64(buffer, 0); }
 
-        public void Weiter(long n)
+        public void NextCursor(long n)
         {
             if (s.CanSeek) { s.Seek(n, SeekOrigin.Current); Position += n; return; }
             var tmp = new byte[Math.Min(n, 1 << 16)];
-            while (n > 0) { int k = (int)Math.Min(n, tmp.Length); Fuellen(tmp, k); n -= k; }
+            while (n > 0) { int k = (int)Math.Min(n, tmp.Length); Fill(tmp, k); n -= k; }
         }
 
         public string Text()
@@ -261,29 +261,29 @@ internal static class Gguf
             long n = (long)U64();
             if (n > 64 << 20) throw new InvalidDataException("GGUF-Text zu lang");
             var b = new byte[n];
-            Fuellen(b, (int)n);
+            Fill(b, (int)n);
             return Encoding.UTF8.GetString(b);
         }
 
-        private static int Breite(uint typ) => typ switch { 0 or 1 or 7 => 1, 2 or 3 => 2, 4 or 5 or 6 => 4, 10 or 11 or 12 => 8, _ => -1 };
+        private static int WidthOf(uint type) => type switch { 0 or 1 or 7 => 1, 2 or 3 => 2, 4 or 5 or 6 => 4, 10 or 11 or 12 => 8, _ => -1 };
 
-        public void Ueberspringen(uint typ)
+        public void Skip(uint type)
         {
-            int b = Breite(typ);
-            if (b > 0) { Weiter(b); return; }
-            if (typ == 8) { Weiter((long)U64()); return; }
-            if (typ == 9) { uint et = U32(); long n = (long)U64(); for (long i = 0; i < n; i++) Ueberspringen(et); return; }
-            throw new InvalidDataException("unbekannter GGUF-Typ " + typ);
+            int b = WidthOf(type);
+            if (b > 0) { NextCursor(b); return; }
+            if (type == 8) { NextCursor((long)U64()); return; }
+            if (type == 9) { uint et = U32(); long n = (long)U64(); for (long i = 0; i < n; i++) Skip(et); return; }
+            throw new InvalidDataException("unbekannter GGUF-Typ " + type);
         }
 
-        public object? Wert(uint typ)
+        public object? ValueOf(uint type)
         {
-            switch (typ)
+            switch (type)
             {
                 case 0: return U8();
                 case 1: return (sbyte)U8();
-                case 2: Fuellen(puffer, 2); return BitConverter.ToUInt16(puffer, 0);
-                case 3: Fuellen(puffer, 2); return BitConverter.ToInt16(puffer, 0);
+                case 2: Fill(buffer, 2); return BitConverter.ToUInt16(buffer, 0);
+                case 3: Fill(buffer, 2); return BitConverter.ToInt16(buffer, 0);
                 case 4: return U32();
                 case 5: return (int)U32();
                 case 6: return BitConverter.UInt32BitsToSingle(U32());
@@ -292,23 +292,23 @@ internal static class Gguf
                 case 10: return U64();
                 case 11: return (long)U64();
                 case 12: return BitConverter.UInt64BitsToDouble(U64());
-                default: Ueberspringen(typ); return null;
+                default: Skip(type); return null;
             }
         }
     }
 }
 
 /// <summary>Geschätzter Speicherbedarf in Byte, aufgeteilt nach Grafikkarte und Arbeitsspeicher.</summary>
-internal sealed record Schaetzung(long Gewichte, long Kontext, long Puffer, long Bild, long GewichteRam, long KontextRam)
+internal sealed record Estimate(long Weights, long Context, long Buffer, long Image, long WeightsRam, long ContextRam)
 {
-    public long Gpu => Gewichte + Kontext + Puffer + Bild;
-    public long Ram => GewichteRam + KontextRam;
+    public long Gpu => Weights + Context + Buffer + Image;
+    public long Ram => WeightsRam + ContextRam;
 }
 
-internal static class VramSchaetzung
+internal static class VramEstimate
 {
     /// <summary>Byte je Element für die KV-Cache-Typen von llama.cpp.</summary>
-    public static double CacheBytes(string typ) => typ.ToLowerInvariant() switch
+    public static double CacheBytes(string type) => type.ToLowerInvariant() switch
     {
         "f32" => 4, "f16" or "bf16" => 2, "q8_0" => 34 / 32.0, "q5_1" => 24 / 32.0, "q5_0" => 22 / 32.0,
         "q4_1" => 20 / 32.0, "q4_0" or "iq4_nl" => 18 / 32.0, _ => 2,
@@ -318,69 +318,69 @@ internal static class VramSchaetzung
     /// ngl: Schichten auf der GPU (≥ Schichten+1 = alles, 0 = nur CPU); cpuMoe: Experten der ersten N Schichten im RAM.
     /// Grob nach llama.cpp: Einbettung bleibt im RAM, Ausgabe-Schicht kommt bei voller Auslagerung mit, KV-Cache dort, wo die Schicht liegt.
     /// </summary>
-    public static Schaetzung Berechnen(GgufInfo g, int kontext, int ngl, int cpuMoe, string ctk, string ctv, bool flashAttn, long mmproj, bool nurCpu)
+    public static Estimate Calculate(GgufInfo g, int context, int ngl, int cpuMoe, string ctk, string ctv, bool flashAttn, long mmproj, bool cpuOnly)
     {
-        int n = Math.Max(1, g.Schichten);
-        if (nurCpu) ngl = 0;
-        int aufGpu = Math.Clamp(ngl, 0, n);
-        int erste = n - aufGpu;   // Schichten erste..n-1 liegen auf der GPU
-        bool ausgabeGpu = ngl > n;
+        int n = Math.Max(1, g.Layers);
+        if (cpuOnly) ngl = 0;
+        int onGpu = Math.Clamp(ngl, 0, n);
+        int first = n - onGpu;   // Schichten erste..n-1 liegen auf der GPU
+        bool outputGpu = ngl > n;
 
-        long gew = 0, gewRam = g.Einbettung;
-        for (int l = 0; l < g.SchichtBytes.Length; l++)
+        long weight = 0, weightRam = g.EmbeddingSize;
+        for (int l = 0; l < g.LayerBytes.Length; l++)
         {
-            long b = g.SchichtBytes[l], exp = l < g.ExpertenBytes.Length ? g.ExpertenBytes[l] : 0;
-            if (l >= erste)
+            long b = g.LayerBytes[l], exp = l < g.ExpertBytes.Length ? g.ExpertBytes[l] : 0;
+            if (l >= first)
             {
-                if (l < cpuMoe) { gew += b - exp; gewRam += exp; }
-                else gew += b;
+                if (l < cpuMoe) { weight += b - exp; weightRam += exp; }
+                else weight += b;
             }
-            else gewRam += b;
+            else weightRam += b;
         }
-        if (ausgabeGpu) gew += g.Ausgabe; else gewRam += g.Ausgabe;
+        if (outputGpu) weight += g.Output; else weightRam += g.Output;
 
         // KV-Cache je Schicht
         double bk = CacheBytes(ctk), bv = CacheBytes(ctv);
         double kv = 0, kvRam = 0;
         for (int l = 0; l < n; l++)
         {
-            double proToken;
-            if (g.KvLoraRang > 0) proToken = (g.KvLoraRang + g.RopeDim) * bk;   // MLA (DeepSeek): komprimierter Cache
+            double perToken;
+            if (g.KvLoraRank > 0) perToken = (g.KvLoraRank + g.RopeDim) * bk;   // MLA (DeepSeek): komprimierter Cache
             else
             {
-                int kvk = l < g.KopfKv.Length ? g.KopfKv[l] : g.Koepfe;
-                if (g.VollAufmerksamkeitAlle > 1 && (l + 1) % g.VollAufmerksamkeitAlle != 0) kvk = 0;   // lineare Schichten
-                proToken = kvk * (g.KeyLaenge * bk + g.ValueLaenge * bv);
+                int kvk = l < g.HeadKv.Length ? g.HeadKv[l] : g.Heads;
+                if (g.FullAttentionEvery > 1 && (l + 1) % g.FullAttentionEvery != 0) kvk = 0;   // lineare Schichten
+                perToken = kvk * (g.KeyLength * bk + g.ValueLength * bv);
             }
-            int ctx = g.IstSwa(l) ? Math.Min(kontext, g.SlidingWindow + 512) : kontext;
-            double b = proToken * ctx * g.Durchlaeufe(l);
-            if (l >= erste) kv += b; else kvRam += b;
+            int ctx = g.IsSwa(l) ? Math.Min(context, g.SlidingWindow + 512) : context;
+            double b = perToken * ctx * g.Passes(l);
+            if (l >= first) kv += b; else kvRam += b;
         }
 
-        long puffer = 0;
-        if (aufGpu > 0 || ausgabeGpu)
+        long buffer = 0;
+        if (onGpu > 0 || outputGpu)
         {
             // Rechenpuffer: Logits für einen Batch (512) + Grundbedarf; ohne Flash Attention die Aufmerksamkeitsmatrix
-            puffer = 300L << 20;                                     // CUDA-Kontext
-            puffer += 200L << 20;
-            if (ausgabeGpu) puffer += (long)g.Vokabular * 512 * 4;
-            if (!flashAttn) puffer += (long)Math.Max(1, g.Koepfe) * kontext * 512 * 4;   // KQ-Matrix f32
+            buffer = 300L << 20;                                     // CUDA-Kontext
+            buffer += 200L << 20;
+            if (outputGpu) buffer += (long)g.Vocabulary * 512 * 4;
+            if (!flashAttn) buffer += (long)Math.Max(1, g.Heads) * context * 512 * 4;   // KQ-Matrix f32
         }
-        long bild = mmproj > 0 && !nurCpu ? mmproj + (150L << 20) : 0;
-        long bildRam = mmproj > 0 && nurCpu ? mmproj : 0;
-        return new Schaetzung(gew, (long)kv, puffer, bild, gewRam + bildRam, (long)kvRam);
+        long image = mmproj > 0 && !cpuOnly ? mmproj + (150L << 20) : 0;
+        long imageRam = mmproj > 0 && cpuOnly ? mmproj : 0;
+        return new Estimate(weight, (long)kv, buffer, image, weightRam + imageRam, (long)kvRam);
     }
 
     /// <summary>Größter Kontext (in 1k-Schritten, höchstens der trainierte), der noch in budget Byte GPU passt.</summary>
-    public static int MaxKontext(GgufInfo g, long budget, int ngl, int cpuMoe, string ctk, string ctv, bool fa, long mmproj)
+    public static int MaxContext(GgufInfo g, long budget, int ngl, int cpuMoe, string ctk, string ctv, bool fa, long mmproj)
     {
-        int ober = Math.Max(1024, g.KontextTrainiert > 0 ? g.KontextTrainiert : 131072);
-        if (Berechnen(g, 1024, ngl, cpuMoe, ctk, ctv, fa, mmproj, false).Gpu > budget) return 0;
-        int lo = 1, hi = ober / 1024;
+        int upper = Math.Max(1024, g.ContextTrained > 0 ? g.ContextTrained : 131072);
+        if (Calculate(g, 1024, ngl, cpuMoe, ctk, ctv, fa, mmproj, false).Gpu > budget) return 0;
+        int lo = 1, hi = upper / 1024;
         while (lo < hi)
         {
             int mid = (lo + hi + 1) / 2;
-            if (Berechnen(g, mid * 1024, ngl, cpuMoe, ctk, ctv, fa, mmproj, false).Gpu <= budget) lo = mid; else hi = mid - 1;
+            if (Calculate(g, mid * 1024, ngl, cpuMoe, ctk, ctv, fa, mmproj, false).Gpu <= budget) lo = mid; else hi = mid - 1;
         }
         return lo * 1024;
     }

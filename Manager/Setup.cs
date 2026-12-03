@@ -1,0 +1,230 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Local_KI_Manager;
+
+/// <summary>
+/// Erste Einrichtung und modularer Betrieb: Ordner, config.yaml aus der Vorlage, API-Key, welche Teile installiert sind.
+/// Fehlt ein Teil (Strata, ComfyUI, llama.cpp) oder eine Modelldatei, startet llama-swap mit config.aktiv.yaml –
+/// einer Kopie von config.yaml, in der die betroffenen Modelle "unlisted: true" haben (in keiner Modellliste sichtbar).
+/// </summary>
+internal static class Setup
+{
+    public static string SwapTemplate => Path.Combine(Path.GetDirectoryName(Paths.SwapConfig)!, "config.vorlage.yaml");
+    public static string SwapActive => Path.Combine(Path.GetDirectoryName(Paths.SwapConfig)!, "config.aktiv.yaml");
+    private static string SettingsFile => Path.Combine(Paths.Root, "Data", "manager.json");
+
+    // ------------------------------------------------------------------ Ordner, Konfiguration, Key
+
+    public static void CreateFolders()
+    {
+        foreach (string d in new[] { "Tools", @"Data\Models", @"Data\Strata", @"Data\Images", @"Data\Logs", @"Data\Downloads\Characters" })
+        {
+            try { Directory.CreateDirectory(Path.Combine(Paths.Root, d)); } catch { }
+        }
+    }
+
+    /// <summary>config.yaml aus der Vorlage anlegen, falls sie fehlt. true = neu angelegt.</summary>
+    public static bool CreateConfig()
+    {
+        try
+        {
+            if (File.Exists(Paths.SwapConfig) || !File.Exists(SwapTemplate)) return false;
+            File.Copy(SwapTemplate, Paths.SwapConfig);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Fehlt der API-Key (Umgebung LLAMA_SWAP_KEY oder fester Eintrag in config.yaml), wird einer erzeugt und als
+    /// Benutzer-Umgebungsvariable gesetzt. Gibt den neuen Key zurück, sonst null.
+    /// </summary>
+    public static string? EnsureKey()
+    {
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY"))) return null;
+        string? userName = Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY", EnvironmentVariableTarget.User);
+        if (!string.IsNullOrWhiteSpace(userName))
+        {
+            Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", userName);   // gerade erst gesetzt: auch für diesen Prozess
+            return null;
+        }
+        if (KeyFromConfig() != null) return null;
+        string key = "sk-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", key, EnvironmentVariableTarget.User);
+        Environment.SetEnvironmentVariable("LLAMA_SWAP_KEY", key);   // llama-swap und Bild-MCP erben ihn
+        return key;
+    }
+
+    /// <summary>Erster fester Eintrag unter apiKeys in config.yaml (Verweise wie ${env.…} zählen nicht).</summary>
+    public static string? KeyFromConfig()
+    {
+        try
+        {
+            if (!File.Exists(Paths.SwapConfig)) return null;
+            bool inside = false;
+            foreach (string textLine in File.ReadLines(Paths.SwapConfig))
+            {
+                if (textLine.StartsWith("apiKeys:", StringComparison.Ordinal)) { inside = true; continue; }
+                if (!inside) continue;
+                Match m = Regex.Match(textLine, "^\\s*-\\s*\"?([^\"\\s]+)\"?");
+                if (m.Success) return m.Groups[1].Value.StartsWith("${", StringComparison.Ordinal) ? null : m.Groups[1].Value;
+                if (textLine.Length > 0 && !char.IsWhiteSpace(textLine[0]) && !textLine.StartsWith('#')) break;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ Was ist installiert?
+
+    public static bool ComfyPresent() => File.Exists(Paths.Python) && File.Exists(Path.Combine(Paths.ComfyUI, "ComfyUI", "main.py"));
+    public static bool LlamaCppPresent() => File.Exists(Path.Combine(Paths.LlamaCpp, "llama-server.exe"));
+    public static bool StrataPresent() => FindInPath("strata") != null;
+
+    /// <summary>Programm im PATH suchen (Prozess, Benutzer und System – auch direkt nach einer Installation).</summary>
+    public static string? FindInPath(string name)
+    {
+        string path = string.Join(';', Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User),
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine));
+        foreach (string folder in path.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (string extension in new[] { ".cmd", ".exe", ".bat" })
+            {
+                try
+                {
+                    string p = Path.Combine(Environment.ExpandEnvironmentVariables(folder), name + extension);
+                    if (File.Exists(p)) return p;
+                }
+                catch { }
+            }
+        return null;
+    }
+
+    /// <summary>PATH dieses Prozesses um neue Einträge (z. B. nach der Strata-Installation) ergänzen; llama-swap erbt ihn.</summary>
+    public static void RefreshPath()
+    {
+        var entryList = new List<string>();
+        foreach (string? part in new[] { Environment.GetEnvironmentVariable("PATH"),
+                     Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine),
+                     Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) })
+            foreach (string e in (part ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                if (!entryList.Contains(e, StringComparer.OrdinalIgnoreCase)) entryList.Add(e);
+        Environment.SetEnvironmentVariable("PATH", string.Join(';', entryList));
+    }
+
+    // ------------------------------------------------------------------ Konfiguration für llama-swap
+
+    /// <summary>
+    /// Pfad der Konfiguration, mit der llama-swap startet. Fehlt nichts: config.yaml selbst.
+    /// Sonst config.aktiv.yaml mit "unlisted: true" für Modelle, deren Teil oder Modelldatei fehlt.
+    /// </summary>
+    public static string ActiveConfig(out List<string> hidden)
+    {
+        hidden = new List<string>();
+        string[] lines;
+        try { lines = File.ReadAllLines(Paths.SwapConfig); }
+        catch { return Paths.SwapConfig; }
+
+        bool strata = StrataPresent(), comfy = ComfyPresent(), llama = LlamaCppPresent();
+        string? models2 = lines.Select(z => Regex.Match(z, "^\\s+\"?modelle\"?\\s*:\\s*(.+?)\\s*$"))
+                                .FirstOrDefault(m => m.Success)?.Groups[1].Value.Trim('"');
+        var insert = new SortedDictionary<int, string>();   // Zeilenindex -> eingerückte Zeile "unlisted: true"
+
+        int start = Array.FindIndex(lines, z => z.StartsWith("models:", StringComparison.Ordinal));
+        for (int i = start + 1; start >= 0 && i < lines.Length; i++)
+        {
+            string z = lines[i];
+            if (z.Length > 0 && !char.IsWhiteSpace(z[0]) && !z.StartsWith('#')) break;   // nächster Abschnitt (groups: …)
+            Match header = Regex.Match(z, "^  ([^\\s#][^:]*):\\s*(#.*)?$");
+            if (!header.Success) continue;
+
+            int j = i + 1;
+            var block = new StringBuilder();
+            while (j < lines.Length && (lines[j].Trim().Length == 0 || Indentation(lines[j]) > 2))
+                block.AppendLine(lines[j++]);
+            string b = block.ToString();
+            string id = header.Groups[1].Value.Trim().Trim('"');
+
+            string? reason = null;
+            bool isStrata = b.Contains("strata-serve", StringComparison.OrdinalIgnoreCase) || b.Contains("strata launch", StringComparison.OrdinalIgnoreCase);
+            Match preset = Regex.Match(b, Strata.PresetPattern);
+            if (!strata && isStrata)
+                reason = "Strata fehlt";
+            else if (isStrata && preset.Success && Strata.Presets is List<StrataPreset> exists
+                     && !exists.Any(p => string.Equals(p.Name, Strata.PresetName(preset), StringComparison.OrdinalIgnoreCase)))
+                reason = "Strata-Preset fehlt: " + Strata.PresetName(preset);
+            else if (!comfy && (id == "comfyui_auto" || b.Contains("Tools/ComfyUI", StringComparison.OrdinalIgnoreCase)))
+                reason = "ComfyUI fehlt";
+            else if (!llama && (b.Contains("${llama}") || b.Contains("llama-server", StringComparison.OrdinalIgnoreCase)))
+                reason = "llama.cpp fehlt";
+            else
+                foreach (Match m in Regex.Matches(b, "-m\\s+(\\S+\\.gguf)"))
+                {
+                    string p = m.Groups[1].Value.Replace("${modelle}", models2 ?? "Data/Models");
+                    if (!Path.IsPathRooted(p)) p = Path.Combine(Paths.Root, p);
+                    if (!File.Exists(p)) { reason = "Modelldatei fehlt: " + Path.GetFileName(p); break; }
+                }
+
+            if (reason != null && !Regex.IsMatch(b, "(?m)^\\s+unlisted:\\s*true"))
+            {
+                int inner = lines.Skip(i + 1).Take(j - i - 1).Where(x => x.Trim().Length > 0).Select(Indentation).DefaultIfEmpty(4).First();
+                insert[i] = new string(' ', inner) + "unlisted: true   # vom Local KI Manager: " + reason;
+                hidden.Add($"{id} ({reason})");
+            }
+            i = j - 1;
+        }
+
+        try
+        {
+            if (insert.Count == 0)
+            {
+                if (File.Exists(SwapActive)) File.Delete(SwapActive);
+                return Paths.SwapConfig;
+            }
+            var disabled = new List<string>
+            {
+                "# AUTOMATISCH ERZEUGT vom Local KI Manager - nicht bearbeiten, Änderungen in config.yaml machen.",
+                "# Ausgeblendet, weil ein Teil oder eine Modelldatei fehlt: " + string.Join(", ", hidden),
+            };
+            for (int i = 0; i < lines.Length; i++)
+            {
+                disabled.Add(lines[i]);
+                if (insert.TryGetValue(i, out string? extra)) disabled.Add(extra);
+            }
+            File.WriteAllLines(SwapActive, disabled, new UTF8Encoding(false));
+            return SwapActive;
+        }
+        catch { return Paths.SwapConfig; }
+    }
+
+    private static int Indentation(string z) => z.Length - z.TrimStart(' ').Length;
+
+    // ------------------------------------------------------------------ Einstellungen dieses PCs (Data\manager.json)
+
+    /// <summary>Optionale Teile, die der Startdialog nicht mehr anbieten soll.</summary>
+    public static HashSet<string> DontAsk
+    {
+        get
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(SettingsFile));
+                return Json.Items(doc.RootElement, "dont_ask").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            catch { return new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
+        }
+        set
+        {
+            try
+            {
+                File.WriteAllText(SettingsFile,
+                    JsonSerializer.Serialize(new Dictionary<string, object> { ["dont_ask"] = value.OrderBy(x => x).ToArray() },
+                                             new JsonSerializerOptions { WriteIndented = true }));
+            }
+            catch { }
+        }
+    }
+}

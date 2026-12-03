@@ -1,4 +1,4 @@
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
 internal static class Program
 {
@@ -6,22 +6,22 @@ internal static class Program
     private static void Main()
     {
         // Nur eine Instanz. Ein zweiter Start öffnet das Statusfenster der ersten.
-        using var mutex = new Mutex(true, @"Local\Local_KI_Manager", out bool ersteInstanz);
-        using var zeigen = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Local_KI_Manager-Zeigen");
-        if (!ersteInstanz)
+        using var mutex = new Mutex(true, @"Local\Local_KI_Manager", out bool firstInstance);
+        using var show = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\Local_KI_Manager-Zeigen");
+        if (!firstInstance)
         {
-            zeigen.Set();
+            show.Set();
             return;
         }
 
         ApplicationConfiguration.Initialize();
         // Erste Einrichtung: Ordner, config.yaml aus der Vorlage, API-Key (vor dem Tray, der den Key liest)
-        Einrichtung.OrdnerAnlegen();
-        Einrichtung.PfadAuffrischen();
-        Einrichtung.ConfigAnlegen();
-        try { ConfigDatei.StrataNamenAnpassen(); } catch { }   // „(Strata) …“ vor den Namen
-        string? neuerKey = Einrichtung.KeySicherstellen();
-        Application.Run(new TrayApp(zeigen, neuerKey));
+        Setup.CreateFolders();
+        Setup.RefreshPath();
+        Setup.CreateConfig();
+        try { ConfigFile.AdjustStrataNames(); } catch { }   // „(Strata) …“ vor den Namen
+        string? newKey = Setup.EnsureKey();
+        Application.Run(new TrayApp(show, newKey));
         GC.KeepAlive(mutex);
     }
 }

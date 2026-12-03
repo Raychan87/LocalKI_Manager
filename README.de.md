@@ -47,7 +47,7 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
 LokalKI\
 ├─ Local_KI_Manager.exe      Tray-Programm (gebaut aus Manager\)
 ├─ Local_KI_Chat.exe         Chat-Programm (gebaut aus Chat\, läuft auch allein auf dem Notebook)
-├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, Bauen.bat
+├─ Manager\                  Quellcode des Managers (C#, .NET 10), Icon, build.bat
 ├─ Chat\                     Quellcode des Chats (C# + WebView2, Oberfläche in ui\), build.bat
 ├─ ComfyUI-MCP\              Bild-MCP: comfy_mcp.py, Rezepte, Figuren, Extras, eigene ComfyUI-Knoten (custom_nodes)
 ├─ Config\
@@ -72,7 +72,7 @@ Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und k
 Ausführlich: **[docs/install.de.md](docs/install.de.md)**.
 
 1. Repo in einen beliebigen Ordner klonen bzw. als ZIP herunterladen und entpacken (z. B. `D:\LokalKI`).
-2. `Local_KI_Manager.exe` aus dem [Release](https://github.com/Raychan87/LocalKI_Manager/releases) in diesen Ordner legen (oder selbst bauen: `Manager\Bauen.bat`, braucht das .NET 10 SDK) und starten.
+2. `Local_KI_Manager.exe` aus dem [Release](https://github.com/Raychan87/LocalKI_Manager/releases) in diesen Ordner legen (oder selbst bauen: `Manager\build.bat`, braucht das .NET 10 SDK) und starten.
 3. Der Manager richtet beim ersten Start alles Nötige ein:
    - legt `Config\llama-swap\config.yaml` aus der Vorlage an,
    - erzeugt einen API-Key und setzt ihn als Umgebungsvariable `LLAMA_SWAP_KEY`,
@@ -131,7 +131,7 @@ Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroff
 - **Eingabeleiste:** Modell wählen (👁 = versteht Bilder), Dateien und Bilder anhängen (📎, Ziehen oder **Strg+V**), Schalter für **Web** und **Bilder**. Enter sendet, Umschalt+Enter = neue Zeile, Esc stoppt.
 - **Werkzeuge:** Das Modell kann im Web suchen (DuckDuckGo, ohne Key) und Seiten lesen, und mit dem Bild-MCP Bilder erzeugen oder bearbeiten – Bilder erscheinen im Chat; Rechtsklick: speichern (volle Größe), kopieren, anhängen.
 - **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer. Kopfzeile: neben den Reitern live Token/s und Token-Anzahl, solange eine Antwort läuft; rechts die geladenen Modelle wie im Manager. Bildaufträge mit Fortschrittsbalken (Schritt x/y, Teil, Warteschlange – vom Manager über den Bild-MCP, auch übers Netz). Dunkle Titelleiste.
-- **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {bilder: true}` in `config.yaml`).
+- **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {vision: true}` in `config.yaml`).
 - **Reiter „Bilder“:** Bild-Werkzeuge direkt, ohne Sprachmodell – Rezept, Prompt, Format, Figur, Stil, Eingabebild; Galerie der Ergebnisse.
 - **Bearbeiten:** „✎ Bearbeiten“ an der letzten eigenen Nachricht (z. B. nach Stopp) – Text ändern, „Neu senden“; alles danach wird ersetzt. „↻ Neu generieren“ fragt dieselbe Nachricht noch einmal.
 - **Löschen:** „🗑 Löschen“ an jeder Nachricht (zweiter Klick bestätigt). Eine KI-Antwort verschwindet samt ihren Werkzeug-Ergebnissen und Bildern – so lassen sich z. B. die letzten Nachrichten einzeln entfernen und an früherer Stelle weiterschreiben.

@@ -1,0 +1,263 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace Local_KI_Manager;
+
+internal enum Placement { Gpu, Mixed, Cpu }
+
+/// <summary>
+/// Die Einstellungen eines llama.cpp-Modells, gelesen aus dem cmd-Block in config.yaml und wieder dorthin geschrieben.
+/// Bekannte Schalter werden zu Feldern, alles andere bleibt unverändert in <see cref="Weitere"/>.
+/// </summary>
+internal sealed class LlamaSettings
+{
+    public string ProgramName = "${llama}";
+    public string ModelPath = "";       // wie in cmd, z. B. ${modelle}/x.gguf
+    public string? MmprojPath;
+    public Placement Placement = Placement.Gpu;
+    public int GpuLayers = 99;        // nur bei Gemischt
+    public int CpuMoe;                   // Experten der ersten N Schichten im RAM (MoE)
+    public int Context = 32768;
+    public string CacheK = "f16", CacheV = "f16";
+    public string FlashAttn = "on";      // on/off/auto
+    public int Threads;                  // 0 = Vorgabe von llama.cpp
+    public List<string> More = new();
+
+    // aus dem übrigen Block
+    public string Name = "";
+    public int Ttl = 1800;
+    public bool VisionMeta;
+
+    public static readonly string[] CacheTypes = { "f16", "q8_0", "q4_0" };
+
+    public LlamaSettings Copy()
+    {
+        var k = (LlamaSettings)MemberwiseClone();
+        k.More = new List<string>(More);
+        return k;
+    }
+
+    /// <summary>Kurzbeschreibung für die Liste: "GPU · 32k · q8".</summary>
+    public string Short => Placement switch
+    {
+        Placement.Gpu => "GPU",
+        Placement.Mixed => $"GPU {GpuLayers} Sch.",
+        _ => "CPU",
+    } + $" · {Context / 1024}k" + (CacheK != "f16" ? $" · KV {CacheK}" : "");
+
+    // ------------------------------------------------------------------ Pfade
+
+    /// <summary>Pfad aus cmd (${modelle}/x.gguf, Data/Models/x.gguf, absolut) → Datei auf der Platte.</summary>
+    public static string Resolve(string path)
+    {
+        string p = Without(path).Replace("${modelle}", LlamaModels.ModelFolder).Replace('/', '\\');
+        return Path.IsPathRooted(p) ? p : Path.GetFullPath(Path.Combine(Paths.Root, p));
+    }
+
+    public string ModelFile => Resolve(ModelPath);
+    public string? MmprojFile => MmprojPath == null ? null : Resolve(MmprojPath);
+
+    // ------------------------------------------------------------------ Lesen
+
+    /// <summary>Block eines Modells (Zeilen ab "  id:") auswerten.</summary>
+    public static LlamaSettings FromBlock(IReadOnlyList<string> block)
+    {
+        var e = new LlamaSettings();
+        string b = string.Join("\n", block);
+        e.Name = Regex.Match(b, @"(?m)^    name:\s*(.+?)\s*$") is { Success: true } n ? YamlValue(n.Groups[1].Value) : "";
+        if (Regex.Match(b, @"(?m)^    ttl:\s*(-?\d+)") is { Success: true } t) e.Ttl = int.Parse(t.Groups[1].Value);
+        else e.Ttl = 0;
+        e.VisionMeta = Regex.IsMatch(b, @"(?m)^      vision:\s*true");
+        e.ReadCmd(CmdText(block));
+        return e;
+    }
+
+    /// <summary>Inhalt von cmd (Block "cmd: |" oder einzeilig).</summary>
+    public static string CmdText(IReadOnlyList<string> block)
+    {
+        var (src, until) = CmdRange(block);
+        if (src < 0) return "";
+        string first = block[src].Trim()[4..].Trim();
+        if (first is "|" or ">" or "|-" or ">-") return string.Join(" ", block.Skip(src + 1).Take(until - src - 1).Select(z => z.Trim()));
+        return Without(first);
+    }
+
+    private static (int From, int Until) CmdRange(IReadOnlyList<string> block)
+    {
+        int src = -1;
+        for (int i = 1; i < block.Count; i++) if (Regex.IsMatch(block[i], @"^    cmd:")) { src = i; break; }
+        if (src < 0) return (-1, -1);
+        int until = src + 1;
+        while (until < block.Count && (block[until].Trim().Length == 0 || Indent(block[until]) > 4)) until++;
+        while (until > src + 1 && block[until - 1].Trim().Length == 0) until--;
+        return (src, until);
+    }
+
+    private void ReadCmd(string cmd)
+    {
+        List<string> t = Words(cmd);
+        if (t.Count == 0) return;
+        ProgramName = t[0];
+        int? ngl = null;
+        bool noDevice = false;
+        bool faSeen = false;
+        for (int i = 1; i < t.Count; i++)
+        {
+            string w = t[i];
+            string? ValueOf() => i + 1 < t.Count ? t[++i] : null;
+            int? Number() { string? v = ValueOf(); return int.TryParse(Without(v ?? ""), out int z) ? z : null; }
+            switch (w)
+            {
+                case "-m": case "--model": ModelPath = ValueOf() ?? ""; break;
+                case "-mm": case "--mmproj": MmprojPath = ValueOf(); break;
+                case "-ngl": case "--n-gpu-layers": case "--gpu-layers":
+                    string? v = ValueOf();
+                    ngl = v is "auto" or "all" ? 999 : int.TryParse(v, out int z) ? z : 999;
+                    break;
+                case "-dev": case "--device":
+                    string? d = ValueOf();
+                    if (d == "none") noDevice = true; else { More.Add(w); if (d != null) More.Add(d); }
+                    break;
+                case "-c": case "--ctx-size": Context = Number() ?? Context; break;
+                case "-ctk": case "--cache-type-k": CacheK = ValueOf() ?? "f16"; break;
+                case "-ctv": case "--cache-type-v": CacheV = ValueOf() ?? "f16"; break;
+                case "-fa": case "--flash-attn":
+                    faSeen = true;
+                    if (i + 1 < t.Count && t[i + 1] is "on" or "off" or "auto" or "1" or "0") { string f = t[++i]; FlashAttn = f == "1" ? "on" : f == "0" ? "off" : f; }
+                    else FlashAttn = "on";   // alte Form ohne Wert
+                    break;
+                case "-t": case "--threads": Threads = Number() ?? 0; break;
+                case "-ncmoe": case "--n-cpu-moe": CpuMoe = Number() ?? 0; break;
+                case "-cmoe": case "--cpu-moe": CpuMoe = 999; break;
+                default: More.Add(w); break;
+            }
+        }
+        if (!faSeen) FlashAttn = "auto";
+        if (noDevice || ngl == 0) Placement = Placement.Cpu;
+        else if (ngl is null or >= 99) Placement = Placement.Gpu;
+        else { Placement = Placement.Mixed; GpuLayers = ngl.Value; }
+    }
+
+    /// <summary>Wörter wie in einer Befehlszeile; Anführungszeichen bleiben erhalten (werden so zurückgeschrieben).</summary>
+    public static List<string> Words(string s)
+    {
+        var list = new List<string>();
+        var w = new StringBuilder();
+        bool inQ = false;
+        foreach (char c in s)
+        {
+            if (c == '"') { inQ = !inQ; w.Append(c); continue; }
+            if (char.IsWhiteSpace(c) && !inQ) { if (w.Length > 0) { list.Add(w.ToString()); w.Clear(); } continue; }
+            w.Append(c);
+        }
+        if (w.Length > 0) list.Add(w.ToString());
+        return list;
+    }
+
+    private static string Without(string s) => s.Length >= 2 && s[0] == '"' && s[^1] == '"' ? s[1..^1] : s;
+    private static int Indent(string z) => z.Length - z.TrimStart(' ').Length;
+
+    private static string YamlValue(string s)
+    {
+        s = Regex.Replace(s, @"\s+#.*$", "");
+        if (s.Length >= 2 && (s[0] == '"' && s[^1] == '"')) return s[1..^1].Replace("\\\"", "\"");
+        if (s.Length >= 2 && (s[0] == '\'' && s[^1] == '\'')) return s[1..^1].Replace("''", "'");
+        return s;
+    }
+
+    public static string YamlText(string s) =>
+        Regex.IsMatch(s, @"^[\s\-?:,\[\]{}#&*!|>'""%@`]|: | #|\s$") ? "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"" : s;
+
+    // ------------------------------------------------------------------ Schreiben
+
+    /// <summary>Die Zeilen unter "cmd: |" (ohne Einrückung). In "cmd: |" ist "#" kein Kommentar – also keine Kommentare.</summary>
+    public List<string> CmdLines()
+    {
+        var z = new List<string> { ProgramName, "-m " + ModelPath };
+        if (MmprojPath != null) z.Add("--mmproj " + MmprojPath);
+        string fa = FlashAttn is "on" or "off" ? $" -fa {FlashAttn}" : "";
+        z.Add(Placement switch
+        {
+            Placement.Gpu => "-ngl 99" + fa,
+            Placement.Mixed => $"-ngl {GpuLayers}" + fa,
+            _ => "--device none -ngl 0",
+        });
+        if (CpuMoe > 0 && Placement != Placement.Cpu) z.Add(CpuMoe >= 999 ? "--cpu-moe" : $"--n-cpu-moe {CpuMoe}");
+        string kv = $"-c {Context}";
+        if (CacheK != "f16") kv += $" -ctk {CacheK}";
+        if (CacheV != "f16") kv += $" -ctv {CacheV}";
+        if (Threads > 0) kv += $" -t {Threads}";
+        z.Add(kv);
+        // weitere Parameter: Schalter mit ihren Werten zusammen, eine Zeile je Schalter-Gruppe von bis zu ~80 Zeichen
+        var textLine = new StringBuilder();
+        foreach (string w in More)
+        {
+            if (w.StartsWith('-') && textLine.Length > 60) { z.Add(textLine.ToString()); textLine.Clear(); }
+            if (textLine.Length > 0) textLine.Append(' ');
+            textLine.Append(w);
+        }
+        if (textLine.Length > 0) z.Add(textLine.ToString());
+        return z;
+    }
+
+    /// <summary>Block mit diesen Einstellungen: name, cmd, ttl und metadata.vision ersetzen, alles andere (filters, aliases …) bleibt.</summary>
+    public List<string> ApplyBlock(IReadOnlyList<string> old)
+    {
+        var b = old.ToList();
+
+        // cmd
+        var (src, until) = CmdRange(b);
+        var cmd = new List<string> { "    cmd: |" };
+        cmd.AddRange(CmdLines().Select(z => "      " + z));
+        if (src >= 0) { b.RemoveRange(src, until - src); b.InsertRange(src, cmd); }
+        else { b.InsertRange(1, cmd); }
+
+        // name
+        int n = b.FindIndex(1, z => Regex.IsMatch(z, @"^    name:"));
+        string nameLine = "    name: " + YamlText(Name.Trim());
+        if (n >= 0) b[n] = nameLine; else b.Insert(1, nameLine);
+
+        // ttl
+        string ttlLine = $"    ttl: {Ttl}".PadRight(27) + (Ttl == 0 ? "# bleibt geladen" : $"# {Ttl / 60} Minuten ohne Anfrage -> Speicher frei");
+        int t = b.FindIndex(1, z => Regex.IsMatch(z, @"^    ttl:"));
+        if (t >= 0) b[t] = ttlLine;
+        else { var (cv, cb) = CmdRange(b); b.Insert(cb > 0 ? cb : b.Count, ttlLine); }
+
+        // metadata.vision
+        int m = b.FindIndex(1, z => Regex.IsMatch(z, @"^    metadata:"));
+        if (m >= 0)
+        {
+            int end = m + 1;
+            while (end < b.Count && (b[end].Trim().Length == 0 || Indent(b[end]) > 4)) end++;
+            int bz = b.FindIndex(m + 1, end - m - 1, z => Regex.IsMatch(z, @"^      vision:"));
+            if (VisionMeta)
+            {
+                if (bz >= 0) b[bz] = "      vision: true"; else b.Insert(m + 1, "      vision: true");
+            }
+            else if (bz >= 0)
+            {
+                b.RemoveAt(bz);
+                end--;
+                bool empty = Enumerable.Range(m + 1, Math.Max(0, end - m - 1)).All(k => b[k].Trim().Length == 0);
+                if (empty) b.RemoveRange(m, end - m);
+            }
+        }
+        else if (VisionMeta)
+            b.AddRange(new[] { "    metadata:              # für den Local KI Chat: versteht Bilder", "      vision: true" });
+        return b;
+    }
+
+    /// <summary>Neuer Block für ein frisch eingetragenes Modell.</summary>
+    public List<string> NewBlock(string id, string? origin, string file)
+    {
+        var header = new List<string>
+        {
+            $"  {id}:   # GGUF {file}" + (origin != null ? $" von {origin}" : "") + $", hinzugefügt am {DateTime.Now:dd.MM.yyyy}",
+        };
+        return ApplyBlock(header);
+    }
+
+    /// <summary>Herkunft ("besitzer/repo") aus dem Kommentar der Kopfzeile.</summary>
+    public static string? Origin(IReadOnlyList<string> block) =>
+        block.Count > 0 && Regex.Match(block[0], @"#.*\bvon\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)[,\s]") is { Success: true } m ? m.Groups[1].Value : null;
+}

@@ -46,9 +46,9 @@ internal sealed class LlmClient : IDisposable
             string? id = m?["id"]?.GetValue<string>();
             if (id == null || id == "comfyui_auto") continue;   // ComfyUI ist kein Chat-Modell
             // metadata aus config.yaml: llama-swap liefert sie unter meta.llamaswap (ältere Versionen direkt unter meta).
-            // Der Schlüssel "bilder" wird erst mit dem Manager umbenannt (siehe docs/todo/manager.md).
+            // Schlüssel "vision" = Modell versteht Bilder.
             JsonNode? meta = m!["meta"];
-            bool vision = (meta?["llamaswap"]?["bilder"] ?? meta?["bilder"]) is JsonValue v && v.TryGetValue(out bool b) && b;
+            bool vision = (meta?["llamaswap"]?["vision"] ?? meta?["vision"]) is JsonValue v && v.TryGetValue(out bool b) && b;
             string name = m["name"]?.GetValue<string>() is string n && n.Length > 0 ? n : id;
             list.Add(new ModelInfo(id, name, vision, m["description"]?.ToString()));
         }

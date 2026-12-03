@@ -28,7 +28,7 @@ Basic idea: create the folder (from GitHub or as a copy from an existing PC), st
 git clone https://github.com/Raychan87/LocalKI_Manager.git D:\LokalKI
 ```
 
-The repo contains the project's own files and the empty folder structure (`Tools\`, `Data\…`, each with a `LIESMICH.txt`). Put `Local_KI_Manager.exe` from the release into the folder (or run `Manager\Bauen.bat`, needs the .NET 10 SDK).
+The repo contains the project's own files and the empty folder structure (`Tools\`, `Data\…`, each with a `LIESMICH.txt`). Put `Local_KI_Manager.exe` from the release into the folder (or run `Manager\build.bat`, needs the .NET 10 SDK).
 
 **Copy of an existing PC:** copy the whole folder to any location (e.g. `robocopy <source> D:\LokalKI /E /MT:8`). All paths are relative – nothing needs to be adjusted. Only Strata remembers its data folder (see step 4).
 

@@ -1,126 +1,126 @@
-namespace LokalKI.Tray;
+namespace Local_KI_Manager;
 
 /// <summary>
 /// LoRAs auf Civitai suchen (ohne Konto) und als Extra oder Figur anlegen. Gesucht wird nur in den Modell-Familien, für
 /// die es eingerichtete Rezepte gibt; je Familie wird eine Version gewählt (die neueste vorausgewählt).
 /// </summary>
-internal sealed class CivitaiDialog : FensterBasis
+internal sealed class CivitaiDialog : WindowBase
 {
-    private readonly List<string> familien;
-    private readonly string modelsOrdner;
-    private readonly TextBox suche, name;
-    private readonly ComboBox art, familie, sortierung, anlegenAls;
+    private readonly List<string> families;
+    private readonly string modelsFolder;
+    private readonly TextBox search, name;
+    private readonly ComboBox kind, family, sorting, createAs;
     private readonly CheckBox nsfw;
-    private readonly ListBox ergebnisse;
-    private readonly CheckedListBox versionen;
-    private readonly Label titel, info, status, triggerText;
-    private readonly TextBox beschreibung;
-    private readonly PictureBox bild;
-    private readonly LinkLabel seite;
-    private readonly Button suchen, mehr, laden, schliessen;
-    private readonly ProgressBar balken;
-    private string? weiter;
-    private CvModell? modell;
-    private CancellationTokenSource? suchCts, ladeCts;
-    private bool setztHaken;
+    private readonly ListBox results;
+    private readonly CheckedListBox versions;
+    private readonly Label title, info, status, triggerText;
+    private readonly TextBox description;
+    private readonly PictureBox image;
+    private readonly LinkLabel page;
+    private readonly Button searchButton, more, load, close;
+    private readonly ProgressBar bar;
+    private string? nextCursor;
+    private CivitaiModel? model;
+    private CancellationTokenSource? searchCts, loadCts;
+    private bool settingCheck;
 
     /// <summary>Pfad der angelegten extra.json/character.json (null = nichts angelegt).</summary>
-    public string? Angelegt { get; private set; }
+    public string? CreatedPath { get; private set; }
 
-    public CivitaiDialog(Icon icon, List<string> familien, string modelsOrdner, string startArt, string? startSuche = null)
+    public CivitaiDialog(Icon icon, List<string> families, string modelsFolder, string startKind, string? startSearch = null)
         : base("Local KI Manager – LoRA von Civitai", icon)
     {
-        this.familien = familien;
-        this.modelsOrdner = modelsOrdner;
+        this.families = families;
+        this.modelsFolder = modelsFolder;
         StartPosition = FormStartPosition.CenterParent;
-        Rectangle arbeit = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Size = new Size(Math.Min(S(1240), arbeit.Width), Math.Min(S(840), arbeit.Height));
-        MinimumSize = new Size(Math.Min(S(1000), arbeit.Width), Math.Min(S(640), arbeit.Height));
+        Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Size = new Size(Math.Min(S(1240), work.Width), Math.Min(S(840), work.Height));
+        MinimumSize = new Size(Math.Min(S(1000), work.Width), Math.Min(S(640), work.Height));
         Padding = new Padding(S(14));
-        var tipps = new ToolTip();
+        var tips = new ToolTip();
 
         // ---------------- Suchzeile
-        suche = Eingabe("Suchbegriff oder Civitai-Adresse (civitai.com/models/…)", S(360));
-        art = Auswahl(S(170), Civitai.Kategorien.Select(k => k.Anzeige).ToArray());
-        int startIndex = Array.FindIndex(Civitai.Kategorien, k => k.Art == startArt);
-        art.SelectedIndex = Math.Max(0, startIndex);
-        familie = Auswahl(S(170), new[] { "Alle meine Familien" }.Concat(familien).ToArray());
-        tipps.SetToolTip(familie, "Nur LoRAs für Modell-Familien, zu denen du eingerichtete Rezepte hast: " + string.Join(", ", familien));
-        sortierung = Auswahl(S(160), "Meiste Downloads", "Am besten bewertet", "Neueste");
-        nsfw = new CheckBox { Text = "NSFW zeigen", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(10), S(4), 0, 0) };
-        suchen = Knopf("Suchen", Farben.AkzentDunkel);
-        var schluessel = Knopf("API-Key …", Farben.Flaeche);
-        tipps.SetToolTip(schluessel, "Civitai-API-Key setzen (kostenlos) – für LoRAs, die nur angemeldet geladen werden dürfen");
-        schluessel.Click += (_, _) => { using var z = new ZugaengeDialog(Icon!, ""); z.ShowDialog(this); };
-        var zeile = Zeile(suche, art, familie, sortierung, suchen, nsfw, schluessel);
-        zeile.Dock = DockStyle.Top;
-        zeile.Margin = new Padding(0);
+        search = Input("Suchbegriff oder Civitai-Adresse (civitai.com/models/…)", S(360));
+        kind = Dropdown(S(170), Civitai.Categories.Select(k => k.Label).ToArray());
+        int startIndex = Array.FindIndex(Civitai.Categories, k => k.Kind == startKind);
+        kind.SelectedIndex = Math.Max(0, startIndex);
+        family = Dropdown(S(170), new[] { "Alle meine Familien" }.Concat(families).ToArray());
+        tips.SetToolTip(family, "Nur LoRAs für Modell-Familien, zu denen du eingerichtete Rezepte hast: " + string.Join(", ", families));
+        sorting = Dropdown(S(160), "Meiste Downloads", "Am besten bewertet", "Neueste");
+        nsfw = new CheckBox { Text = "NSFW zeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(10), S(4), 0, 0) };
+        searchButton = MakeButton("Suchen", ThemeColors.AccentDark);
+        var key = MakeButton("API-Key …", ThemeColors.Surface);
+        tips.SetToolTip(key, "Civitai-API-Key setzen (kostenlos) – für LoRAs, die nur angemeldet geladen werden dürfen");
+        key.Click += (_, _) => { using var z = new AccessKeysDialog(Icon!, ""); z.ShowDialog(this); };
+        var textLine = TextLine(search, kind, family, sorting, searchButton, nsfw, key);
+        textLine.Dock = DockStyle.Top;
+        textLine.Margin = new Padding(0);
 
         // ---------------- links: Ergebnisse
-        ergebnisse = new ListBox
+        results = new ListBox
         {
-            Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = S(50), BackColor = Farben.Flaeche, ForeColor = Farben.Text,
+            Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = S(50), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text,
             BorderStyle = BorderStyle.None, IntegralHeight = false,
         };
-        mehr = Knopf("Weitere laden", Farben.Flaeche);
-        mehr.Dock = DockStyle.Bottom;
-        mehr.AutoSize = false;
-        mehr.Height = S(34);
-        mehr.Enabled = false;
-        var links = new Panel { Dock = DockStyle.Left, Width = S(440), Padding = new Padding(0, S(10), S(14), 0) };
-        links.Controls.Add(ergebnisse);
-        links.Controls.Add(mehr);
+        more = MakeButton("Weitere laden", ThemeColors.Surface);
+        more.Dock = DockStyle.Bottom;
+        more.AutoSize = false;
+        more.Height = S(34);
+        more.Enabled = false;
+        var left = new Panel { Dock = DockStyle.Left, Width = S(440), Padding = new Padding(0, S(10), S(14), 0) };
+        left.Controls.Add(results);
+        left.Controls.Add(more);
 
         // ---------------- rechts: Details
-        titel = new Label { AutoSize = true, Font = new Font("Segoe UI Semibold", 13f), Margin = new Padding(0) };
-        info = Gedimmt("");
-        seite = new LinkLabel { AutoSize = true, LinkColor = Farben.Akzent, ActiveLinkColor = Farben.Text, Text = "", Margin = new Padding(0, S(4), 0, 0) };
-        bild = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Farben.Flaeche };
-        beschreibung = new TextBox
+        title = new Label { AutoSize = true, Font = new Font("Segoe UI Semibold", 13f), Margin = new Padding(0) };
+        info = Dimmed("");
+        page = new LinkLabel { AutoSize = true, LinkColor = ThemeColors.Accent, ActiveLinkColor = ThemeColors.Text, Text = "", Margin = new Padding(0, S(4), 0, 0) };
+        image = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = ThemeColors.Surface };
+        description = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
-            BackColor = Farben.Flaeche, ForeColor = Farben.Gedimmt,
+            BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Dimmed,
         };
-        versionen = new CheckedListBox
+        versions = new CheckedListBox
         {
-            Dock = DockStyle.Fill, BackColor = Farben.Flaeche, ForeColor = Farben.Text, BorderStyle = BorderStyle.None, CheckOnClick = true, IntegralHeight = false,
+            Dock = DockStyle.Fill, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, BorderStyle = BorderStyle.None, CheckOnClick = true, IntegralHeight = false,
         };
-        triggerText = Gedimmt("");
-        var kopf = Spalte();
-        kopf.Controls.AddRange(new Control[] { titel, info, seite });
-        var mitte = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, S(8), 0, 0) };
-        mitte.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        mitte.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        var rechtsSpalte = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(S(12), 0, 0, 0) };
-        rechtsSpalte.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rechtsSpalte.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
-        rechtsSpalte.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rechtsSpalte.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rechtsSpalte.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
-        rechtsSpalte.Controls.Add(Abschnitt("Versionen (je Familie eine)"), 0, 0);
-        rechtsSpalte.Controls.Add(versionen, 0, 1);
-        rechtsSpalte.Controls.Add(triggerText, 0, 2);
-        rechtsSpalte.Controls.Add(Abschnitt("Beschreibung"), 0, 3);
-        rechtsSpalte.Controls.Add(beschreibung, 0, 4);
-        mitte.Controls.Add(bild, 0, 0);
-        mitte.Controls.Add(rechtsSpalte, 1, 0);
+        triggerText = Dimmed("");
+        var header = Column();
+        header.Controls.AddRange(new Control[] { title, info, page });
+        var middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, S(8), 0, 0) };
+        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
+        var rightColumn = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = new Padding(S(12), 0, 0, 0) };
+        rightColumn.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+        rightColumn.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightColumn.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        rightColumn.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+        rightColumn.Controls.Add(Section("Versionen (je Familie eine)"), 0, 0);
+        rightColumn.Controls.Add(versions, 0, 1);
+        rightColumn.Controls.Add(triggerText, 0, 2);
+        rightColumn.Controls.Add(Section("Beschreibung"), 0, 3);
+        rightColumn.Controls.Add(description, 0, 4);
+        middle.Controls.Add(image, 0, 0);
+        middle.Controls.Add(rightColumn, 1, 0);
 
-        anlegenAls = Auswahl(S(200));
-        anlegenAls.Items.Add("Figur (Charakter)");
-        foreach (var k in Civitai.Kategorien.Where(k => k.Art.Length > 0 && k.Art != "character")) anlegenAls.Items.Add("Extra: " + k.Anzeige);
-        anlegenAls.Items.Add("Extra: Sonstiges");
-        name = Eingabe("kurzer Name (Parameter im Chat)", S(220));
-        laden = Knopf("Herunterladen && anlegen", Farben.AkzentDunkel);
-        schliessen = Knopf("Schließen", Farben.Flaeche);
-        laden.Enabled = false;
-        balken = new ProgressBar { Dock = DockStyle.Top, Height = S(8), Maximum = 1000, Visible = false, Style = ProgressBarStyle.Continuous };
-        status = new Label { AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(0, S(6), 0, 0) };
-        var unten = Spalte();
-        unten.Controls.AddRange(new Control[]
+        createAs = Dropdown(S(200));
+        createAs.Items.Add("Figur (Charakter)");
+        foreach (var k in Civitai.Categories.Where(k => k.Kind.Length > 0 && k.Kind != "character")) createAs.Items.Add("Extra: " + k.Label);
+        createAs.Items.Add("Extra: Sonstiges");
+        name = Input("kurzer Name (Parameter im Chat)", S(220));
+        load = MakeButton("Herunterladen && anlegen", ThemeColors.AccentDark);
+        close = MakeButton("Schließen", ThemeColors.Surface);
+        load.Enabled = false;
+        bar = new ProgressBar { Dock = DockStyle.Top, Height = S(8), Maximum = 1000, Visible = false, Style = ProgressBarStyle.Continuous };
+        status = new Label { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(6), 0, 0) };
+        var bottom = Column();
+        bottom.Controls.AddRange(new Control[]
         {
-            Zeile(new Label { Text = "Anlegen als", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(0, S(5), S(8), 0) }, anlegenAls,
-                  new Label { Text = "Name", AutoSize = true, ForeColor = Farben.Gedimmt, Margin = new Padding(S(12), S(5), S(8), 0) }, name),
-            Zeile(laden, schliessen),
+            TextLine(new Label { Text = "Anlegen als", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(5), S(8), 0) }, createAs,
+                  new Label { Text = "Name", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(12), S(5), S(8), 0) }, name),
+            TextLine(load, close),
             status,
         });
         triggerText.MaximumSize = new Size(S(560), 0);
@@ -130,232 +130,232 @@ internal sealed class CivitaiDialog : FensterBasis
         detail.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         detail.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         detail.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        detail.Controls.Add(kopf, 0, 0);
-        detail.Controls.Add(mitte, 0, 1);
-        detail.Controls.Add(balken, 0, 2);
-        detail.Controls.Add(unten, 0, 3);
+        detail.Controls.Add(header, 0, 0);
+        detail.Controls.Add(middle, 0, 1);
+        detail.Controls.Add(bar, 0, 2);
+        detail.Controls.Add(bottom, 0, 3);
 
         Controls.Add(detail);
-        Controls.Add(links);
-        Controls.Add(zeile);
+        Controls.Add(left);
+        Controls.Add(textLine);
 
         // ---------------- Ereignisse
-        suchen.Click += async (_, _) => await SuchenAsync(false);
-        suche.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await SuchenAsync(false); } };
-        mehr.Click += async (_, _) => await SuchenAsync(true);
-        foreach (ComboBox c in new[] { art, familie, sortierung }) c.SelectedIndexChanged += async (_, _) => { if (IsHandleCreated) await SuchenAsync(false); };
-        nsfw.CheckedChanged += async (_, _) => await SuchenAsync(false);
-        ergebnisse.DrawItem += ErgebnisZeichnen;
-        ergebnisse.SelectedIndexChanged += async (_, _) => { if (ergebnisse.SelectedItem is CvModell m) await ZeigenAsync(m.Id, null); };
-        versionen.ItemCheck += VersionGehakt;
-        versionen.SelectedIndexChanged += (_, _) => TriggerZeigen();
-        seite.LinkClicked += (_, _) => { if (seite.Tag is string u) Oeffnen(u); };
-        laden.Click += async (_, _) => await LadenAsync();
-        schliessen.Click += (_, _) => Close();
+        searchButton.Click += async (_, _) => await SearchAsync(false);
+        search.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await SearchAsync(false); } };
+        more.Click += async (_, _) => await SearchAsync(true);
+        foreach (ComboBox c in new[] { kind, family, sorting }) c.SelectedIndexChanged += async (_, _) => { if (IsHandleCreated) await SearchAsync(false); };
+        nsfw.CheckedChanged += async (_, _) => await SearchAsync(false);
+        results.DrawItem += DrawResult;
+        results.SelectedIndexChanged += async (_, _) => { if (results.SelectedItem is CivitaiModel m) await ShowAsync(m.Id, null); };
+        versions.ItemCheck += VersionTicked;
+        versions.SelectedIndexChanged += (_, _) => ShowTrigger();
+        page.LinkClicked += (_, _) => { if (page.Tag is string u) Open(u); };
+        load.Click += async (_, _) => await LoadAsync();
+        close.Click += (_, _) => Close();
         Shown += async (_, _) =>
         {
-            if (startSuche != null) suche.Text = startSuche;
-            await SuchenAsync(false);
+            if (startSearch != null) search.Text = startSearch;
+            await SearchAsync(false);
         };
     }
 
     // ------------------------------------------------------------------ Suche
 
-    private async Task SuchenAsync(bool weitere)
+    private async Task SearchAsync(bool additional)
     {
-        string t = suche.Text.Trim();
-        if (!weitere && Civitai.AusAdresse(t) is { } adr)
+        string t = search.Text.Trim();
+        if (!additional && Civitai.FromUrl(t) is { } adr)
         {
-            await ZeigenAsync(adr.Modell, adr.Version);
+            await ShowAsync(adr.Model, adr.Version);
             return;
         }
-        suchCts?.Cancel();
-        suchCts = new CancellationTokenSource();
-        CancellationToken ct = suchCts.Token;
-        if (!weitere) { ergebnisse.Items.Clear(); weiter = null; }
-        Melden("suche auf Civitai …", Farben.Gelb);
+        searchCts?.Cancel();
+        searchCts = new CancellationTokenSource();
+        CancellationToken ct = searchCts.Token;
+        if (!additional) { results.Items.Clear(); nextCursor = null; }
+        Report("suche auf Civitai …", ThemeColors.Yellow);
         try
         {
-            var fam = familie.SelectedIndex <= 0 ? familien : new List<string> { (string)familie.SelectedItem! };
-            string sort = sortierung.SelectedIndex switch { 1 => "Highest Rated", 2 => "Newest", _ => "Most Downloaded" };
-            var (liste, naechste) = await Civitai.SuchenAsync(t, Civitai.Kategorien[art.SelectedIndex].Tag, fam, sort, nsfw.Checked, weitere ? weiter : null, ct);
+            var fam = family.SelectedIndex <= 0 ? families : new List<string> { (string)family.SelectedItem! };
+            string sort = sorting.SelectedIndex switch { 1 => "Highest Rated", 2 => "Newest", _ => "Most Downloaded" };
+            var (list, next) = await Civitai.SearchAsync(t, Civitai.Categories[kind.SelectedIndex].Tag, fam, sort, nsfw.Checked, additional ? nextCursor : null, ct);
             if (ct.IsCancellationRequested) return;
-            weiter = naechste;
-            foreach (CvModell m in liste.Where(m => m.Versionen.Any(v => v.Familie != null && familien.Contains(v.Familie))))
-                ergebnisse.Items.Add(m);
-            mehr.Enabled = weiter != null;
-            Melden(ergebnisse.Items.Count == 0 ? "Nichts gefunden." : $"{ergebnisse.Items.Count} LoRAs – eins auswählen.", Farben.Gedimmt);
-            if (!weitere && ergebnisse.Items.Count > 0) ergebnisse.SelectedIndex = 0;
+            nextCursor = next;
+            foreach (CivitaiModel m in list.Where(m => m.Versions.Any(v => v.Family != null && families.Contains(v.Family))))
+                results.Items.Add(m);
+            more.Enabled = nextCursor != null;
+            Report(results.Items.Count == 0 ? "Nichts gefunden." : $"{results.Items.Count} LoRAs – eins auswählen.", ThemeColors.Dimmed);
+            if (!additional && results.Items.Count > 0) results.SelectedIndex = 0;
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { Melden("Suche fehlgeschlagen: " + ex.Message, Farben.Rot); }
+        catch (Exception ex) { Report("Suche fehlgeschlagen: " + ex.Message, ThemeColors.Red); }
     }
 
-    private void ErgebnisZeichnen(object? sender, DrawItemEventArgs e)
+    private void DrawResult(object? sender, DrawItemEventArgs e)
     {
-        if (e.Index < 0 || ergebnisse.Items[e.Index] is not CvModell m) return;
+        if (e.Index < 0 || results.Items[e.Index] is not CivitaiModel m) return;
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
-        using (var hg = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Farben.AkzentDunkel : Farben.Flaeche)) g.FillRectangle(hg, r);
-        using var fett = new Font(Font, FontStyle.Bold);
-        using var klein = new Font(Font.FontFamily, Font.Size * 0.88f);
+        using (var hg = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        using var bold = new Font(Font, FontStyle.Bold);
+        using var small = new Font(Font.FontFamily, Font.Size * 0.88f);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        TextRenderer.DrawText(g, m.Name, fett, new Rectangle(r.X + S(10), r.Y + S(6), r.Width - S(20), S(22)), Farben.Text, tf);
-        var fams = m.Versionen.Select(v => v.Familie).OfType<string>().Where(familien.Contains).Distinct();
-        string z2 = $"{string.Join(", ", fams)}  ·  ↓ {HuggingFace.Zahl(m.Downloads)}  ·  👍 {HuggingFace.Zahl(m.Daumen)}" + (m.Nsfw ? "  ·  NSFW" : "");
-        TextRenderer.DrawText(g, z2, klein, new Rectangle(r.X + S(10), r.Y + S(27), r.Width - S(20), S(20)), Farben.Gedimmt, tf);
+        TextRenderer.DrawText(g, m.Name, bold, new Rectangle(r.X + S(10), r.Y + S(6), r.Width - S(20), S(22)), ThemeColors.Text, tf);
+        var fams = m.Versions.Select(v => v.Family).OfType<string>().Where(families.Contains).Distinct();
+        string z2 = $"{string.Join(", ", fams)}  ·  ↓ {HuggingFace.Number(m.Downloads)}  ·  👍 {HuggingFace.Number(m.Thumb)}" + (m.Nsfw ? "  ·  NSFW" : "");
+        TextRenderer.DrawText(g, z2, small, new Rectangle(r.X + S(10), r.Y + S(27), r.Width - S(20), S(20)), ThemeColors.Dimmed, tf);
     }
 
     // ------------------------------------------------------------------ Details
 
-    private async Task ZeigenAsync(long id, long? version)
+    private async Task ShowAsync(long id, long? version)
     {
-        suchCts?.Cancel();
-        suchCts = new CancellationTokenSource();
-        CancellationToken ct = suchCts.Token;
-        Melden("lese Modell …", Farben.Gelb);
+        searchCts?.Cancel();
+        searchCts = new CancellationTokenSource();
+        CancellationToken ct = searchCts.Token;
+        Report("lese Modell …", ThemeColors.Yellow);
         try
         {
-            CvModell m = await Civitai.ModellAsync(id, ct);
+            CivitaiModel m = await Civitai.ModelAsync(id, ct);
             if (ct.IsCancellationRequested) return;
-            modell = m;
-            titel.Text = m.Name;
-            info.Text = $"{m.Typ}  ·  von {m.Ersteller}  ·  ↓ {HuggingFace.Zahl(m.Downloads)}  ·  👍 {HuggingFace.Zahl(m.Daumen)}" + (m.Tags.Count > 0 ? "  ·  " + string.Join(", ", m.Tags.Take(8)) : "");
-            seite.Text = "Auf Civitai öffnen: " + m.Seite;
-            seite.Tag = version is long v0 ? $"{m.Seite}?modelVersionId={v0}" : m.Seite;
-            beschreibung.Text = m.Beschreibung.Replace("\n", "\r\n");
+            model = m;
+            title.Text = m.Name;
+            info.Text = $"{m.NodeType}  ·  von {m.Creator}  ·  ↓ {HuggingFace.Number(m.Downloads)}  ·  👍 {HuggingFace.Number(m.Thumb)}" + (m.Tags.Count > 0 ? "  ·  " + string.Join(", ", m.Tags.Take(8)) : "");
+            page.Text = "Auf Civitai öffnen: " + m.Page;
+            page.Tag = version is long v0 ? $"{m.Page}?modelVersionId={v0}" : m.Page;
+            description.Text = m.Description.Replace("\n", "\r\n");
 
-            setztHaken = true;
-            versionen.Items.Clear();
-            var gewaehlt = new HashSet<string>();
-            foreach (CvVersion v in m.Versionen)
+            settingCheck = true;
+            versions.Items.Clear();
+            var selected = new HashSet<string>();
+            foreach (CivitaiVersion v in m.Versions)
             {
-                bool passt = v.Familie != null && familien.Contains(v.Familie) && v.Datei != null;
-                int i = versionen.Items.Add(new VersionEintrag(v, passt));
+                bool fits = v.Family != null && families.Contains(v.Family) && v.FileName != null;
+                int i = versions.Items.Add(new VersionEntry(v, fits));
                 // Vorauswahl: die gewünschte Version, sonst die neueste je Familie
-                bool haken = passt && (version is long vid ? v.Id == vid : gewaehlt.Add(v.Familie!));
-                if (version is long && haken) gewaehlt.Add(v.Familie!);
-                versionen.SetItemChecked(i, haken);
+                bool check = fits && (version is long vid ? v.Id == vid : selected.Add(v.Family!));
+                if (version is long && check) selected.Add(v.Family!);
+                versions.SetItemChecked(i, check);
             }
-            if (version is long && gewaehlt.Count == 0)   // gewünschte Version passt nicht zu den eigenen Familien
-                Melden("Diese Version gehört zu keiner deiner Modell-Familien.", Farben.Rot);
-            setztHaken = false;
-            if (versionen.Items.Count > 0) versionen.SelectedIndex = Enumerable.Range(0, versionen.Items.Count).FirstOrDefault(versionen.GetItemChecked);
+            if (version is long && selected.Count == 0)   // gewünschte Version passt nicht zu den eigenen Familien
+                Report("Diese Version gehört zu keiner deiner Modell-Familien.", ThemeColors.Red);
+            settingCheck = false;
+            if (versions.Items.Count > 0) versions.SelectedIndex = Enumerable.Range(0, versions.Items.Count).FirstOrDefault(versions.GetItemChecked);
 
-            string vorschlagArt = Civitai.ArtAusTags(m.Tags);
-            anlegenAls.SelectedIndex = vorschlagArt == "character" ? 0
-                : Math.Max(0, anlegenAls.Items.IndexOf("Extra: " + (Civitai.Kategorien.FirstOrDefault(k => k.Art == vorschlagArt).Anzeige ?? "Sonstiges")));
-            name.Text = Civitai.Kurzname(m.Name);
-            KnopfPruefen();
-            if (version is null || gewaehlt.Count > 0) Melden("Versionen für deine Familien sind vorausgewählt. Name = so heißt das Extra im Chat.", Farben.Gedimmt);
-            await BildAsync(ct);
+            string suggestedKind = Civitai.KindFromTags(m.Tags);
+            createAs.SelectedIndex = suggestedKind == "character" ? 0
+                : Math.Max(0, createAs.Items.IndexOf("Extra: " + (Civitai.Categories.FirstOrDefault(k => k.Kind == suggestedKind).Label ?? "Sonstiges")));
+            name.Text = Civitai.ShortName(m.Name);
+            CheckButton();
+            if (version is null || selected.Count > 0) Report("Versionen für deine Familien sind vorausgewählt. Name = so heißt das Extra im Chat.", ThemeColors.Dimmed);
+            await ImageAsync(ct);
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { Melden(ex.Message, Farben.Rot); }
+        catch (Exception ex) { Report(ex.Message, ThemeColors.Red); }
     }
 
-    private async Task BildAsync(CancellationToken ct)
+    private async Task ImageAsync(CancellationToken ct)
     {
-        bild.Image?.Dispose();
-        bild.Image = null;
-        var v = versionen.SelectedItem as VersionEintrag ?? versionen.Items.OfType<VersionEintrag>().FirstOrDefault();
-        string? url = v?.V.Bilder.Where(b => nsfw.Checked || b.NsfwStufe <= 1).Select(b => b.Url).FirstOrDefault();
+        image.Image?.Dispose();
+        image.Image = null;
+        var v = versions.SelectedItem as VersionEntry ?? versions.Items.OfType<VersionEntry>().FirstOrDefault();
+        string? url = v?.V.Images.Where(b => nsfw.Checked || b.NsfwLevel <= 1).Select(b => b.Url).FirstOrDefault();
         if (url == null) return;
-        Image? b = await Civitai.VorschauAsync(url, ct);
-        if (!ct.IsCancellationRequested && !IsDisposed) bild.Image = b; else b?.Dispose();
+        Image? b = await Civitai.PreviewAsync(url, ct);
+        if (!ct.IsCancellationRequested && !IsDisposed) image.Image = b; else b?.Dispose();
     }
 
-    private sealed class VersionEintrag
+    private sealed class VersionEntry
     {
-        public CvVersion V { get; }
-        public bool Passt { get; }
-        public VersionEintrag(CvVersion v, bool passt) { V = v; Passt = passt; }
+        public CivitaiVersion V { get; }
+        public bool Fits { get; }
+        public VersionEntry(CivitaiVersion v, bool fits) { V = v; Fits = fits; }
         public override string ToString() =>
-            $"{V.Familie ?? V.BaseModel}  –  {V.Name}" + (V.Datei is CvDatei d ? $"  ({d.Groesse / 1048576.0:0} MB)" : "") +
-            (Passt ? "" : "   – passt zu keinem deiner Rezepte") + (V.Datum is DateTime t ? $"  ·  {t:dd.MM.yyyy}" : "");
+            $"{V.Family ?? V.BaseModel}  –  {V.Name}" + (V.FileName is CivitaiFile d ? $"  ({d.Size / 1048576.0:0} MB)" : "") +
+            (Fits ? "" : "   – passt zu keinem deiner Rezepte") + (V.Date is DateTime t ? $"  ·  {t:dd.MM.yyyy}" : "");
     }
 
     /// <summary>Je Familie nur eine Version; nicht passende Versionen lassen sich nicht anhaken.</summary>
-    private void VersionGehakt(object? sender, ItemCheckEventArgs e)
+    private void VersionTicked(object? sender, ItemCheckEventArgs e)
     {
-        if (setztHaken || versionen.Items[e.Index] is not VersionEintrag v) return;
-        if (e.NewValue == CheckState.Checked && !v.Passt) { e.NewValue = CheckState.Unchecked; return; }
+        if (settingCheck || versions.Items[e.Index] is not VersionEntry v) return;
+        if (e.NewValue == CheckState.Checked && !v.Fits) { e.NewValue = CheckState.Unchecked; return; }
         if (e.NewValue == CheckState.Checked)
         {
-            setztHaken = true;
-            for (int i = 0; i < versionen.Items.Count; i++)
-                if (i != e.Index && versionen.Items[i] is VersionEintrag o && o.V.Familie == v.V.Familie) versionen.SetItemChecked(i, false);
-            setztHaken = false;
+            settingCheck = true;
+            for (int i = 0; i < versions.Items.Count; i++)
+                if (i != e.Index && versions.Items[i] is VersionEntry o && o.V.Family == v.V.Family) versions.SetItemChecked(i, false);
+            settingCheck = false;
         }
-        BeginInvoke(KnopfPruefen);
+        BeginInvoke(CheckButton);
     }
 
-    private void TriggerZeigen()
+    private void ShowTrigger()
     {
-        if (versionen.SelectedItem is VersionEintrag v)
+        if (versions.SelectedItem is VersionEntry v)
         {
             triggerText.Text = v.V.Trigger.Count > 0 ? "Auslöser: " + string.Join(", ", v.V.Trigger) : "Keine Auslösewörter angegeben (wirkt meist auch so).";
-            if (suchCts != null) _ = BildAsync(suchCts.Token);
+            if (searchCts != null) _ = ImageAsync(searchCts.Token);
         }
     }
 
-    private void KnopfPruefen() => laden.Enabled = modell != null && ladeCts == null && versionen.CheckedItems.Count > 0;
+    private void CheckButton() => load.Enabled = model != null && loadCts == null && versions.CheckedItems.Count > 0;
 
     // ------------------------------------------------------------------ Laden
 
-    private async Task LadenAsync()
+    private async Task LoadAsync()
     {
-        if (modell == null) return;
-        var gewaehlt = versionen.CheckedItems.OfType<VersionEintrag>().Select(v => v.V).ToList();
-        string n = Civitai.Kurzname(name.Text);
-        if (gewaehlt.Count == 0 || n.Length == 0) return;
-        string? artName = anlegenAls.SelectedIndex == 0 ? "character"
-            : Civitai.Kategorien.FirstOrDefault(k => "Extra: " + k.Anzeige == (string?)anlegenAls.SelectedItem).Art is { Length: > 0 } a ? a : "other";
-        ladeCts = new CancellationTokenSource();
-        laden.Enabled = false;
-        schliessen.Text = "Abbrechen";
-        balken.Visible = true;
-        var uhr = System.Diagnostics.Stopwatch.StartNew();
-        var fortschritt = new Progress<(string Text, long Gelesen, long Gesamt)>(x =>
+        if (model == null) return;
+        var selected = versions.CheckedItems.OfType<VersionEntry>().Select(v => v.V).ToList();
+        string n = Civitai.ShortName(name.Text);
+        if (selected.Count == 0 || n.Length == 0) return;
+        string? kindName = createAs.SelectedIndex == 0 ? "character"
+            : Civitai.Categories.FirstOrDefault(k => "Extra: " + k.Label == (string?)createAs.SelectedItem).Kind is { Length: > 0 } a ? a : "other";
+        loadCts = new CancellationTokenSource();
+        load.Enabled = false;
+        close.Text = "Abbrechen";
+        bar.Visible = true;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var progress = new Progress<(string Text, long Read, long Total)>(x =>
         {
-            if (x.Gesamt > 0) balken.Value = (int)Math.Clamp(1000 * x.Gelesen / x.Gesamt, 0, 1000);
-            Melden($"{x.Text}: {x.Gelesen / 1e6:0} / {x.Gesamt / 1e6:0} MB", Farben.Gelb);
+            if (x.Total > 0) bar.Value = (int)Math.Clamp(1000 * x.Read / x.Total, 0, 1000);
+            Report($"{x.Text}: {x.Read / 1e6:0} / {x.Total / 1e6:0} MB", ThemeColors.Yellow);
         });
-        schliessen.Click -= Abbrechen;
-        schliessen.Click += Abbrechen;
+        close.Click -= Cancel;
+        close.Click += Cancel;
         try
         {
-            Angelegt = await BildVerwaltung.AusCivitaiAnlegenAsync(modell, gewaehlt, artName, n, modelsOrdner, fortschritt, ladeCts.Token);
-            Melden($"„{n}“ angelegt ({string.Join(", ", gewaehlt.Select(v => v.Familie))}). Weitere suchen oder schließen.", Farben.Gruen);
+            CreatedPath = await ImageCatalog.CreateFromCivitaiAsync(model, selected, kindName, n, modelsFolder, progress, loadCts.Token);
+            Report($"„{n}“ angelegt ({string.Join(", ", selected.Select(v => v.Family))}). Weitere suchen oder schließen.", ThemeColors.Green);
         }
-        catch (OperationCanceledException) { Melden("Abgebrochen.", Farben.Rot); }
+        catch (OperationCanceledException) { Report("Abgebrochen.", ThemeColors.Red); }
         catch (Exception ex)
         {
-            Melden(ex.Message + (ex.Message.Contains("Anmeldung") ? "  →  Oben „API-Key …“: kostenlosen Civitai-Key eintragen, dann noch einmal laden." : ""), Farben.Rot);
+            Report(ex.Message + (ex.Message.Contains("Anmeldung") ? "  →  Oben „API-Key …“: kostenlosen Civitai-Key eintragen, dann noch einmal laden." : ""), ThemeColors.Red);
         }
         finally
         {
-            schliessen.Click -= Abbrechen;
-            ladeCts.Dispose();
-            ladeCts = null;
-            balken.Visible = false;
-            schliessen.Text = "Schließen";
-            KnopfPruefen();
+            close.Click -= Cancel;
+            loadCts.Dispose();
+            loadCts = null;
+            bar.Visible = false;
+            close.Text = "Schließen";
+            CheckButton();
         }
     }
 
-    private void Abbrechen(object? sender, EventArgs e) => ladeCts?.Cancel();
+    private void Cancel(object? sender, EventArgs e) => loadCts?.Cancel();
 
-    private void Melden(string text, Color farbe)
+    private void Report(string text, Color color)
     {
         status.Text = text;
-        status.ForeColor = farbe;
+        status.ForeColor = color;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (ladeCts != null) { ladeCts.Cancel(); e.Cancel = true; return; }
-        suchCts?.Cancel();
+        if (loadCts != null) { loadCts.Cancel(); e.Cancel = true; return; }
+        searchCts?.Cancel();
         base.OnFormClosing(e);
     }
 }
