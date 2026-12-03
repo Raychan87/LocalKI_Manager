@@ -22,6 +22,7 @@ internal static class Program
             return;
         }
 
+        Settings.KeyProtector = new DpapiKeyProtector();
         ApplicationConfiguration.Initialize();
         using var app = new TrayApp(trayOnly: args.Contains("--tray", StringComparer.OrdinalIgnoreCase));
         RegisteredWaitHandle wait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => app.ShowFromOutside(), null, Timeout.Infinite, false);

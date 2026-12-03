@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 rem Baut Local_KI_Translate.exe (eigenstaendig, ohne installierte .NET-Laufzeit lauffaehig)
-rem und legt sie direkt in den LokalKI-Ordner. Braucht einmalig das .NET 10 SDK und Internet (NuGet).
+rem und legt sie direkt in den LokalKI-Ordner (zwei Ebenen hoeher). Braucht einmalig das .NET 10 SDK und Internet (NuGet).
 rem Die exe laeuft auch allein (z. B. auf dem Notebook): die Einstellungen liegen in %APPDATA%\Local_KI_Translate.
 setlocal
 cd /d "%~dp0"
@@ -23,8 +23,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-copy /y "%~dp0bin\publish\Local_KI_Translate.exe" "%~dp0..\Local_KI_Translate.exe" >nul
+copy /y "%~dp0bin\publish\Local_KI_Translate.exe" "%~dp0..\..\Local_KI_Translate.exe" >nul
 echo.
-echo Fertig: %~dp0..\Local_KI_Translate.exe
-start "" "%~dp0..\Local_KI_Translate.exe"
+echo Fertig: %~dp0..\..\Local_KI_Translate.exe
+start "" "%~dp0..\..\Local_KI_Translate.exe"
 pause

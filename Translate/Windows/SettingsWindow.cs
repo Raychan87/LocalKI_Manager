@@ -275,7 +275,7 @@ internal sealed class SettingsWindow : Form
         ccEnabled.Checked = settings.CtrlCCEnabled;
         ccTime.Value = Math.Clamp(settings.CtrlCCWindowMs, 200, 1500);
         hotkeyEnabled.Checked = settings.HotkeyEnabled;
-        hotkey.Value = settings.Hotkey;
+        hotkey.Value = settings.HotkeyKeys;
         clickEnabled.Checked = settings.ClickEnabled;
         clickModifier.SelectedIndex = (int)settings.ClickModifier;
         clickButton.SelectedIndex = (int)settings.ClickButton;
@@ -355,7 +355,7 @@ internal sealed class SettingsWindow : Form
         settings.CtrlCCEnabled = ccEnabled.Checked;
         settings.CtrlCCWindowMs = (int)ccTime.Value;
         settings.HotkeyEnabled = hotkeyEnabled.Checked && hotkey.Value != Keys.None;
-        if (hotkey.Value != Keys.None) settings.Hotkey = hotkey.Value;
+        if (hotkey.Value != Keys.None) settings.HotkeyKeys = hotkey.Value;
         settings.ClickEnabled = clickEnabled.Checked;
         settings.ClickModifier = (ModifierKey)Math.Max(0, clickModifier.SelectedIndex);
         settings.ClickButton = (ClickButton)Math.Max(0, clickButton.SelectedIndex);
@@ -369,7 +369,7 @@ internal sealed class SettingsWindow : Form
         catch (Exception ex) { problems.Add("Autostart: " + ex.Message); }
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
         settings.NotifyChanged();   // Tray richtet die Auslöser neu ein und meldet ggf. ein belegtes Kürzel
-        if (settings.HotkeyEnabled && !Triggers.HotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.Hotkey)} ist schon belegt.");
+        if (settings.HotkeyEnabled && !Triggers.HotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.HotkeyKeys)} ist schon belegt.");
         status.Text = problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems);
         status.ForeColor = problems.Count == 0 ? Palette.Green : Palette.Yellow;
     }

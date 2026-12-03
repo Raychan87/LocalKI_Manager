@@ -208,7 +208,7 @@ internal sealed class TrayApp : ApplicationContext
     }
 
     /// <summary>
-    /// Local KI Translate starten (liegt neben dem Manager; bauen mit Translate\build.bat).
+    /// Local KI Translate starten (liegt neben dem Manager; bauen mit Translate\Windows\build.bat).
     /// Läuft er schon im Tray, holt der zweite Start nur sein Fenster nach vorn.
     /// </summary>
     private void OpenTranslate()

@@ -163,37 +163,3 @@ internal sealed class TextFrame : Panel
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 }
-
-/// <summary>Modellliste von llama-swap (gemeinsam für Hauptfenster, Einstellungen und Popup).</summary>
-internal static class ModelList
-{
-    public static List<ModelInfo> Items { get; private set; } = new();
-    public static string? Error { get; private set; }
-
-    public static event Action? Changed;
-
-    /// <summary>Liste holen. Fehlt das eingestellte Modell, wird das passende TranslateGemma gewählt.</summary>
-    public static async Task LoadAsync(LlmClient llm, Settings settings)
-    {
-        try
-        {
-            Items = await llm.ModelsAsync();
-            Error = null;
-            if (Items.Count > 0 && !Items.Any(m => m.Id == settings.Model)
-                && Items.FirstOrDefault(m => m.Id.Contains("translategemma", StringComparison.OrdinalIgnoreCase)) is ModelInfo tg)
-            {
-                settings.Model = tg.Id;
-                settings.Save();
-            }
-        }
-        catch (Exception ex)
-        {
-            Error = ex is HttpRequestException or TaskCanceledException
-                ? "llama-swap nicht erreichbar – läuft der Local KI Manager? Adresse prüfen."
-                : ex.Message;
-        }
-        Changed?.Invoke();
-    }
-
-    public static string DisplayName(string id) => Items.FirstOrDefault(m => m.Id == id)?.Name ?? id;
-}

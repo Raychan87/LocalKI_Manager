@@ -5,8 +5,9 @@ anderer Anbieter und ihre Lizenzen, je Programm.
 
 ## Local KI Translate
 
-Für die Rōmaji-Umschrift sind folgende
-Komponenten eingebunden (per NuGet beim Bauen, das Wörterbuch eingebettet in `Local_KI_Translate.exe`):
+Für die Rōmaji-Umschrift sind folgende Komponenten eingebunden (per NuGet beim Bauen, das Wörterbuch eingebettet in
+die Kern-Bibliothek `Local_KI_Translate.Core.dll` – unter Windows steckt sie in `Local_KI_Translate.exe`, unter Linux
+liegt sie in `/opt/local-ki-translate`):
 
 | Komponente | Zweck | Lizenz | Quelle |
 |---|---|---|---|
@@ -17,9 +18,26 @@ Komponenten eingebunden (per NuGet beim Bauen, das Wörterbuch eingebettet in `L
 ### LGPL-Hinweis zu LibNMeCab
 
 LibNMeCab wird unverändert als eigene Bibliothek genutzt. Der vollständige Quellcode von Local KI Translate liegt im
-Ordner `Translate\` dieses Repos; mit `Translate\build.bat` lässt sich die exe mit einer eigenen oder geänderten
-Version von LibNMeCab neu bauen (Paketversion in `Local_KI_Translate.csproj` ändern bzw. eigenes Paket einbinden).
+Ordner `Translate\` dieses Repos; mit `Translate\Windows\build.bat` (Windows) bzw. `Translate/Linux/build.sh` (Linux)
+lässt sich das Programm mit einer eigenen oder geänderten Version von LibNMeCab neu bauen (Paketversion in
+`Translate\Core\Local_KI_Translate.Core.csproj` ändern bzw. eigenes Paket einbinden). Unter Linux liegt LibNMeCab
+als eigene Datei `LibNMeCab.dll` in `/opt/local-ki-translate` und lässt sich dort auch direkt austauschen.
 Den Quellcode von LibNMeCab gibt es unter https://github.com/komutan/NMeCab.
+
+### Oberfläche der Linux-Fassung
+
+Nur in der Linux-Fassung (`Translate/Linux`, Paket `local-ki-translate`) eingebunden, per NuGet beim Bauen:
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **Avalonia** 12.2.1 (mit Avalonia.Desktop, .Themes.Fluent, .X11, .FreeDesktop, .Skia, .HarfBuzz u. a.) | Fenster, Bedienelemente, Tray | MIT, © The AvaloniaUI Project | https://github.com/AvaloniaUI/Avalonia |
+| **SkiaSharp** 3.119 mit **Skia** | Zeichnen | MIT, © Microsoft (SkiaSharp); BSD-3-Clause, © Google (Skia) | https://github.com/mono/SkiaSharp |
+| **HarfBuzzSharp** 8.3 mit **HarfBuzz** | Textsatz (z. B. Japanisch) | MIT, © Microsoft (HarfBuzzSharp); „Old MIT“, © HarfBuzz-Autoren (HarfBuzz) | https://github.com/mono/SkiaSharp |
+| **Tmds.DBus.Protocol** 0.94 | D-Bus (Tray-Symbol) | MIT, © Tom Deseyn | https://github.com/tmds/Tmds.DBus |
+| **MicroCom.Runtime** 0.11 | Hilfsbibliothek von Avalonia | MIT | https://github.com/kekekeks/MicroCom |
+
+Beim Bauen bringt Avalonia das Paket Avalonia.BuildServices mit, das anonyme Nutzungsdaten an Avalonia senden würde;
+`build.sh` schaltet das mit `AVALONIA_TELEMETRY_OPTOUT=1` ab. Es wird nicht mit ausgeliefert.
 
 ### IPADIC
 

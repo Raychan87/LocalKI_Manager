@@ -1,8 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Local KI Translate: Übersetzer für den Local KI Manager (llama-swap), auch übers Netz (Notebook).
-       Tray-Programm mit Hauptfenster; später Popup am Mauszeiger, OCR und Dokumente (siehe docs\todo\translate.md).
-       Bauen: build.bat (legt Local_KI_Translate.exe in den LokalKI-Ordner, eine Ebene höher). -->
+  <!-- Local KI Translate für Windows: Übersetzer für den Local KI Manager (llama-swap), auch übers Netz (Notebook).
+       Tray-Programm mit Hauptfenster, Popup am Mauszeiger; später OCR und Dokumente (siehe docs\todo\translate.md).
+       Gemeinsamer Kern: ..\Core (auch für die Linux-Fassung in ..\Linux).
+       Bauen: build.bat (legt Local_KI_Translate.exe in den LokalKI-Ordner, zwei Ebenen höher). -->
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -14,7 +15,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Translate</AssemblyName>
     <RootNamespace>Local_KI_Translate</RootNamespace>
-    <ApplicationIcon>..\Manager\LokalKI.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\Manager\LokalKI.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <Version>1.0.0</Version>
@@ -23,14 +24,8 @@
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
   </PropertyGroup>
 
-  <!-- Rōmaji: Kawazu (MIT) mit NMeCab und IPADIC-Wörterbuch (Lizenzen: docs\third-party.md).
-       Das Wörterbuch wird in die exe eingebettet und beim ersten Rōmaji-Aufruf nach
-       %LOCALAPPDATA%\Local_KI_Translate\IpaDic entpackt – nichts muss installiert werden. -->
   <ItemGroup>
-    <PackageReference Include="Kawazu" Version="1.1.4" ExcludeAssets="contentFiles" />
-  </ItemGroup>
-  <ItemGroup>
-    <EmbeddedResource Include="$(NuGetPackageRoot)kawazu\1.1.4\content\*.*" LogicalName="IpaDic/%(Filename)%(Extension)" Visible="false" />
+    <ProjectReference Include="..\Core\Local_KI_Translate.Core.csproj" />
   </ItemGroup>
 
 </Project>

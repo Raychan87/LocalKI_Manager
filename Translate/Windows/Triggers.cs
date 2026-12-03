@@ -67,13 +67,14 @@ internal sealed class Triggers : NativeWindow, IDisposable
 
         if (hotkeyActive) { Native.UnregisterHotKey(Handle, HotkeyId); hotkeyActive = false; }
         HotkeyOk = true;
-        if (s.HotkeyEnabled && (s.Hotkey & Keys.KeyCode) != Keys.None)
+        Keys hotkey = s.HotkeyKeys;
+        if (s.HotkeyEnabled && (hotkey & Keys.KeyCode) != Keys.None)
         {
             uint mods = Native.MOD_NOREPEAT;
-            if (s.Hotkey.HasFlag(Keys.Control)) mods |= Native.MOD_CONTROL;
-            if (s.Hotkey.HasFlag(Keys.Alt)) mods |= Native.MOD_ALT;
-            if (s.Hotkey.HasFlag(Keys.Shift)) mods |= Native.MOD_SHIFT;
-            hotkeyActive = Native.RegisterHotKey(Handle, HotkeyId, mods, (uint)(s.Hotkey & Keys.KeyCode));
+            if (hotkey.HasFlag(Keys.Control)) mods |= Native.MOD_CONTROL;
+            if (hotkey.HasFlag(Keys.Alt)) mods |= Native.MOD_ALT;
+            if (hotkey.HasFlag(Keys.Shift)) mods |= Native.MOD_SHIFT;
+            hotkeyActive = Native.RegisterHotKey(Handle, HotkeyId, mods, (uint)(hotkey & Keys.KeyCode));
             HotkeyOk = hotkeyActive;
         }
     }

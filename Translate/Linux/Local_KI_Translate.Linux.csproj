@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Local KI Translate für Linux (Ubuntu/Debian, X11 und Wayland): Avalonia-Oberfläche auf dem gemeinsamen Kern ..\Core.
+       Stufe 1: Hauptfenster, Einstellungen, Tray, Übersetzen, Rōmaji, Hell/Dunkel (siehe docs\todo\linux.md).
+       Bauen und Paket (.deb): build.sh auf einem Linux-Rechner. -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Local_KI_Translate.Linux</AssemblyName>
+    <RootNamespace>Local_KI_Translate</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Local KI Translate</Product>
+    <AssemblyTitle>Local KI Translate</AssemblyTitle>
+    <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Core\Local_KI_Translate.Core.csproj" />
+  </ItemGroup>
+
+  <!-- Avalonia (MIT, Lizenzen: docs\third-party.md) -->
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
+
+</Project>

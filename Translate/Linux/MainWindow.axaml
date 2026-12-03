@@ -1,0 +1,48 @@
+<!-- Hauptfenster: links Eingabe, rechts Übersetzung (live gestreamt); Aufbau wie unter Windows. -->
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Local_KI_Translate.MainWindow"
+        Title="Local KI Translate"
+        Icon="/Assets/local-ki-translate.png"
+        Width="1000" Height="620" MinWidth="780" MinHeight="460"
+        WindowStartupLocation="CenterScreen">
+
+  <Grid Margin="16,12,16,16" ColumnDefinitions="*,52,*" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+
+    <!-- Kopf: Titel links, „Einstellungen“ rechts -->
+    <TextBlock Grid.ColumnSpan="3" Text="Local KI Translate" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
+    <Button x:Name="settingsButton" Grid.Column="2" HorizontalAlignment="Right" Content="Einstellungen" />
+
+    <!-- Sprachzeile: Auswahlfelder bündig mit den Textfeldern, Tausch-Knopf in der Mitte -->
+    <DockPanel Grid.Row="1">
+      <ComboBox x:Name="sourceBox" Width="220" VerticalAlignment="Center" />
+      <TextBlock x:Name="detectedLabel" Classes="dimmed" Margin="8,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+    </DockPanel>
+    <Button x:Name="swapButton" Grid.Row="1" Grid.Column="1" Content="⇄" FontSize="16" Padding="0" Width="36"
+            HorizontalAlignment="Center" HorizontalContentAlignment="Center" ToolTip.Tip="Quell- und Zielsprache tauschen" />
+    <DockPanel Grid.Row="1" Grid.Column="2">
+      <ComboBox x:Name="targetBox" Width="220" VerticalAlignment="Center" />
+      <TextBlock x:Name="modelLabel" Classes="dimmed" Margin="8,0,0,0" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+    </DockPanel>
+
+    <!-- Textfelder -->
+    <TextBox x:Name="inputBox" Grid.Row="2" Classes="text"
+             PlaceholderText="Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)" />
+    <Grid Grid.Row="2" Grid.Column="2" RowDefinitions="*,Auto,Auto">
+      <TextBox x:Name="outputBox" Classes="text" IsReadOnly="True" />
+      <TextBlock x:Name="kanjiTitle" Grid.Row="1" Classes="dimmed" Text="Japanisch (Kanji)" Margin="0,6,0,4" />
+      <TextBox x:Name="kanjiBox" Grid.Row="2" Classes="text" IsReadOnly="True" Height="110" />
+    </Grid>
+
+    <!-- Knopfzeile -->
+    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+      <Button x:Name="translateButton" Classes="accent" Content="Übersetzen" />
+      <Button x:Name="cancelButton" Content="Abbrechen" IsEnabled="False" />
+      <Button x:Name="clearButton" Content="Leeren" />
+    </StackPanel>
+    <DockPanel Grid.Row="3" Grid.Column="2">
+      <Button x:Name="copyButton" DockPanel.Dock="Right" Content="Kopieren" Margin="8,0,0,0" />
+      <TextBlock x:Name="statusLabel" Classes="dimmed" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+    </DockPanel>
+  </Grid>
+</Window>

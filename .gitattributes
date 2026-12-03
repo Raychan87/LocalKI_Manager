@@ -1,0 +1,3 @@
+# Linux-Dateien immer mit LF-Zeilenenden (auch beim Auschecken unter Windows), sonst laufen die Skripte nicht
+*.sh      text eol=lf
+*.desktop text eol=lf

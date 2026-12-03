@@ -1,0 +1,80 @@
+<!-- Farben und Stile für Hell und Dunkel (Lila als Akzent wie im Local KI Manager).
+     Eigene Farben: LkSurface, LkBorder, LkDimmed, LkAccent, LkRed, LkYellow, LkGreen. -->
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Local_KI_Translate.App"
+             RequestedThemeVariant="Default">
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="LkSurface" Color="#26232E" />
+          <SolidColorBrush x:Key="LkBorder" Color="#3A3545" />
+          <SolidColorBrush x:Key="LkDimmed" Color="#9A95A6" />
+          <SolidColorBrush x:Key="LkAccent" Color="#A66BFF" />
+          <SolidColorBrush x:Key="LkRed" Color="#E5534B" />
+          <SolidColorBrush x:Key="LkYellow" Color="#E8C13E" />
+          <SolidColorBrush x:Key="LkGreen" Color="#3FC380" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="LkSurface" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="LkBorder" Color="#D6D2DE" />
+          <SolidColorBrush x:Key="LkDimmed" Color="#6B6577" />
+          <SolidColorBrush x:Key="LkAccent" Color="#7B3FE4" />
+          <SolidColorBrush x:Key="LkRed" Color="#C62F28" />
+          <SolidColorBrush x:Key="LkYellow" Color="#8A6100" />
+          <SolidColorBrush x:Key="LkGreen" Color="#1E8A4C" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#A66BFF" RegionColor="#1C1A22" BaseHigh="#E8E6ED" />
+        <ColorPaletteResources x:Key="Light" Accent="#7B3FE4" RegionColor="#F7F6FA" BaseHigh="#1E1B24" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
+
+    <!-- Beschriftungen und Statuszeilen: Farbe über eine Klasse -->
+    <Style Selector="TextBlock.dimmed">
+      <Setter Property="Foreground" Value="{DynamicResource LkDimmed}" />
+    </Style>
+    <Style Selector="TextBlock.red">
+      <Setter Property="Foreground" Value="{DynamicResource LkRed}" />
+    </Style>
+    <Style Selector="TextBlock.yellow">
+      <Setter Property="Foreground" Value="{DynamicResource LkYellow}" />
+    </Style>
+    <Style Selector="TextBlock.green">
+      <Setter Property="Foreground" Value="{DynamicResource LkGreen}" />
+    </Style>
+    <Style Selector="TextBlock.section">
+      <Setter Property="Foreground" Value="{DynamicResource LkAccent}" />
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.hint">
+      <Setter Property="Foreground" Value="{DynamicResource LkDimmed}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <!-- Bedienelemente einer Zeile gleich hoch, Text senkrecht mittig -->
+    <Style Selector="Button">
+      <Setter Property="MinHeight" Value="32" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Padding" Value="14,4" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="MinHeight" Value="32" />
+    </Style>
+    <Style Selector="TextBox.text">
+      <Setter Property="AcceptsReturn" Value="True" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="FontSize" Value="15" />
+    </Style>
+  </Application.Styles>
+
+</Application>

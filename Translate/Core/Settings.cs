@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -20,9 +18,22 @@ internal enum ModifierKey { Alt, Ctrl, Shift }
 
 internal enum ClickButton { Right, Middle }
 
+/// <summary>Design: wie das System, hell oder dunkel (bisher nur unter Linux umgesetzt).</summary>
+internal enum AppTheme { System, Light, Dark }
+
 /// <summary>
-/// Einstellungen in %APPDATA%\Local_KI_Translate\settings.json. Der API-Key liegt dort nur mit Windows-DPAPI
-/// verschlüsselt (lesbar nur für diesen Windows-Benutzer); ohne gespeicherten Key gilt LLAMA_SWAP_KEY.
+/// Schützt den API-Key in settings.json. Jedes Programm setzt seine Fassung in <see cref="Settings.KeyProtector"/>
+/// (Windows: DPAPI, lesbar nur für diesen Windows-Benutzer).
+/// </summary>
+internal interface IKeyProtector
+{
+    string Protect(string key);
+    string Unprotect(string stored);
+}
+
+/// <summary>
+/// Einstellungen in settings.json (Windows: %APPDATA%\Local_KI_Translate, Linux: ~/.config/Local_KI_Translate).
+/// Der API-Key liegt dort nur über <see cref="KeyProtector"/> geschützt; ohne gespeicherten Key gilt LLAMA_SWAP_KEY.
 /// </summary>
 internal sealed class Settings
 {
@@ -47,7 +58,8 @@ internal sealed class Settings
     public bool CtrlCCEnabled { get; set; } = true;
     public int CtrlCCWindowMs { get; set; } = 400;
     public bool HotkeyEnabled { get; set; }
-    public Keys Hotkey { get; set; } = Keys.Control | Keys.Shift | Keys.Oem1;   // Strg+Umschalt+Ü (deutsche Tastatur)
+    /// <summary>Kürzel als Text, unter Windows im Format von WinForms-Keys („Control, Shift, Oem1“).</summary>
+    public string Hotkey { get; set; } = "Oem1, Shift, Control";   // Strg+Umschalt+Ü (deutsche Tastatur)
     public bool ClickEnabled { get; set; } = true;
     public ModifierKey ClickModifier { get; set; } = ModifierKey.Alt;
     public ClickButton ClickButton { get; set; } = ClickButton.Right;
@@ -61,15 +73,19 @@ internal sealed class Settings
     public bool TrayHintShown { get; set; }
     public int WindowWidth { get; set; } = 1000;
     public int WindowHeight { get; set; } = 620;
+    public AppTheme Theme { get; set; } = AppTheme.System;
+
+    /// <summary>Schutz für den API-Key; vom Programm vor dem ersten Zugriff auf <see cref="Key"/> gesetzt.</summary>
+    public static IKeyProtector? KeyProtector { get; set; }
 
     [JsonIgnore]
     public string Key
     {
         get
         {
-            if (EncryptedKey != null)
+            if (EncryptedKey != null && KeyProtector != null)
             {
-                try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(EncryptedKey), null, DataProtectionScope.CurrentUser)); }
+                try { return KeyProtector.Unprotect(EncryptedKey); }
                 catch { }
             }
             return (Environment.GetEnvironmentVariable("LLAMA_SWAP_KEY")
@@ -78,7 +94,7 @@ internal sealed class Settings
         set
         {
             EncryptedKey = string.IsNullOrWhiteSpace(value) ? null
-                : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value.Trim()), null, DataProtectionScope.CurrentUser));
+                : (KeyProtector ?? throw new InvalidOperationException("Settings.KeyProtector fehlt")).Protect(value.Trim());
         }
     }
 
@@ -123,8 +139,21 @@ internal sealed class Settings
     {
         try
         {
-            Directory.CreateDirectory(Folder);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Options));
+            string json = JsonSerializer.Serialize(this, Options);
+            if (OperatingSystem.IsWindows())
+            {
+                Directory.CreateDirectory(Folder);
+                File.WriteAllText(FilePath, json);
+                return;
+            }
+            // Linux: Ordner und Datei nur für den eigenen Benutzer (der API-Key steht darin)
+            Directory.CreateDirectory(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            var options = new FileStreamOptions
+            {
+                Mode = FileMode.Create, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            };
+            using (var writer = new StreamWriter(FilePath, new System.Text.UTF8Encoding(false), options)) writer.Write(json);
+            File.SetUnixFileMode(FilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);   // falls die Datei schon da war
         }
         catch { }
     }

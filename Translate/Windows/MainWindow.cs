@@ -340,14 +340,3 @@ internal sealed class MainWindow : Form
 
     private static string NormalizeLineBreaks(string s) => s.Replace("\r\n", "\n").Replace("\n", "\r\n");
 }
-
-internal static class Errors
-{
-    public static string Describe(Exception ex) => ex switch
-    {
-        HttpRequestException => "llama-swap nicht erreichbar (läuft der Local KI Manager? Adresse in den Einstellungen).",
-        TaskCanceledException => "Zeitüberschreitung – llama-swap antwortet nicht.",
-        LlmException { Status: 404 } f => "Modell nicht gefunden (Einstellungen → Modell). " + f.Message,
-        _ => ex.Message,
-    };
-}
