@@ -1,14 +1,21 @@
 namespace Local_KI_Translate;
 
 /// <summary>
-/// Einstellungen als eigenes Fenster (nicht modal, mit Taskleisten-Eintrag). Aufbau als zweispaltige Tabelle:
-/// links Beschriftungen, rechts Eingaben – alles senkrecht mittig je Zeile, Hinweise brechen um statt hinauszuragen.
+/// Einstellungen als eigenes Fenster (nicht modal, mit Taskleisten-Eintrag). Oben eine Reiterleiste (wie im Manager-Fenster
+/// „Bilder &amp; Rezepte“), darunter je Reiter eine zweispaltige Tabelle: links Beschriftungen, rechts Eingaben – alles
+/// senkrecht mittig je Zeile, Hinweise brechen um statt hinauszuragen. Ein „Speichern“ unten gilt für alle Reiter.
 /// </summary>
 internal sealed class SettingsWindow : Form
 {
+    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Markierter Text", "Allgemein" };
+
     private readonly Settings settings;
     private readonly LlmClient llm;
-    private readonly TableLayoutPanel table;
+    private TableLayoutPanel table = null!;   // Tabelle der Seite, die gerade aufgebaut wird
+    private readonly List<TableLayoutPanel> tables = new();
+    private readonly List<Panel> pages = new();
+    private readonly List<Button> tabs = new();
+    private int activeTab;
     private readonly Panel content, bar;
     private readonly List<Label> hints = new();
     private readonly int h;
@@ -35,8 +42,8 @@ internal sealed class SettingsWindow : Form
         Font = Ui.BaseFont;
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
-        MinimumSize = new Size(S(640), S(480));
-        Size = new Size(S(760), S(820));
+        MinimumSize = new Size(S(600), S(420));
+        Size = new Size(S(700), S(560));
         HandleCreated += (_, _) => Dwm.DarkTitleBar(Handle);
 
         // Steuerelemente
@@ -74,7 +81,7 @@ internal sealed class SettingsWindow : Form
         server.Width = S(220);
         port.Width = S(90);
         key.Width = S(320);
-        model.Width = S(380);
+        model.Width = S(330);
         format.Width = S(320);
         primary.Width = secondary.Width = S(200);
         ccTime.Width = S(90);
@@ -88,21 +95,17 @@ internal sealed class SettingsWindow : Form
             b.Margin = new Padding(0, S(3), S(8), S(3));
         }
 
-        // Tabelle
-        table = new TableLayoutPanel
-        {
-            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2,
-            Padding = new Padding(S(20), S(4), S(20), S(16)),
-        };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(170)));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        // Seiten (eine je Reiter) im Inhaltsbereich; sichtbar ist immer nur eine
+        content = new Panel { Dock = DockStyle.Fill };
 
-        Section("Verbindung zum Local KI Manager");
-        Hint("Auf dem PC 127.0.0.1, auf dem Notebook die IP des PCs. Den Key kopierst du im Manager: Tray → „API-Key in die Zwischenablage“.");
+        NewPage();   // Verbindung
+        Hint("Verbindung zum Local KI Manager. Auf dem PC 127.0.0.1, auf dem Notebook die IP des PCs. " +
+             "Den Key kopierst du im Manager: Tray → „API-Key in die Zwischenablage“.");
         Field("Server", server, Caption("Port"), port);
         Field("API-Key", key, showKey);
         Field("", testButton, connection);
 
+        NewPage();   // Modell & Sprachen
         Section("Modell");
         Hint("Alle Modelle des Local KI Managers. Empfohlen: TranslateGemma (läuft auf der CPU, die Grafikkarte bleibt frei). " +
              "GPU-Modelle verdrängen Strata/ComfyUI. Läuft das Modell noch nicht, lädt llama-swap es beim ersten Übersetzen.");
@@ -116,23 +119,40 @@ internal sealed class SettingsWindow : Form
         Field("Hauptsprache", primary);
         Field("Zweitsprache", secondary);
 
-        Section("Markierten Text übersetzen (in allen Programmen)");
-        Hint("Text in einem beliebigen Programm markieren und einen der Auslöser benutzen – die Übersetzung erscheint am Mauszeiger.");
+        NewPage();   // Markierter Text
+        Hint("Markierten Text in allen Programmen übersetzen: Text in einem beliebigen Programm markieren und einen der " +
+             "Auslöser benutzen – die Übersetzung erscheint am Mauszeiger.");
         Field(ccEnabled, Caption("zweites C innerhalb von"), ccTime, Caption("ms"));
-        Field(hotkeyEnabled, hotkey, Caption("(ins Feld klicken und Kürzel drücken)"));
+        Field(hotkeyEnabled, hotkey, Caption("(hineinklicken, Kürzel drücken)"));
         Field(clickEnabled, clickModifier, Caption("+"), clickButton);
         Field("", joinLines);
         Field("Ausnahmen", exclusions);
         Hint("Programme, in denen kein Auslöser greift (exe-Namen, mit Komma getrennt). " +
              "Aus Programmen, die als Administrator laufen, kann Windows keinen Text holen.");
 
-        Section("Allgemein");
+        NewPage();   // Allgemein
         Field("", translateWhileTyping);
         Field("", autostart);
 
-        content = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
-        content.Controls.Add(table);
         content.Resize += (_, _) => WrapHints();
+
+        // Reiterleiste oben
+        var tabBar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, Height = h + S(12), ColumnCount = TabNames.Length, RowCount = 1,
+            Padding = new Padding(S(20), S(12), S(20), S(0)),
+        };
+        for (int i = 0; i < TabNames.Length; i++)
+        {
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / TabNames.Length));
+            var b = Ui.NewButton(TabNames[i]);
+            b.Dock = DockStyle.Fill;
+            b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == TabNames.Length - 1 ? 0 : S(3), 0);
+            int index = i;
+            b.Click += (_, _) => ShowTab(index);
+            tabs.Add(b);
+            tabBar.Controls.Add(b, i, 0);
+        }
 
         // Knopfleiste unten
         saveButton = Ui.NewButton("Speichern", primary: true);
@@ -144,7 +164,9 @@ internal sealed class SettingsWindow : Form
         bar.Paint += (_, e) => { using var p = new Pen(Palette.Border); e.Graphics.DrawLine(p, 0, 0, bar.Width, 0); };
 
         Controls.Add(content);
+        Controls.Add(tabBar);
         Controls.Add(bar);
+        ShowTab(0);
 
         // Ereignisse
         showKey.CheckedChanged += (_, _) => key.UseSystemPasswordChar = !showKey.Checked;
@@ -155,7 +177,16 @@ internal sealed class SettingsWindow : Form
         foreach (CheckBox c in new[] { ccEnabled, hotkeyEnabled, clickEnabled }) c.CheckedChanged += (_, _) => UpdateEnabled();
         saveButton.Click += (_, _) => Apply();
         closeButton.Click += (_, _) => Close();
-        KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && !hotkey.Focused) Close(); };
+        KeyDown += (_, e) =>
+        {
+            if (hotkey.Focused) return;
+            if (e.KeyCode == Keys.Escape) Close();
+            else if (e.KeyCode == Keys.Tab && e.Control)   // Strg+Tab / Strg+Umschalt+Tab: nächster / voriger Reiter
+            {
+                ShowTab((activeTab + (e.Shift ? pages.Count - 1 : 1)) % pages.Count);
+                e.Handled = true;
+            }
+        };
         ModelList.Changed += OnModelListChanged;
         FormClosed += (_, _) => ModelList.Changed -= OnModelListChanged;
 
@@ -171,6 +202,37 @@ internal sealed class SettingsWindow : Form
     private int S(int px) => Ui.S(this, px);
 
     // ================================================================ Aufbau
+
+    /// <summary>Neue Seite (für den nächsten Reiter) mit eigener Tabelle; Section/Hint/Field füllen ab jetzt diese.</summary>
+    private void NewPage()
+    {
+        table = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, ColumnCount = 2,
+            Padding = new Padding(S(20), S(8), S(20), S(16)),
+        };
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(170)));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var page = new Panel { Dock = DockStyle.Fill, AutoScroll = true, Visible = false };
+        page.Controls.Add(table);
+        tables.Add(table);
+        pages.Add(page);
+        content.Controls.Add(page);
+    }
+
+    private void ShowTab(int index)
+    {
+        activeTab = index;
+        for (int i = 0; i < pages.Count; i++)
+        {
+            bool active = i == index;
+            pages[i].Visible = active;
+            tabs[i].BackColor = active ? Palette.AccentDark : Palette.Surface;
+            tabs[i].FlatAppearance.BorderColor = active ? Palette.Accent : Palette.Border;
+            tabs[i].FlatAppearance.MouseOverBackColor = active ? Color.FromArgb(0x5A, 0x40, 0x8C) : Palette.Border;
+        }
+        WrapHints();
+    }
 
     private void Section(string text)
     {

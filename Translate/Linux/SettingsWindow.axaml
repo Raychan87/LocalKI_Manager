@@ -1,12 +1,22 @@
-<!-- Einstellungen als eigenes Fenster: links Beschriftungen, rechts Eingaben; Hinweise brechen um.
-     „Markierten Text übersetzen“ und Autostart folgen unter Linux in späteren Stufen (docs\todo\linux.md). -->
+<!-- Einstellungen als eigenes Fenster mit Reitern: je Reiter links Beschriftungen, rechts Eingaben; Hinweise brechen um.
+     Ein „Speichern“ unten gilt für alle Reiter. Der Reiter „Markierter Text“ und Autostart folgen unter Linux in
+     späteren Stufen (docs\todo\linux.md). -->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Local_KI_Translate.SettingsWindow"
         Title="Local KI Translate – Einstellungen"
         Icon="/Assets/local-ki-translate.png"
-        Width="760" Height="780" MinWidth="640" MinHeight="480"
+        Width="700" Height="560" MinWidth="600" MinHeight="420"
         WindowStartupLocation="CenterScreen">
+
+  <Window.Styles>
+    <!-- Reiterköpfe kleiner als im Fluent-Standard -->
+    <Style Selector="TabItem">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="Padding" Value="12,0" />
+    </Style>
+  </Window.Styles>
 
   <DockPanel>
     <!-- Knopfleiste unten -->
@@ -18,58 +28,72 @@
       </DockPanel>
     </Border>
 
-    <ScrollViewer>
-      <Grid Margin="20,4,20,16" ColumnDefinitions="170,*" RowSpacing="6"
-            RowDefinitions="Auto,Auto,Auto,Auto,Auto, Auto,Auto,Auto,Auto,Auto, Auto,Auto,Auto,Auto, Auto,Auto,Auto">
+    <TabControl Margin="12,8,12,0">
 
-        <!-- Verbindung -->
-        <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="section" Text="Verbindung zum Local KI Manager" Margin="0,8,0,0" />
-        <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="hint"
-                   Text="Auf dem eigenen Rechner 127.0.0.1, sonst die IP des Rechners mit dem Local KI Manager. Den Key kopierst du im Manager: Tray → „API-Key in die Zwischenablage“." />
-        <TextBlock Grid.Row="2" Text="Server" VerticalAlignment="Center" />
-        <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-          <TextBox x:Name="serverBox" Width="220" PlaceholderText="127.0.0.1 oder IP des PCs" VerticalContentAlignment="Center" />
-          <TextBlock Classes="dimmed" Text="Port" VerticalAlignment="Center" />
-          <NumericUpDown x:Name="portBox" Width="130" Minimum="1" Maximum="65535" Increment="1" FormatString="0" />
-        </StackPanel>
-        <TextBlock Grid.Row="3" Text="API-Key" VerticalAlignment="Center" />
-        <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-          <TextBox x:Name="keyBox" Width="320" PasswordChar="•" PlaceholderText="leer = Umgebungsvariable LLAMA_SWAP_KEY" VerticalContentAlignment="Center" />
-          <CheckBox x:Name="showKeyBox" Content="anzeigen" />
-        </StackPanel>
-        <DockPanel Grid.Row="4" Grid.Column="1">
-          <Button x:Name="testButton" Content="Verbindung testen" Margin="0,0,8,0" />
-          <TextBlock x:Name="connectionLabel" Classes="dimmed" VerticalAlignment="Center" TextWrapping="Wrap" />
-        </DockPanel>
+      <!-- Verbindung -->
+      <TabItem Header="Verbindung">
+        <ScrollViewer>
+          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="hint" Margin="0,0,0,4"
+                       Text="Verbindung zum Local KI Manager. Auf dem eigenen Rechner 127.0.0.1, sonst die IP des Rechners mit dem Local KI Manager. Den Key kopierst du im Manager: Tray → „API-Key in die Zwischenablage“." />
+            <TextBlock Grid.Row="1" Text="Server" VerticalAlignment="Center" />
+            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <TextBox x:Name="serverBox" Width="220" PlaceholderText="127.0.0.1 oder IP des PCs" VerticalContentAlignment="Center" />
+              <TextBlock Classes="dimmed" Text="Port" VerticalAlignment="Center" />
+              <NumericUpDown x:Name="portBox" Width="130" Minimum="1" Maximum="65535" Increment="1" FormatString="0" />
+            </StackPanel>
+            <TextBlock Grid.Row="2" Text="API-Key" VerticalAlignment="Center" />
+            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <TextBox x:Name="keyBox" Width="320" PasswordChar="•" PlaceholderText="leer = Umgebungsvariable LLAMA_SWAP_KEY" VerticalContentAlignment="Center" />
+              <CheckBox x:Name="showKeyBox" Content="anzeigen" />
+            </StackPanel>
+            <DockPanel Grid.Row="3" Grid.Column="1">
+              <Button x:Name="testButton" Content="Verbindung testen" Margin="0,0,8,0" />
+              <TextBlock x:Name="connectionLabel" Classes="dimmed" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
 
-        <!-- Modell -->
-        <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Classes="section" Text="Modell" Margin="0,18,0,0" />
-        <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Classes="hint"
-                   Text="Alle Modelle des Local KI Managers. Empfohlen: TranslateGemma (läuft auf der CPU, die Grafikkarte bleibt frei). GPU-Modelle verdrängen Strata/ComfyUI. Läuft das Modell noch nicht, lädt llama-swap es beim ersten Übersetzen." />
-        <TextBlock Grid.Row="7" Text="Modell" VerticalAlignment="Center" />
-        <StackPanel Grid.Row="7" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-          <ComboBox x:Name="modelBox" Width="380" IsEditable="True" />
-          <Button x:Name="reloadButton" Content="Liste neu laden" />
-        </StackPanel>
-        <TextBlock Grid.Row="8" Text="Prompt-Format" VerticalAlignment="Center" />
-        <ComboBox x:Name="formatBox" Grid.Row="8" Grid.Column="1" Width="320" />
-        <TextBlock x:Name="formatHint" Grid.Row="9" Grid.Column="1" Classes="hint" />
+      <!-- Modell & Sprachen -->
+      <TabItem Header="Modell &amp; Sprachen">
+        <ScrollViewer>
+          <Grid Margin="8,4,8,16" ColumnDefinitions="170,*" RowSpacing="6"
+                RowDefinitions="Auto,Auto,Auto,Auto,Auto, Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="section" Text="Modell" />
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Alle Modelle des Local KI Managers. Empfohlen: TranslateGemma (läuft auf der CPU, die Grafikkarte bleibt frei). GPU-Modelle verdrängen Strata/ComfyUI. Läuft das Modell noch nicht, lädt llama-swap es beim ersten Übersetzen." />
+            <TextBlock Grid.Row="2" Text="Modell" VerticalAlignment="Center" />
+            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <ComboBox x:Name="modelBox" Width="330" IsEditable="True" />
+              <Button x:Name="reloadButton" Content="Liste neu laden" />
+            </StackPanel>
+            <TextBlock Grid.Row="3" Text="Prompt-Format" VerticalAlignment="Center" />
+            <ComboBox x:Name="formatBox" Grid.Row="3" Grid.Column="1" Width="320" />
+            <TextBlock x:Name="formatHint" Grid.Row="4" Grid.Column="1" Classes="hint" />
 
-        <!-- Sprachen -->
-        <TextBlock Grid.Row="10" Grid.ColumnSpan="2" Classes="section" Text="Sprachen" Margin="0,18,0,0" />
-        <TextBlock Grid.Row="11" Grid.ColumnSpan="2" Classes="hint"
-                   Text="Ist der Text schon in der Zielsprache, wird in die jeweils andere dieser beiden übersetzt. Rōmaji: das Modell übersetzt ins Japanische, die Umschrift macht ein eingebautes Wörterbuch." />
-        <TextBlock Grid.Row="12" Text="Hauptsprache" VerticalAlignment="Center" />
-        <ComboBox x:Name="primaryBox" Grid.Row="12" Grid.Column="1" Width="200" />
-        <TextBlock Grid.Row="13" Text="Zweitsprache" VerticalAlignment="Center" />
-        <ComboBox x:Name="secondaryBox" Grid.Row="13" Grid.Column="1" Width="200" />
+            <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Classes="section" Text="Sprachen" Margin="0,18,0,0" />
+            <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Ist der Text schon in der Zielsprache, wird in die jeweils andere dieser beiden übersetzt. Rōmaji: das Modell übersetzt ins Japanische, die Umschrift macht ein eingebautes Wörterbuch." />
+            <TextBlock Grid.Row="7" Text="Hauptsprache" VerticalAlignment="Center" />
+            <ComboBox x:Name="primaryBox" Grid.Row="7" Grid.Column="1" Width="200" />
+            <TextBlock Grid.Row="8" Text="Zweitsprache" VerticalAlignment="Center" />
+            <ComboBox x:Name="secondaryBox" Grid.Row="8" Grid.Column="1" Width="200" />
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
 
-        <!-- Allgemein -->
-        <TextBlock Grid.Row="14" Grid.ColumnSpan="2" Classes="section" Text="Allgemein" Margin="0,18,0,0" />
-        <CheckBox x:Name="typingBox" Grid.Row="15" Grid.Column="1" Content="Im Fenster beim Tippen automatisch übersetzen" />
-        <TextBlock Grid.Row="16" Text="Design" VerticalAlignment="Center" />
-        <ComboBox x:Name="themeBox" Grid.Row="16" Grid.Column="1" Width="200" />
-      </Grid>
-    </ScrollViewer>
+      <!-- Allgemein -->
+      <TabItem Header="Allgemein">
+        <ScrollViewer>
+          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto">
+            <CheckBox x:Name="typingBox" Grid.Row="0" Grid.Column="1" Content="Im Fenster beim Tippen automatisch übersetzen" />
+            <TextBlock Grid.Row="1" Text="Design" VerticalAlignment="Center" />
+            <ComboBox x:Name="themeBox" Grid.Row="1" Grid.Column="1" Width="200" />
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
+
+    </TabControl>
   </DockPanel>
 </Window>
