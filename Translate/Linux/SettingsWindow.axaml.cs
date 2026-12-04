@@ -63,7 +63,7 @@ public partial class SettingsWindow : Window
 
         Fill();
         Opened += (_, _) => FitToContent();
-        Opened += async (_, _) => await TestConnectionAsync();
+        Opened += async (_, _) => await TestConnectionAsync(Providers.RecentAge);
     }
 
     /// <summary>Fensterhöhe an den höchsten Reiter anpassen, damit keiner eine Bildlaufleiste braucht (höchstens Bildschirmhöhe).</summary>
@@ -162,11 +162,12 @@ public partial class SettingsWindow : Window
         llm.Configure(settings.SwapBase, settings.Key);
     }
 
-    private async Task TestConnectionAsync()
+    /// <param name="providerMaxAge">Jüngere Abrufe externer Anbieter übernehmen (spart Anfragen); null = neu abrufen.</param>
+    private async Task TestConnectionAsync(TimeSpan? providerMaxAge = null)
     {
         ApplyConnection();
         SetLabel(connectionLabel, "Prüfe …", "dimmed");
-        await ModelList.LoadAsync(llm, settings);
+        await ModelList.LoadAsync(llm, settings, providerMaxAge);
     }
 
     private void Apply()
@@ -231,7 +232,7 @@ public partial class SettingsWindow : Window
         try { store.Save(); }
         catch (Exception ex) { SetLabel(statusLabel, "Anbieter nicht gespeichert: " + ex.Message, "red"); return; }
         SetLabel(statusLabel, $"Anbieter „{dialog.Result.Name}“ gespeichert.", "green");
-        await TestConnectionAsync();
+        await TestConnectionAsync(Providers.RecentAge);
     }
 
     /// <summary>Entfernen mit Rückfrage: der erste Klick fragt („Wirklich entfernen?“), der zweite entfernt.</summary>
@@ -249,7 +250,7 @@ public partial class SettingsWindow : Window
         try { store.Save(); }
         catch (Exception ex) { SetLabel(statusLabel, "Nicht gespeichert: " + ex.Message, "red"); return; }
         SetLabel(statusLabel, $"Anbieter „{item.Provider.Name}“ entfernt.", "green");
-        await TestConnectionAsync();
+        await TestConnectionAsync(Providers.RecentAge);
     }
 
     private static void SetLabel(TextBlock label, string text, string color)

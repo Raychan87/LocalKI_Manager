@@ -27,6 +27,31 @@ internal sealed class ModelSetting
     [JsonIgnore] public bool IsEmpty => Show == null && Vision == null && Context == null;
 }
 
+/// <summary>Ein Modell aus dem letzten Abruf, samt Erkennung.</summary>
+internal sealed class CachedModel
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool? Vision { get; set; }
+    public string VisionSource { get; set; } = "";
+    public int? Context { get; set; }
+    public string ContextSource { get; set; } = "";
+    public string? Type { get; set; }
+}
+
+/// <summary>
+/// Letzter erfolgreicher Abruf eines Anbieters: Adresse, welche Zusatzabfrage der Server kennt (dann wird nur diese
+/// gestellt), Zeitpunkt und Modelle. Ist der Anbieter gestört (z. B. 429), bleiben diese Modelle in der Auswahl.
+/// </summary>
+internal sealed class ProviderCache
+{
+    public string Url { get; set; } = "";
+    /// <summary>"litellm", "lmstudio", "llamacpp", "ollama" oder "none"; null = noch nicht ermittelt.</summary>
+    public string? Server { get; set; }
+    public DateTime Fetched { get; set; }
+    public List<CachedModel> Models { get; set; } = new();
+}
+
 /// <summary>Externer Anbieter mit OpenAI-kompatibler Schnittstelle (z. B. Blablador, OpenRouter, Ollama, LM Studio).</summary>
 internal sealed class Provider
 {
@@ -38,6 +63,8 @@ internal sealed class Provider
     public bool Enabled { get; set; } = true;
     /// <summary>Von Hand gesetzte Werte je Modell-ID.</summary>
     public Dictionary<string, ModelSetting> Models { get; set; } = new();
+    /// <summary>Letzter erfolgreicher Abruf (für Störungen beim Anbieter und um Anfragen zu sparen).</summary>
+    public ProviderCache? Cache { get; set; }
 
     /// <summary>API-Key im Klartext (gespeichert über den Schutz des Programms, wie der Key von llama-swap).</summary>
     [JsonIgnore]
@@ -126,8 +153,11 @@ internal sealed record ProviderModel(Provider Provider, string Id, string Name, 
     public string DisplayName => $"{Provider.Name} · {Name}";
 }
 
-/// <summary>Was beim Abruf der Modelle eines Anbieters herauskam.</summary>
-internal sealed record ProviderResult(Provider Provider, List<ProviderModel> Models, string? Error);
+/// <summary>
+/// Was beim Abruf der Modelle eines Anbieters herauskam. Bei einem Fehler mit gespeichertem letzten Stand: Error gesetzt,
+/// Models aus dem letzten Abruf, CachedFrom = dessen Zeitpunkt.
+/// </summary>
+internal sealed record ProviderResult(Provider Provider, List<ProviderModel> Models, string? Error, DateTime? CachedFrom = null);
 
 /// <summary>
 /// Externe Anbieter: Modelle abrufen und Fähigkeiten erkennen. Erkannt wird, was die Schnittstelle verrät – zuerst aus
@@ -177,11 +207,16 @@ internal static class Providers
     /// Alle aktiven Anbieter abrufen (gleichzeitig). Modelle, die ein Anbieter nicht mehr meldet, fallen aus der Liste des
     /// Nutzers; das und eine um „/v1“ ergänzte Adresse wird gespeichert.
     /// </summary>
-    public static async Task<List<ProviderResult>> LoadAllAsync(ProviderStore store, CancellationToken ct = default)
+    /// <summary>So lange gilt ein Abruf beim Öffnen der Einstellungen oder des Dialogs als aktuell (spart Anfragen).</summary>
+    public static readonly TimeSpan RecentAge = TimeSpan.FromMinutes(10);
+
+    /// <param name="maxAge">Ist der letzte Abruf jünger, wird er genommen statt neu abzurufen; null = immer neu.</param>
+    public static async Task<List<ProviderResult>> LoadAllAsync(ProviderStore store, TimeSpan? maxAge = null, CancellationToken ct = default)
     {
         List<string> urls = store.Providers.Select(p => p.Url).ToList();
-        List<ProviderResult> results = (await Task.WhenAll(store.Providers.Where(p => p.Enabled).Select(p => DetectAsync(p, ct)))).ToList();
-        bool changed = !store.Providers.Select(p => p.Url).SequenceEqual(urls);
+        List<DateTime?> fetched = store.Providers.Select(p => p.Cache?.Fetched).ToList();
+        List<ProviderResult> results = (await Task.WhenAll(store.Providers.Where(p => p.Enabled).Select(p => DetectAsync(p, maxAge, ct)))).ToList();
+        bool changed = !store.Providers.Select(p => p.Url).SequenceEqual(urls) || !store.Providers.Select(p => p.Cache?.Fetched).SequenceEqual(fetched);
         foreach (ProviderResult r in results) changed |= Prune(r);
         if (changed)
         {
@@ -209,21 +244,27 @@ internal static class Providers
     {
         if (!p.Enabled) return "aus";
         if (r == null) return "noch nicht abgerufen";
-        if (r.Error != null) return "Fehler: " + r.Error;
+        if (r.Error != null && r.CachedFrom == null) return "Fehler: " + r.Error;
         int added = r.Models.Count(m => m.IsNew);
-        return $"{r.Models.Count(m => m.Show)} von {r.Models.Count} Modellen in der Auswahl"
-               + (added == 1 ? " · 1 neues Modell" : added > 1 ? $" · {added} neue Modelle" : "");
+        string state = $"{r.Models.Count(m => m.Show)} von {r.Models.Count} Modellen in der Auswahl"
+                       + (added == 1 ? " · 1 neues Modell" : added > 1 ? $" · {added} neue Modelle" : "");
+        return r.CachedFrom is DateTime at ? $"Fehler: {r.Error} – letzter Stand vom {at:dd.MM. HH:mm}: {state}" : state;
     }
 
     /// <summary>
     /// Modelle eines Anbieters abrufen und erkennen. Antwortet die Adresse nicht mit einer Modellliste und fehlt „/v1“,
     /// wird es mit „/v1“ versucht; klappt das, steht danach die Adresse mit „/v1“ im Anbieter (<paramref name="p"/>.Url).
     /// </summary>
-    public static async Task<ProviderResult> DetectAsync(Provider p, CancellationToken ct = default)
+    /// <param name="maxAge">Ist der letzte Abruf (gleiche Adresse) jünger, wird er genommen; null = immer neu abrufen.</param>
+    public static async Task<ProviderResult> DetectAsync(Provider p, TimeSpan? maxAge = null, CancellationToken ct = default)
     {
         string url = p.Url.Trim().TrimEnd('/');
         if (url.Length == 0) return new ProviderResult(p, new(), "Keine Adresse angegeben.");
         if (!url.Contains("://")) url = "https://" + url;
+        ProviderCache? cache = p.Cache is ProviderCache last && (last.Url == url || last.Url == url + "/v1") ? last : null;
+        if (cache != null && maxAge is TimeSpan age && DateTime.Now - cache.Fetched < age) return FromCache(p, cache, null);
+        ProviderResult Failed(string error) =>
+            cache is { Models.Count: > 0 } ? FromCache(p, cache, error) : new ProviderResult(p, new(), error);
         JsonNode? list;
         try
         {
@@ -235,7 +276,7 @@ internal static class Providers
                 else if (status == 0 || status == 404) status = status2;
             }
             if (list == null)
-                return new ProviderResult(p, new(), status switch
+                return Failed(status switch
                 {
                     401 or 403 => "API-Key falsch oder fehlt.",
                     404 => "Keine Modellliste unter dieser Adresse (meist endet sie auf /v1).",
@@ -244,7 +285,7 @@ internal static class Providers
                 });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex) { return new ProviderResult(p, new(), "Nicht erreichbar: " + ex.Message); }
+        catch (Exception ex) { return Failed("Nicht erreichbar: " + ex.Message); }
         p.Url = url;
 
         var found = new List<Found>();
@@ -259,23 +300,49 @@ internal static class Providers
             found.Add(f);
         }
 
-        // Zusatzabfragen bekannter Server, wenn noch etwas fehlt
+        // Zusatzabfragen bekannter Server, wenn noch etwas fehlt. Ist bekannt, welche der Server kennt, nur diese.
         string root = ServerRoot(url);
-        if (found.Any(f => f.Vision == null || f.Context == null))
+        string? server = cache?.Server;
+        if (found.Any(f => f.Vision == null || f.Context == null) && server != "none")
         {
-            await Task.WhenAll(LiteLlmAsync(root, url, p, found, ct), LmStudioAsync(root, p, found, ct), LlamaCppAsync(root, p, found, ct));
-            await OllamaAsync(root, p, found, ct);
+            if (server == null)
+            {
+                bool[] answered = await Task.WhenAll(LiteLlmAsync(root, url, p, found, ct), LmStudioAsync(root, p, found, ct), LlamaCppAsync(root, p, found, ct));
+                server = answered[0] ? "litellm" : answered[1] ? "lmstudio" : answered[2] ? "llamacpp"
+                       : await OllamaAsync(root, p, found, ct) ? "ollama" : "none";
+            }
+            else
+                _ = server switch
+                {
+                    "litellm" => await LiteLlmAsync(root, url, p, found, ct),
+                    "lmstudio" => await LmStudioAsync(root, p, found, ct),
+                    "llamacpp" => await LlamaCppAsync(root, p, found, ct),
+                    "ollama" => await OllamaAsync(root, p, found, ct),
+                    _ => false,
+                };
         }
 
-        var models = new List<ProviderModel>();
         foreach (Found f in found)
         {
             if (f.Vision == null && GuessVision(f.Id) is bool v) { f.Vision = v; f.VisionSource = "am Namen vermutet"; }
             if (f.Context == null && GuessContext(f.Id) is int c) { f.Context = c; f.ContextSource = "am Namen vermutet"; }
-            models.Add(new ProviderModel(p, f.Id, f.Name, f.Vision, f.VisionSource, f.Context, f.ContextSource, LikelyChat(f.Id, f.Type)));
         }
-        return new ProviderResult(p, models.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList(), null);
+        p.Cache = new ProviderCache
+        {
+            Url = url, Server = server, Fetched = DateTime.Now,
+            Models = found.Select(f => new CachedModel
+            {
+                Id = f.Id, Name = f.Name, Vision = f.Vision, VisionSource = f.VisionSource, Context = f.Context, ContextSource = f.ContextSource, Type = f.Type,
+            }).ToList(),
+        };
+        return FromCache(p, p.Cache, null);
     }
+
+    /// <summary>Ergebnis aus dem gespeicherten Abruf; mit error = Anbieter gestört, letzter Stand.</summary>
+    public static ProviderResult FromCache(Provider p, ProviderCache cache, string? error) => new(p,
+        cache.Models.Select(f => new ProviderModel(p, f.Id, f.Name, f.Vision, f.VisionSource, f.Context, f.ContextSource, LikelyChat(f.Id, f.Type)))
+            .OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList(),
+        error, error != null ? cache.Fetched : null);
 
     /// <summary>Zwischenstand eines Modells beim Erkennen.</summary>
     private sealed class Found(string id)
@@ -316,39 +383,44 @@ internal static class Providers
     }
 
     /// <summary>LiteLLM-Proxy: /model/info (bzw. /v1/model/info) mit max_input_tokens und supports_vision.</summary>
-    private static async Task LiteLlmAsync(string root, string api, Provider p, List<Found> found, CancellationToken ct)
+    private static async Task<bool> LiteLlmAsync(string root, string api, Provider p, List<Found> found, CancellationToken ct)
     {
         JsonNode? j = (await GetJsonAsync(root + "/model/info", p, 6000, ct)).Json ?? (await GetJsonAsync(api + "/model/info", p, 6000, ct)).Json;
-        foreach (JsonNode? m in j?["data"] as JsonArray ?? new JsonArray())
+        if (j?["data"] is not JsonArray data) return false;
+        foreach (JsonNode? m in data)
         {
             if (Text(m?["model_name"]) is not string id || found.FirstOrDefault(f => f.Id == id) is not Found f) continue;
             ReadFields(m, f, "LiteLLM");
         }
+        return true;
     }
 
     /// <summary>LM Studio: /api/v0/models mit type (vlm) und max_context_length.</summary>
-    private static async Task LmStudioAsync(string root, Provider p, List<Found> found, CancellationToken ct)
+    private static async Task<bool> LmStudioAsync(string root, Provider p, List<Found> found, CancellationToken ct)
     {
         JsonNode? j = (await GetJsonAsync(root + "/api/v0/models", p, 6000, ct)).Json;
-        foreach (JsonNode? m in j?["data"] as JsonArray ?? new JsonArray())
+        if (j?["data"] is not JsonArray data) return false;
+        foreach (JsonNode? m in data)
             if (Text(m?["id"]) is string id && found.FirstOrDefault(f => f.Id == id) is Found f) ReadFields(m, f, "LM Studio");
+        return true;
     }
 
     /// <summary>llama.cpp-Server (ein Modell): /props mit modalities.vision und n_ctx.</summary>
-    private static async Task LlamaCppAsync(string root, Provider p, List<Found> found, CancellationToken ct)
+    private static async Task<bool> LlamaCppAsync(string root, Provider p, List<Found> found, CancellationToken ct)
     {
-        if (found.Count != 1) return;
+        if (found.Count != 1) return false;
         JsonNode? j = (await GetJsonAsync(root + "/props", p, 6000, ct)).Json;
-        if (j == null) return;
+        if (j?["default_generation_settings"] == null && j?["modalities"] == null) return false;
         Found f = found[0];
         if (f.Vision == null && Bool(j["modalities"]?["vision"]) is bool v) { f.Vision = v; f.VisionSource = "llama.cpp"; }
         if (f.Context == null && Number(j["default_generation_settings"]?["n_ctx"]) is int c and > 0) { f.Context = c; f.ContextSource = "llama.cpp"; }
+        return true;
     }
 
     /// <summary>Ollama: /api/show je Modell (capabilities, *.context_length) – nur wenn /api/tags antwortet, höchstens 60 Modelle.</summary>
-    private static async Task OllamaAsync(string root, Provider p, List<Found> found, CancellationToken ct)
+    private static async Task<bool> OllamaAsync(string root, Provider p, List<Found> found, CancellationToken ct)
     {
-        if ((await GetJsonAsync(root + "/api/tags", p, 5000, ct)).Json?["models"] is not JsonArray) return;
+        if ((await GetJsonAsync(root + "/api/tags", p, 5000, ct)).Json?["models"] is not JsonArray) return false;
         using var gate = new SemaphoreSlim(4);
         await Task.WhenAll(found.Where(f => f.Vision == null || f.Context == null).Take(60).Select(async f =>
         {
@@ -366,6 +438,7 @@ internal static class Providers
             }
             finally { gate.Release(); }
         }));
+        return true;
     }
 
     private static readonly Regex VisionName = new(

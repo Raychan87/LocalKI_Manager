@@ -288,7 +288,7 @@ internal sealed class SettingsWindow : Form
         {
             WrapHints();
             ActiveControl = null;   // kein vorausgewähltes (blau markiertes) Feld
-            _ = TestConnectionAsync();
+            _ = TestConnectionAsync(Providers.RecentAge);
         };
     }
 
@@ -561,7 +561,7 @@ internal sealed class SettingsWindow : Form
         try { store.Save(); }
         catch (Exception ex) { SetStatus("Anbieter nicht gespeichert: " + ex.Message, Palette.Red); return; }
         SetStatus($"Anbieter „{dialog.Result.Name}“ gespeichert.", Palette.Green);
-        await TestConnectionAsync();
+        await TestConnectionAsync(Providers.RecentAge);
     }
 
     private async Task RemoveProviderAsync()
@@ -573,7 +573,7 @@ internal sealed class SettingsWindow : Form
         store.Providers.RemoveAll(p => p.Id == item.Provider.Id);
         try { store.Save(); }
         catch (Exception ex) { SetStatus("Nicht gespeichert: " + ex.Message, Palette.Red); return; }
-        await TestConnectionAsync();
+        await TestConnectionAsync(Providers.RecentAge);
     }
 
     private void SetStatus(string text, Color color)
@@ -609,11 +609,12 @@ internal sealed class SettingsWindow : Form
         llm.Configure(settings.SwapBase, settings.Key);
     }
 
-    private async Task TestConnectionAsync()
+    /// <param name="providerMaxAge">Jüngere Abrufe externer Anbieter übernehmen (spart Anfragen); null = neu abrufen.</param>
+    private async Task TestConnectionAsync(TimeSpan? providerMaxAge = null)
     {
         ApplyConnection();
         SetConnection("Prüfe …", Palette.Dimmed);
-        await ModelList.LoadAsync(llm, settings);
+        await ModelList.LoadAsync(llm, settings, providerMaxAge);
     }
 
     private void Apply()

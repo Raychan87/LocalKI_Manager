@@ -18,9 +18,10 @@ internal static class ModelList
     public static int? ContextOf(string id) => Items.FirstOrDefault(m => m.Id == id)?.Context;
 
     /// <summary>Liste holen. Fehlt das eingestellte Modell, wird das passende TranslateGemma gewählt.</summary>
-    public static async Task LoadAsync(LlmClient llm, Settings settings)
+    /// <param name="providerMaxAge">Abrufe externer Anbieter, die jünger sind, werden übernommen; null = alle neu abrufen.</param>
+    public static async Task LoadAsync(LlmClient llm, Settings settings, TimeSpan? providerMaxAge = null)
     {
-        Task<List<ProviderResult>> external = LoadProvidersAsync();
+        Task<List<ProviderResult>> external = LoadProvidersAsync(providerMaxAge);
         List<ModelInfo> local = new();
         try
         {
@@ -50,9 +51,9 @@ internal static class ModelList
     }
 
     /// <summary>Externe Anbieter neu einlesen und abrufen (entfernte Modelle und eine um „/v1“ ergänzte Adresse werden gespeichert).</summary>
-    private static async Task<List<ProviderResult>> LoadProvidersAsync()
+    private static async Task<List<ProviderResult>> LoadProvidersAsync(TimeSpan? maxAge)
     {
-        try { return await Providers.LoadAllAsync(ProviderStore.Load()); }
+        try { return await Providers.LoadAllAsync(ProviderStore.Load(), maxAge); }
         catch { return new(); }
     }
 

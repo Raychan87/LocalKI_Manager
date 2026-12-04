@@ -68,14 +68,14 @@ internal sealed class ProviderDialog : Form
         enabled.Checked = provider.Enabled;
 
         showKey.CheckedChanged += (_, _) => key.UseSystemPasswordChar = !showKey.Checked;
-        fetchButton.Click += async (_, _) => await FetchAsync();
+        fetchButton.Click += async (_, _) => await FetchAsync(null);
         allButton.Click += (_, _) => SetAllShown(true);
         noneButton.Click += (_, _) => SetAllShown(false);
         okButton.Click += (_, _) => Accept();
         cancelButton.Click += (_, _) => { DialogResult = DialogResult.Cancel; Close(); };
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.Cancel; Close(); } };
         FormClosed += (_, _) => fetching?.Cancel();
-        Shown += async (_, _) => { if (url.Text.Trim().Length > 0) await FetchAsync(); else name.Focus(); };
+        Shown += async (_, _) => { if (url.Text.Trim().Length > 0) await FetchAsync(Providers.RecentAge); else name.Focus(); };
     }
 
     private int S(int px) => Ui.S(this, px);
@@ -170,7 +170,8 @@ internal sealed class ProviderDialog : Form
         provider.Name = n;
     }
 
-    private async Task FetchAsync()
+    /// <param name="maxAge">Ist der letzte Abruf jünger, wird er gezeigt (beim Öffnen); null = neu abrufen („Modelle abrufen“).</param>
+    private async Task FetchAsync(TimeSpan? maxAge)
     {
         if (url.Text.Trim().Length == 0) { SetStatus("Bitte die Adresse angeben.", Palette.Yellow); return; }
         TakeRows();
@@ -181,13 +182,14 @@ internal sealed class ProviderDialog : Form
         SetStatus("Rufe Modelle ab und erkenne Bild und Kontext …", Palette.Dimmed);
         try
         {
-            ProviderResult result = await Providers.DetectAsync(provider, cts.Token);
+            ProviderResult result = await Providers.DetectAsync(provider, maxAge, cts.Token);
             if (cts.IsCancellationRequested || IsDisposed) return;
             url.Text = provider.Url;   // evtl. mit „/v1“ ergänzt
-            if (result.Error != null) { SetStatus(result.Error, Palette.Red); return; }
-            Providers.Prune(result);   // nicht mehr gemeldete Modelle fallen aus der Liste (gespeichert mit OK)
+            if (result.Error != null && result.CachedFrom == null) { SetStatus(result.Error, Palette.Red); return; }
+            if (result.CachedFrom == null) Providers.Prune(result);   // nicht mehr gemeldete Modelle fallen aus der Liste (gespeichert mit OK)
             models = result.Models.OrderByDescending(m => m.IsNew).ToList();   // neue oben
             FillRows();
+            if (result.CachedFrom is DateTime at) SetStatus($"{result.Error} Gezeigt: letzter Stand vom {at:dd.MM. HH:mm}.", Palette.Yellow);
         }
         catch (OperationCanceledException) { }
         finally
