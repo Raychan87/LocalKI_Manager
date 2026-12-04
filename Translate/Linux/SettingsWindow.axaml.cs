@@ -49,6 +49,15 @@ public partial class SettingsWindow : Window
         saveButton.Click += (_, _) => Apply();
         closeButton.Click += (_, _) => Close();
         KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+        addProviderButton.Click += async (_, _) => await EditProviderAsync(null);
+        editProviderButton.Click += async (_, _) => { if (providerList.SelectedItem is ProviderItem item) await EditProviderAsync(item.Provider); };
+        providerList.DoubleTapped += async (_, _) => { if (providerList.SelectedItem is ProviderItem item) await EditProviderAsync(item.Provider); };
+        removeProviderButton.Click += async (_, _) => await RemoveProviderAsync();
+        providerList.SelectionChanged += (_, _) =>
+        {
+            editProviderButton.IsEnabled = removeProviderButton.IsEnabled = providerList.SelectedItem != null;
+            removeProviderButton.Content = "Entfernen";   // Rückfrage zurücksetzen
+        };
         ModelList.Changed += OnModelListChanged;
         Closed += (_, _) => ModelList.Changed -= OnModelListChanged;
 
@@ -107,6 +116,7 @@ public partial class SettingsWindow : Window
         if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match) modelBox.SelectedItem = match;
         else { modelBox.SelectedItem = null; modelBox.Text = current; }
         FillVisionModels();
+        FillProviders();
         if (ModelList.Error != null) SetLabel(connectionLabel, "Keine Verbindung: " + ModelList.Error, "red");
         else if (ModelList.Items.Count > 0) SetLabel(connectionLabel, $"Verbunden – {ModelList.Items.Count} Modelle.", "green");
     }
@@ -183,6 +193,63 @@ public partial class SettingsWindow : Window
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
         if (settings.ImageOcr != OcrMethod.System && TextRecognizer.VisionModel(settings) == null) problems.Add("Kein bildfähiges Modell gefunden.");
         SetLabel(statusLabel, problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems), problems.Count == 0 ? "green" : "yellow");
+    }
+
+    // ================================================================ Anbieter
+
+    /// <summary>Eintrag der Anbieterliste: „Name – Adresse – 12 Modelle“ (bzw. Fehler, „aus“).</summary>
+    private sealed record ProviderItem(Provider Provider, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
+    private void FillProviders()
+    {
+        string? selected = (providerList.SelectedItem as ProviderItem)?.Provider.Id;
+        var items = new List<ProviderItem>();
+        foreach (Provider p in ProviderStore.Load().Providers)
+        {
+            ProviderResult? r = ModelList.ProviderResults.FirstOrDefault(x => x.Provider.Id == p.Id);
+            string state = Providers.StateText(p, r);
+            items.Add(new ProviderItem(p, $"{p.Name}  –  {p.Url}  –  {state}"));
+        }
+        providerList.ItemsSource = items;
+        providerList.SelectedItem = items.FirstOrDefault(i => i.Provider.Id == selected);
+        editProviderButton.IsEnabled = removeProviderButton.IsEnabled = providerList.SelectedItem != null;
+    }
+
+    /// <summary>Anbieter anlegen (null) oder bearbeiten; danach gespeichert und die Modellliste neu geladen.</summary>
+    private async Task EditProviderAsync(Provider? existing)
+    {
+        var dialog = new ProviderDialog(existing?.Copy() ?? new Provider(), Icon);
+        await dialog.ShowDialog(this);
+        if (!dialog.Accepted) return;
+        ProviderStore store = ProviderStore.Load();
+        int index = store.Providers.FindIndex(p => p.Id == dialog.Result.Id);
+        if (index >= 0) store.Providers[index] = dialog.Result;
+        else store.Providers.Add(dialog.Result);
+        try { store.Save(); }
+        catch (Exception ex) { SetLabel(statusLabel, "Anbieter nicht gespeichert: " + ex.Message, "red"); return; }
+        SetLabel(statusLabel, $"Anbieter „{dialog.Result.Name}“ gespeichert.", "green");
+        await TestConnectionAsync();
+    }
+
+    /// <summary>Entfernen mit Rückfrage: der erste Klick fragt („Wirklich entfernen?“), der zweite entfernt.</summary>
+    private async Task RemoveProviderAsync()
+    {
+        if (providerList.SelectedItem is not ProviderItem item) return;
+        if (removeProviderButton.Content as string != "Wirklich entfernen?")
+        {
+            removeProviderButton.Content = "Wirklich entfernen?";
+            return;
+        }
+        removeProviderButton.Content = "Entfernen";
+        ProviderStore store = ProviderStore.Load();
+        store.Providers.RemoveAll(p => p.Id == item.Provider.Id);
+        try { store.Save(); }
+        catch (Exception ex) { SetLabel(statusLabel, "Nicht gespeichert: " + ex.Message, "red"); return; }
+        SetLabel(statusLabel, $"Anbieter „{item.Provider.Name}“ entfernt.", "green");
+        await TestConnectionAsync();
     }
 
     private static void SetLabel(TextBlock label, string text, string color)

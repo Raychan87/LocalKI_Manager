@@ -4,18 +4,27 @@ using System.Text.Json.Nodes;
 
 namespace Local_KI_Translate;
 
-/// <summary>Modell aus llama-swap. Vision = versteht Bilder (metadata „vision: true“ in config.yaml).</summary>
-internal sealed record ModelInfo(string Id, string Name, bool Vision = false)
+/// <summary>
+/// Modell aus llama-swap (Vision aus metadata „vision: true“ in config.yaml) oder von einem externen Anbieter
+/// (ID „@anbieter/modell“, Name „Anbieter · Modell“, Bildfähigkeit und Kontext erkannt bzw. von Hand gesetzt).
+/// </summary>
+internal sealed record ModelInfo(string Id, string Name, bool Vision = false, int? Context = null, string? Provider = null)
 {
-    public override string ToString() => Name;
+    public bool External => Provider != null;
+    public override string ToString() => Context is int c ? $"{Name}  ({Providers.ShortContext(c)})" : Name;
 }
 
 internal sealed record RunningModel(string Id, string State);
 
-/// <summary>OpenAI-kompatible API von llama-swap (Port 9292) – auch übers Netz (Notebook).</summary>
+/// <summary>
+/// OpenAI-kompatible API von llama-swap (Port 9292) – auch übers Netz (Notebook). Anfragen an Modelle externer Anbieter
+/// („@anbieter/modell“) gehen an deren Adresse mit deren Key.
+/// </summary>
 internal sealed class LlmClient : IDisposable
 {
     private readonly HttpClient http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    /// <summary>Für externe Anbieter: ohne Standard-Header, damit der Key von llama-swap nie an einen fremden Dienst geht.</summary>
+    private readonly HttpClient externalHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private string baseUrl = "";
 
     public void Configure(string baseAddress, string key)
@@ -24,7 +33,11 @@ internal sealed class LlmClient : IDisposable
         http.DefaultRequestHeaders.Authorization = key.Length > 0 ? new AuthenticationHeaderValue("Bearer", key) : null;
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+        http.Dispose();
+        externalHttp.Dispose();
+    }
 
     public async Task<List<ModelInfo>> ModelsAsync(CancellationToken ct = default)
     {
@@ -64,15 +77,33 @@ internal sealed class LlmClient : IDisposable
     public async Task<double?> StreamAsync(JsonObject request, Action<string> onText, CancellationToken ct, bool raw = false)
     {
         request["stream"] = true;
-        using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + (raw ? "/v1/completions" : "/v1/chat/completions"))
+        string path = raw ? "/completions" : "/chat/completions";
+        var external = Providers.Resolve(request["model"]?.GetValue<string>() ?? "");
+        if (Providers.IsExternal(request["model"]?.GetValue<string>() ?? "") && external == null)
+            throw new LlmException(404, "Anbieter des Modells ist ausgeschaltet oder gelöscht (Einstellungen → Anbieter).");
+        HttpRequestMessage req;
+        if (external is (Provider provider, string model))
         {
-            Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json"),
-        };
-        using HttpResponseMessage r = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            request["model"] = model;
+            request.Remove("chat_template_kwargs");   // nur llama.cpp; OpenAI & Co. lehnen unbekannte Felder ab
+            req = Providers.Request(HttpMethod.Post, provider.Url.TrimEnd('/') + path, provider);
+        }
+        else req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v1" + path);
+        req.Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
+        HttpResponseMessage r;
+        try { r = await (external != null ? externalHttp : http).SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
+        catch (HttpRequestException ex) when (external != null)
+        {
+            throw new LlmException(0, $"{external.Value.Provider.Name} nicht erreichbar ({ex.Message}).");
+        }
+        finally { req.Dispose(); }
+        using HttpResponseMessage response = r;
         if (!r.IsSuccessStatusCode)
         {
             string error = await r.Content.ReadAsStringAsync(ct);
-            if ((int)r.StatusCode == 401) error = "API-Key falsch oder fehlt (Einstellungen).";
+            if ((int)r.StatusCode == 401)
+                error = external != null ? $"API-Key von {external.Value.Provider.Name} falsch oder fehlt (Einstellungen → Anbieter)."
+                                         : "API-Key falsch oder fehlt (Einstellungen).";
             throw new LlmException((int)r.StatusCode, error.Length > 400 ? error[..400] + " …" : error);
         }
         double? tokS = null;

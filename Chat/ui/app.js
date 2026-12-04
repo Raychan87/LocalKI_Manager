@@ -27,7 +27,7 @@ const post = (o) => bridge.post(o);
 
 const state = {
   models: [], tools: [], chatId: null, busy: false, attachments: [], settings: {},
-  running: [], gallery: [], imageInputs: {}, imageBusy: false,
+  running: [], gallery: [], imageInputs: {}, imageBusy: false, providers: [],
 };
 
 // ------------------------------------------------------------------ Markdown
@@ -493,6 +493,7 @@ function showMenu(x, y, entries) {
 document.addEventListener("click", (e) => { if (!e.target.closest("#contextMenu")) $("#contextMenu").hidden = true; });
 $("#lightbox").onclick = () => $("#lightbox").hidden = true;
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#providerDialog").hidden) { $("#providerDialog").hidden = true; providerEdit = null; return; }
   if (e.key === "Escape") { $("#lightbox").hidden = true; $("#contextMenu").hidden = true; if (state.busy) post({ type: "stop" }); }
   if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); newChat(); }
 });
@@ -532,14 +533,32 @@ function markChatList() { for (const e of document.querySelectorAll(".chatEntry"
 // ------------------------------------------------------------------ Reiter, Status
 
 function showTab(target) {
-  for (const r of document.querySelectorAll(".tab")) r.classList.toggle("active", r.dataset.target === target);
+  for (const r of document.querySelectorAll("#tabs .tab")) r.classList.toggle("active", r.dataset.target === target);
   for (const a of document.querySelectorAll(".view")) a.hidden = a.id !== target;
 }
-for (const r of document.querySelectorAll(".tab")) r.onclick = () => showTab(r.dataset.target);
+for (const r of document.querySelectorAll("#tabs .tab")) r.onclick = () => showTab(r.dataset.target);
 
+/** Kontextgröße kurz: 8192 → „8k“, 131072 → „128k“, 1048576 → „1M“ (wie Providers.ShortContext in C#). */
+function shortContext(t) {
+  return t >= 1048576 && t % 1048576 === 0 ? t / 1048576 + "M" : t >= 1000 ? Math.round(t / 1024) + "k" : String(t);
+}
+
+/** Modellauswahl: zuerst llama-swap, dann je externem Anbieter eine Gruppe (nur wenn es externe Modelle gibt). */
 function showModels(list, last) {
   const s = $("#modelSelect"); const previous = s.value; s.innerHTML = "";
-  for (const m of list) { const o = el("option", null, (m.vision ? "👁 " : "") + m.name); o.value = m.id; o.title = m.id + (m.vision ? " – versteht Bilder" : ""); s.append(o); }
+  const groups = new Map();
+  for (const m of list) { const g = m.provider || ""; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); }
+  const grouped = [...groups.keys()].some((g) => g);
+  for (const [g, models] of groups) {
+    let parent = s;
+    if (grouped) { parent = el("optgroup"); parent.label = g || "Local KI Manager"; s.append(parent); }
+    for (const m of models) {
+      const o = el("option", null, (m.vision ? "👁 " : "") + (m.label || m.name) + (m.context ? "  · " + shortContext(m.context) : ""));
+      o.value = m.id;
+      o.title = (m.provider ? m.provider + " · " : "") + (m.label || m.id) + (m.vision ? " – versteht Bilder" : "") + (m.context ? ` – Kontext ${m.context} Token` : "");
+      parent.append(o);
+    }
+  }
   if (!list.length) { const o = el("option", null, "keine Modelle"); o.value = ""; s.append(o); }
   s.value = list.some((m) => m.id === previous) ? previous : list.some((m) => m.id === last) ? last : (list[0]?.id || "");
 }
@@ -604,9 +623,10 @@ function fillProgress(target, m) {
 function showConnection(v) {
   state.connected = v.llm;
   const p = $("#connection .dot"); p.className = "dot " + (v.llm ? (v.mcp ? "ok" : "loading") : "error");
+  const external = v.models.filter((m) => m.provider).length;
   $("#connectionText").textContent = v.llm
     ? `${v.server} · ${v.models.length} Modelle${v.mcp ? " · Bild-MCP" : " · ohne Bild-MCP"}`
-    : `${v.server}: ${v.llmError || "nicht verbunden"}`;
+    : `${v.server}: ${v.llmError || "nicht verbunden"}` + (external ? ` · ${external} Modelle externer Anbieter` : "");
   $("#toggleImages").disabled = !v.mcp;
   if (!v.llm) { toast("Keine Verbindung zu " + v.server + " – " + (v.llmError || ""), 5000); if (!v.keySet) openSettings(); }
 }
@@ -619,8 +639,14 @@ function openSettings() {
   $("#settingsKey").value = ""; $("#settingsKey").placeholder = e.keySet ? "gespeichert – leer lassen, um ihn zu behalten" : "Key aus der Datei config.yaml bzw. LLAMA_SWAP_KEY";
   $("#settingsDeleteKey").checked = false; $("#settingsSystemPrompt").value = e.systemPrompt || "";
   $("#settingsTheme").value = e.theme || "system";
+  showSettingsPage("settingsConnection");
   $("#settings").hidden = false; $("#settingsServer").focus();
 }
+function showSettingsPage(id) {
+  for (const t of document.querySelectorAll("#settingsTabs .tab")) t.classList.toggle("active", t.dataset.page === id);
+  for (const p of document.querySelectorAll(".settingsPage")) p.classList.toggle("active", p.id === id);
+}
+for (const t of document.querySelectorAll("#settingsTabs .tab")) t.onclick = () => showSettingsPage(t.dataset.page);
 $("#settingsButton").onclick = openSettings;
 
 // Design: „system“ folgt dem Hell/Dunkel des Systems (auch bei einem Wechsel); das Fenster (Titelleiste) zieht über {type:"theme"} mit
@@ -642,6 +668,146 @@ $("#settingsSave").onclick = () => {
   Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, systemPrompt: e.systemPrompt, theme: e.theme, keySet: state.settings.keySet || !!e.key });
   applyTheme();
   post(e); $("#settings").hidden = true; $("#connectionText").textContent = "verbinde …";
+};
+
+// ------------------------------------------------------------------ Externe Anbieter (in den Einstellungen)
+
+/** Liste in den Einstellungen: Name, Adresse, Stand; Bearbeiten und Entfernen (mit Rückfrage per zweitem Klick). */
+function showProviders(list) {
+  state.providers = list;
+  const z = $("#providerList"); z.innerHTML = "";
+  for (const p of list) {
+    const e = el("div", "providerEntry");
+    e.append(el("span", "dot " + (!p.enabled ? "" : p.error ? "error" : "ok")));
+    const info = el("div", "info");
+    info.append(el("span", null, p.name), el("span", "muted small", p.url), el("span", "small " + (p.error ? "error" : p.newModels ? "new" : "muted"), p.state));
+    const edit = el("button", "btn flat", "Bearbeiten …"); edit.onclick = () => openProvider(p);
+    const remove = el("button", "btn flat", "Entfernen");
+    remove.onclick = () => {
+      if (!remove.classList.contains("confirm")) { remove.classList.add("confirm"); remove.textContent = "Wirklich entfernen?"; return; }
+      post({ type: "providerDelete", id: p.id }); e.remove();
+    };
+    e.append(info, edit, remove);
+    z.append(e);
+  }
+  if (!list.length) z.append(el("div", "muted small", "Noch kein Anbieter."));
+}
+$("#providerAdd").onclick = () => openProvider(null);
+
+/** Bearbeiteter Anbieter: id (null = neu, bis der erste Abruf eine vergibt) und die abgerufenen Modelle (null = nicht abgerufen). */
+let providerEdit = null;
+
+function openProvider(p) {
+  providerEdit = { id: p?.id || null, models: null };
+  $("#providerTitle").textContent = p ? "Anbieter bearbeiten" : "Anbieter hinzufügen";
+  $("#providerName").value = p?.name || ""; $("#providerUrl").value = p?.url || "";
+  $("#providerKey").value = ""; $("#providerKey").placeholder = p?.keySet ? "gespeichert – leer lassen, um ihn zu behalten" : "leer = ohne Key";
+  $("#providerDeleteKey").checked = false; $("#providerDeleteKeyRow").hidden = !p?.keySet;
+  $("#providerEnabled").checked = p ? p.enabled : true;
+  $("#providerModels").innerHTML = ""; providerStatus("");
+  $("#providerDialog").hidden = false;
+  if (p?.url) fetchProviderModels(); else $("#providerName").focus();
+}
+
+function providerStatus(text, kind) { const z = $("#providerStatus"); z.textContent = text; z.className = "small " + (kind || "muted"); }
+
+function providerFields() {
+  return { id: providerEdit.id, name: $("#providerName").value.trim(), url: $("#providerUrl").value.trim(), key: $("#providerKey").value.trim(),
+           deleteKey: $("#providerDeleteKey").checked, enabled: $("#providerEnabled").checked };
+}
+
+function fetchProviderModels() {
+  if (!$("#providerUrl").value.trim()) { providerStatus("Bitte die Adresse angeben.", "error"); return; }
+  if (providerEdit.models) { const t = providerTableSettings(); if (t.error) { providerStatus(t.error, "error"); return; } providerEdit.pending = t.settings; }
+  providerStatus("Rufe Modelle ab und erkenne Bild und Kontext …"); $("#providerFetch").disabled = true;
+  post({ type: "providerDetect", provider: providerFields() });
+}
+$("#providerFetch").onclick = fetchProviderModels;
+
+function providerModels(m) {
+  if (!providerEdit || $("#providerDialog").hidden) return;
+  $("#providerFetch").disabled = false;
+  providerEdit.id = m.id; $("#providerUrl").value = m.url;   // Adresse evtl. um „/v1“ ergänzt
+  if (m.error) { providerStatus(m.error, "error"); return; }
+  providerEdit.models = m.models;
+  showProviderModels(providerEdit.pending); providerEdit.pending = null;
+}
+
+/** Was die Erkennung gefunden hat, z. B. „Bild: ja (Modellliste) · Kontext: 128k (Ollama)“. */
+function detectedText(x) {
+  const vision = (x.detectedVision === true ? "Bild: ja" : x.detectedVision === false ? "Bild: nein" : "Bild: unbekannt (nein)") + (x.visionSource ? ` (${x.visionSource})` : "");
+  const context = x.detectedContext ? `Kontext: ${shortContext(x.detectedContext)}` + (x.contextSource ? ` (${x.contextSource})` : "") : "Kontext: unbekannt";
+  return (x.isNew ? "neu · " : "") + vision + " · " + context + (x.likelyChat ? "" : " · kein Chat-Modell?");
+}
+
+/** Tabelle der Modelle; previous = noch nicht gespeicherte Werte aus der Tabelle vor einem erneuten Abruf. */
+function showProviderModels(previous) {
+  const t = el("table", "modelTable");
+  const head = el("tr");
+  for (const h of ["Zeigen", "Modell", "Bild", "Kontext (Token)", "Erkannt"]) head.append(el("th", null, h));
+  t.append(head);
+  for (const x of providerEdit.models) {
+    const s = previous?.[x.id] ?? { show: x.show, vision: x.vision, context: x.context };
+    if (x.isNew) r.classList.add("new");
+    const r = el("tr"); r.dataset.id = x.id;
+    const show = el("input"); show.type = "checkbox"; show.checked = s.show ?? false; show.onchange = providerCount;
+    const vision = el("select");
+    for (const [v, txt] of [["", "Automatisch"], ["true", "Ja"], ["false", "Nein"]]) { const o = el("option", null, txt); o.value = v; vision.append(o); }
+    vision.value = s.vision == null ? "" : String(s.vision); vision.onchange = providerCount;
+    const context = el("input"); context.type = "text"; context.value = s.context ?? ""; context.placeholder = x.detectedContext ? shortContext(x.detectedContext) : "";
+    const name = el("td", "name", x.name === x.id ? x.id : `${x.name}  (${x.id})`); name.title = name.textContent;
+    const cells = [el("td"), name, el("td"), el("td"), el("td", "detected", detectedText(x))];
+    cells[0].append(show); cells[2].append(vision); cells[3].append(context);
+    r.append(...cells);
+    t.append(r);
+  }
+  $("#providerModels").innerHTML = ""; $("#providerModels").append(t);
+  providerCount();
+}
+
+function providerRows() {
+  return [...document.querySelectorAll("#providerModels tr[data-id]")].map((r) => ({
+    model: providerEdit.models.find((x) => x.id === r.dataset.id), show: r.querySelector("input[type=checkbox]"),
+    vision: r.querySelector("select"), context: r.querySelector("input[type=text]"),
+  }));
+}
+
+function providerCount() {
+  const rows = providerRows(); if (!rows.length) return;
+  const shown = rows.filter((r) => r.show.checked).length;
+  const vision = rows.filter((r) => r.vision.value ? r.vision.value === "true" : r.model.detectedVision === true).length;
+  providerStatus(`${rows.length} Modelle, ${shown} in der Auswahl, ${vision} bildfähig.`, "ok");
+}
+
+/** Werte der Tabelle: nur Abweichungen von der Erkennung (null = automatisch). Kontext „32k“ = 32768. */
+function providerTableSettings() {
+  const settings = {};
+  for (const r of providerRows()) {
+    const x = r.model;
+    let c = r.context.value.trim().replace(/[.\s]/g, ""), context = null;
+    if (/^\d+k$/i.test(c)) c = String(parseInt(c, 10) * 1024);
+    if (c) {
+      if (!/^\d+$/.test(c) || Number(c) < 256) { r.context.focus(); return { error: `Kontext von „${x.name}“: bitte eine Zahl (Token, z. B. 32768 oder 32k) oder leer.` }; }
+      context = Number(c);
+    }
+    settings[x.id] = { show: r.show.checked, vision: r.vision.value ? r.vision.value === "true" : null, context };
+  }
+  return { settings };
+}
+
+$("#providerAll").onclick = () => { for (const r of providerRows()) r.show.checked = true; providerCount(); };
+$("#providerNone").onclick = () => { for (const r of providerRows()) r.show.checked = false; providerCount(); };
+$("#providerCancel").onclick = () => { $("#providerDialog").hidden = true; providerEdit = null; };
+$("#providerSave").onclick = () => {
+  if (!$("#providerUrl").value.trim()) { providerStatus("Bitte die Adresse angeben.", "error"); return; }
+  const provider = providerFields();
+  if (providerEdit.models) {
+    const t = providerTableSettings();
+    if (t.error) { providerStatus(t.error, "error"); return; }
+    provider.models = t.settings;
+  }
+  post({ type: "providerSave", provider });
+  $("#providerDialog").hidden = true; providerEdit = null;
 };
 
 // ------------------------------------------------------------------ Reiter "Bilder" (Bild-MCP direkt)
@@ -790,6 +956,8 @@ bridge.listen((m) => {
         if (!state.lastModel && loaded) $("#modelSelect").value = loaded.id;
       }
       showStatus(); break;
+    case "providers": showProviders(m.list); break;
+    case "providerModels": providerModels(m); break;
     case "chats": showChatList(m.list); break;
     case "chat": showChat(m); break;
     case "user": state.chatId = m.id; showUser(m.message); scrollDown(true); break;

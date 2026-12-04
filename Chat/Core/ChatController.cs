@@ -35,6 +35,9 @@ internal sealed class ChatController : IDisposable
     private readonly LlmClient llm = new();
     private readonly McpClient mcp = new();
     private List<ModelInfo> models = new();
+    /// <summary>Letzter Abruf der externen Anbieter (alle Modelle samt Erkennung, Fehler).</summary>
+    private List<ProviderResult> providerResults = new();
+    private bool providersLoaded;
     private Conversation? chat;
     private CancellationTokenSource? running;
     private CancellationTokenSource? imageRunning;
@@ -92,22 +95,35 @@ internal sealed class ChatController : IDisposable
     private bool connecting;
     private DateTime nextMcpAttempt = DateTime.MinValue;
 
-    private async Task ConnectAsync()
+    /// <param name="reloadProviders">Externe Anbieter neu abrufen (beim Start, nach „Speichern“ und Änderungen an den
+    /// Anbietern); das automatische Wiederverbinden mit llama-swap nimmt den letzten Abruf.</param>
+    private async Task ConnectAsync(bool reloadProviders = true)
     {
         if (connecting) return;
         connecting = true;
-        try { await ConnectInnerAsync(); }
+        try { await ConnectInnerAsync(reloadProviders || !providersLoaded); }
         finally { connecting = false; }
         await TickAsync();
     }
 
-    private async Task ConnectInnerAsync()
+    private async Task ConnectInnerAsync(bool reloadProviders)
     {
         llm.Configure(settings.SwapBase, settings.Key);
         mcp.Configure(settings.McpBase, settings.Key);
+        Task<List<ProviderResult>>? external = reloadProviders ? LoadProvidersAsync() : null;
         string? llmError = null;
-        try { models = await llm.GetModelsAsync(); }
-        catch (Exception ex) { models = new(); llmError = ErrorText(ex); }
+        List<ModelInfo> local;
+        try { local = await llm.GetModelsAsync(); }
+        catch (Exception ex) { local = new(); llmError = ErrorText(ex); }
+        if (external != null)
+        {
+            providerResults = await external;
+            providersLoaded = true;
+            PostProviders();
+        }
+        // zuerst llama-swap, dann je Anbieter dessen angezeigte Modelle
+        models = local.Concat(providerResults.SelectMany(r => r.Models).Where(m => m.Show)
+            .Select(m => new ModelInfo(m.QualifiedId, m.DisplayName, m.Vision, null, m.Name, m.Context, m.Provider.Name))).ToList();
         llmOk = llmError == null;
         nextMcpAttempt = DateTime.Now.AddSeconds(10);
         bool mcpOk = llmOk && await mcp.ConnectAsync();
@@ -119,6 +135,7 @@ internal sealed class ChatController : IDisposable
             ["models"] = new JsonArray(models.Select(m => (JsonNode)new JsonObject
             {
                 ["id"] = m.Id, ["name"] = m.Name, ["vision"] = m.Vision,
+                ["label"] = m.Label, ["context"] = m.Context, ["provider"] = m.Provider,
             }).ToArray()),
             ["lastModel"] = settings.LastModel,
             ["tools"] = new JsonArray(mcp.Tools.Select(t => (JsonNode)new JsonObject
@@ -126,6 +143,13 @@ internal sealed class ChatController : IDisposable
                 ["name"] = t.Name, ["description"] = t.Description, ["schema"] = t.Schema.DeepClone(),
             }).ToArray()),
         });
+    }
+
+    /// <summary>Externe Anbieter neu einlesen und abrufen (entfernte Modelle und eine um „/v1“ ergänzte Adresse werden gespeichert).</summary>
+    private static async Task<List<ProviderResult>> LoadProvidersAsync()
+    {
+        try { return await Providers.LoadAllAsync(ProviderStore.Load()); }
+        catch { return new(); }
     }
 
     public static string ErrorText(Exception ex) => ex switch
@@ -156,12 +180,12 @@ internal sealed class ChatController : IDisposable
             if (!llmOk && DateTime.Now >= nextLlmAttempt)
             {
                 nextLlmAttempt = DateTime.Now.AddSeconds(10);   // bei Dauerfehler (z. B. falscher Key) nicht im Kreis
-                await ConnectAsync();
+                await ConnectAsync(reloadProviders: false);
             }
             else if (llmOk && !mcp.Connected && running == null && DateTime.Now >= nextMcpAttempt)
             {
                 nextMcpAttempt = DateTime.Now.AddSeconds(10);
-                if (await mcp.IsHealthyAsync()) await ConnectAsync();
+                if (await mcp.IsHealthyAsync()) await ConnectAsync(reloadProviders: false);
             }
         }
         catch
@@ -215,6 +239,16 @@ internal sealed class ChatController : IDisposable
                 case "connect":
                     await ConnectAsync();
                     break;
+                case "providerDetect": await DetectProviderAsync(m!); break;
+                case "providerSave": await SaveProviderAsync(m!); break;
+                case "providerDelete":
+                {
+                    ProviderStore store = ProviderStore.Load();
+                    store.Providers.RemoveAll(p => p.Id == m!["id"]?.GetValue<string>());
+                    store.Save();
+                    await ConnectAsync();
+                    break;
+                }
                 case "theme":
                     host.SetDarkMode(m!["dark"]?.GetValue<bool>() ?? true);
                     break;
@@ -269,6 +303,93 @@ internal sealed class ChatController : IDisposable
         {
             Post(new JsonObject { ["type"] = "error", ["text"] = ex.Message });
         }
+    }
+
+    // ------------------------------------------------------------------ Externe Anbieter (Einstellungen → Anbieter)
+
+    /// <summary>Anbieterliste für die Einstellungen: Name, Adresse, an/aus, Key gesetzt, Stand des letzten Abrufs, eigene Werte je Modell.</summary>
+    private void PostProviders()
+    {
+        var list = new JsonArray();
+        foreach (Provider p in ProviderStore.Current.Providers)
+        {
+            ProviderResult? r = providerResults.FirstOrDefault(x => x.Provider.Id == p.Id);
+            list.Add(new JsonObject
+            {
+                ["id"] = p.Id, ["name"] = p.Name, ["url"] = p.Url, ["enabled"] = p.Enabled, ["keySet"] = p.EncryptedKey != null,
+                ["state"] = Providers.StateText(p, r),
+                ["newModels"] = p.Enabled && r?.Error == null && r?.Models.Any(x => x.IsNew) == true,
+                ["error"] = p.Enabled && r?.Error != null,
+            });
+        }
+        Post(new JsonObject { ["type"] = "providers", ["list"] = list });
+    }
+
+    /// <summary>
+    /// Anbieter aus den Feldern des Editors: der gespeicherte (falls vorhanden) mit Name, Adresse, an/aus und – falls
+    /// eingegeben – neuem Key. Leerer Key = gespeicherten behalten, außer deleteKey.
+    /// </summary>
+    private static Provider ProviderFrom(JsonNode m)
+    {
+        JsonNode e = m["provider"]!;
+        string? id = e["id"]?.GetValue<string>();
+        Provider p = (id != null ? ProviderStore.Load().Find(id)?.Copy() : null) ?? new Provider();
+        if (id != null) p.Id = id;
+        p.Url = (e["url"]?.GetValue<string>() ?? "").Trim();
+        p.Enabled = e["enabled"]?.GetValue<bool>() ?? true;
+        if (e["key"]?.GetValue<string>() is string k && k.Trim().Length > 0) p.Key = k;
+        else if (e["deleteKey"]?.GetValue<bool>() == true) p.EncryptedKey = null;
+        string name = (e["name"]?.GetValue<string>() ?? "").Trim();
+        if (name.Length == 0 && Uri.TryCreate(p.Url.Contains("://") ? p.Url : "https://" + p.Url, UriKind.Absolute, out Uri? uri))
+            name = uri.Host;
+        p.Name = name;
+        return p;
+    }
+
+    /// <summary>„Modelle abrufen“ im Editor: Modelle samt Erkennung zurückschicken (noch nichts speichern).</summary>
+    private async Task DetectProviderAsync(JsonNode m)
+    {
+        Provider p = ProviderFrom(m);
+        ProviderResult r = await Providers.DetectAsync(p);
+        Providers.Prune(r);   // nicht mehr gemeldete Modelle nicht mehr anbieten (gespeichert wird erst mit „Speichern“)
+        Post(new JsonObject
+        {
+            ["type"] = "providerModels", ["id"] = p.Id, ["url"] = p.Url, ["error"] = r.Error,
+            ["models"] = new JsonArray(r.Models.OrderByDescending(x => x.IsNew).Select(x => (JsonNode)new JsonObject
+            {
+                ["id"] = x.Id, ["name"] = x.Name, ["likelyChat"] = x.LikelyChat, ["isNew"] = x.IsNew,
+                ["detectedVision"] = x.DetectedVision, ["visionSource"] = x.VisionSource,
+                ["detectedContext"] = x.DetectedContext, ["contextSource"] = x.ContextSource,
+                ["show"] = x.Setting?.Show, ["vision"] = x.Setting?.Vision, ["context"] = x.Setting?.Context,
+            }).ToArray()),
+        });
+    }
+
+    /// <summary>Anbieter speichern. models: je Modell die eigenen Werte (null = wie erkannt); fehlt es, bleiben die alten.</summary>
+    private async Task SaveProviderAsync(JsonNode m)
+    {
+        Provider p = ProviderFrom(m);
+        if (m["provider"]?["models"] is JsonObject list)
+        {
+            p.Models.Clear();
+            foreach (var (id, v) in list)
+            {
+                var s = new ModelSetting
+                {
+                    Show = v?["show"]?.GetValue<bool>(),
+                    Vision = v?["vision"]?.GetValue<bool>(),
+                    Context = v?["context"]?.GetValue<int>() is int c && c >= 256 ? c : null,
+                };
+                if (!s.IsEmpty) p.Models[id] = s;
+            }
+        }
+        ProviderStore store = ProviderStore.Load();
+        int index = store.Providers.FindIndex(x => x.Id == p.Id);
+        if (index >= 0) store.Providers[index] = p;
+        else store.Providers.Add(p);
+        store.Save();
+        Post(ChatRunner.Notice($"Anbieter „{p.Name}“ gespeichert."));
+        await ConnectAsync();
     }
 
     // ------------------------------------------------------------------ Chats

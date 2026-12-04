@@ -74,23 +74,67 @@
 <div id="toast" hidden></div>
 
 <div id="settings" class="modal" hidden>
-  <div class="modalContent">
+  <div class="modalContent settingsContent">
     <h2>Einstellungen</h2>
-    <p class="muted small">Auf dem PC mit dem Local KI Manager: 127.0.0.1. Auf einem anderen Rechner (Notebook): die IP-Adresse des PCs.</p>
-    <div class="row">
-      <label class="grow">Server (PC)<input id="settingsServer" placeholder="127.0.0.1"></label>
-      <label>Port Modelle<input id="settingsSwapPort" type="number" min="1" max="65535"></label>
-      <label>Port Bild-MCP<input id="settingsMcpPort" type="number" min="1" max="65535"></label>
+    <!-- Reiter; alle Seiten liegen übereinander, so ist das Fenster so hoch wie die höchste (kein Springen beim Wechsel) -->
+    <nav id="settingsTabs">
+      <button class="tab active" data-page="settingsConnection">Verbindung</button>
+      <button class="tab" data-page="settingsProviders">Anbieter</button>
+      <button class="tab" data-page="settingsPrompt">Systemanweisung</button>
+      <button class="tab" data-page="settingsGeneral">Allgemein</button>
+    </nav>
+    <div id="settingsPages">
+      <section id="settingsConnection" class="settingsPage active">
+        <p class="muted small">Verbindung zum Local KI Manager. Auf dem PC mit dem Local KI Manager: 127.0.0.1. Auf einem anderen Rechner (Notebook): die IP-Adresse des PCs.</p>
+        <div class="row">
+          <label class="grow">Server (PC)<input id="settingsServer" placeholder="127.0.0.1"></label>
+          <label>Port Modelle<input id="settingsSwapPort" type="number" min="1" max="65535"></label>
+          <label>Port Bild-MCP<input id="settingsMcpPort" type="number" min="1" max="65535"></label>
+        </div>
+        <label>API-Key (LLAMA_SWAP_KEY)<input id="settingsKey" type="password" autocomplete="off"></label>
+        <label class="small"><input id="settingsDeleteKey" type="checkbox"> gespeicherten Key löschen (dann gilt die Umgebungsvariable LLAMA_SWAP_KEY)</label>
+      </section>
+      <section id="settingsProviders" class="settingsPage">
+        <p class="muted small">Neben dem Local KI Manager lassen sich Modelle anderer Dienste mit OpenAI-kompatibler Schnittstelle einbinden (z. B. Blablador, OpenRouter, Ollama, LM Studio). Sie erscheinen in der Modellauswahl unter dem Namen des Anbieters. Änderungen an Anbietern gelten sofort (ohne „Speichern &amp; verbinden“), auch für Local KI Translate.</p>
+        <div id="providerList"></div>
+        <div><button id="providerAdd" class="btn">＋ Anbieter hinzufügen</button></div>
+      </section>
+      <section id="settingsPrompt" class="settingsPage">
+        <p class="muted small">Gilt für jede Unterhaltung, mit jedem Modell. Datum und Uhrzeit hängt der Chat selbst an.</p>
+        <textarea id="settingsSystemPrompt" rows="12"></textarea>
+        <div><button id="settingsDefault" class="btn">Standard-Anweisung</button></div>
+      </section>
+      <section id="settingsGeneral" class="settingsPage">
+        <label>Design<select id="settingsTheme"><option value="system">Wie System</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></label>
+      </section>
     </div>
-    <label>API-Key (LLAMA_SWAP_KEY)<input id="settingsKey" type="password" autocomplete="off"></label>
-    <label class="small"><input id="settingsDeleteKey" type="checkbox"> gespeicherten Key löschen (dann gilt die Umgebungsvariable LLAMA_SWAP_KEY)</label>
-    <label>Systemanweisung<textarea id="settingsSystemPrompt" rows="7"></textarea></label>
-    <label>Design<select id="settingsTheme"><option value="system">Wie System</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></label>
     <div class="bar">
-      <button id="settingsDefault" class="btn flat">Standard-Anweisung</button>
       <span class="spacer"></span>
       <button id="settingsCancel" class="btn flat">Abbrechen</button>
       <button id="settingsSave" class="btn accent">Speichern &amp; verbinden</button>
+    </div>
+  </div>
+</div>
+
+<div id="providerDialog" class="modal" hidden>
+  <div class="modalContent wide">
+    <h2 id="providerTitle">Anbieter</h2>
+    <div class="row">
+      <label class="grow">Name<input id="providerName" placeholder="z. B. Blablador"></label>
+      <label class="check"><span><input id="providerEnabled" type="checkbox"> Aktiv (Modelle in der Auswahl zeigen)</span></label>
+    </div>
+    <label>Adresse<input id="providerUrl" placeholder="z. B. https://api.example.org/v1"></label>
+    <label>API-Key<input id="providerKey" type="password" autocomplete="off"></label>
+    <label class="small" id="providerDeleteKeyRow"><span><input id="providerDeleteKey" type="checkbox"> gespeicherten Key löschen</span></label>
+    <div class="bar"><button id="providerFetch" class="btn">Modelle abrufen</button><span id="providerStatus" class="muted small"></span></div>
+    <p class="muted small">Angehakte Modelle stehen in der Auswahl; neue sind oben und nicht angehakt. Bild und Kontext: „Automatisch“ bzw. leer = wie erkannt (Spalte „Erkannt“), sonst von Hand einstellen. Kontext in Token, z. B. 32768 oder 32k.</p>
+    <div id="providerModels"></div>
+    <div class="bar">
+      <button id="providerAll" class="btn flat">Alle zeigen</button>
+      <button id="providerNone" class="btn flat">Keins zeigen</button>
+      <span class="spacer"></span>
+      <button id="providerCancel" class="btn flat">Abbrechen</button>
+      <button id="providerSave" class="btn accent">Speichern</button>
     </div>
   </div>
 </div>

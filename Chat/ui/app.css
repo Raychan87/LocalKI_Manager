@@ -182,5 +182,37 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 .modalContent { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 20px 22px; width: min(640px, 92vw); display: flex; flex-direction: column; gap: 10px; max-height: 92vh; overflow-y: auto; }
 .modalContent h2 { margin: 0; font-size: 18px; }
 .row { display: flex; gap: 10px; } .row .grow { flex: 1; } .row label:not(.grow) input { width: 110px; }
+.modalContent.wide { width: min(1040px, 96vw); }
+.settingsContent { width: min(720px, 92vw); }
+#settingsTabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+#settingsTabs .tab.active { background: var(--surface2); }
+/* Alle Seiten in derselben Rasterzelle: Höhe = höchste Seite, nur die aktive ist sichtbar */
+#settingsPages { display: grid; }
+.settingsPage { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 10px; visibility: hidden; min-width: 0; }
+.settingsPage.active { visibility: visible; }
+.settingsPage > p { margin: 0; }
+#settingsSystemPrompt { resize: vertical; }
+#settingsGeneral select { width: 220px; }
+.modalContent h3 { margin: 10px 0 0; font-size: 15px; }
+.modal label.check { justify-content: flex-end; color: var(--text); }
+.modal label.check input, .modal label.small input, .modelTable input[type="checkbox"] { padding: 0; vertical-align: middle; }
+#providerList { display: flex; flex-direction: column; gap: 4px; }
+.providerEntry { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.providerEntry .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.providerEntry .info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.providerEntry .error { color: var(--red); }
+.providerEntry .new { color: var(--accent); }
+.modelTable tr.new td.detected { color: var(--accent); }
+.providerEntry .confirm { color: var(--red); }
+#providerStatus.error { color: var(--red); } #providerStatus.ok { color: var(--green); }
+#providerModels { max-height: 46vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+#providerModels:empty { display: none; }
+.modelTable { border-collapse: collapse; width: 100%; font-size: 13px; }
+.modelTable th { position: sticky; top: 0; background: var(--surface2); color: var(--muted); font-weight: normal; text-align: left; padding: 5px 8px; }
+.modelTable td { border-top: 1px solid var(--line); padding: 3px 8px; }
+.modelTable td.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modelTable td.detected { color: var(--muted); font-size: 12px; }
+.modelTable select, .modelTable input[type="text"] { padding: 3px 6px !important; }
+.modelTable input[type="text"] { width: 90px; }
 .dialogButtons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; } ::-webkit-scrollbar-track { background: transparent; }

@@ -48,6 +48,9 @@
     <Style Selector="TextBlock.yellow">
       <Setter Property="Foreground" Value="{DynamicResource LkYellow}" />
     </Style>
+    <Style Selector="TextBlock.accent">
+      <Setter Property="Foreground" Value="{DynamicResource LkAccent}" />
+    </Style>
     <Style Selector="TextBlock.green">
       <Setter Property="Foreground" Value="{DynamicResource LkGreen}" />
     </Style>

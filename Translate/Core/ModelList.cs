@@ -1,26 +1,31 @@
 namespace Local_KI_Translate;
 
-/// <summary>Modellliste von llama-swap (gemeinsam für Hauptfenster, Einstellungen und Popup).</summary>
+/// <summary>
+/// Modellliste (gemeinsam für Hauptfenster, Einstellungen und Popup): zuerst die Modelle von llama-swap, dann je externem
+/// Anbieter dessen Modelle (nur die angezeigten, siehe Einstellungen → Anbieter).
+/// </summary>
 internal static class ModelList
 {
     public static List<ModelInfo> Items { get; private set; } = new();
+    /// <summary>Fehler von llama-swap; null = verbunden.</summary>
     public static string? Error { get; private set; }
+    /// <summary>Abruf je externem Anbieter (alle Modelle samt Erkennung, Fehler) – für die Einstellungen.</summary>
+    public static List<ProviderResult> ProviderResults { get; private set; } = new();
 
     public static event Action? Changed;
+
+    /// <summary>Kontextgröße eines Modells, falls bekannt (nur externe Anbieter).</summary>
+    public static int? ContextOf(string id) => Items.FirstOrDefault(m => m.Id == id)?.Context;
 
     /// <summary>Liste holen. Fehlt das eingestellte Modell, wird das passende TranslateGemma gewählt.</summary>
     public static async Task LoadAsync(LlmClient llm, Settings settings)
     {
+        Task<List<ProviderResult>> external = LoadProvidersAsync();
+        List<ModelInfo> local = new();
         try
         {
-            Items = await llm.ModelsAsync();
+            local = await llm.ModelsAsync();
             Error = null;
-            if (Items.Count > 0 && !Items.Any(m => m.Id == settings.Model)
-                && Items.FirstOrDefault(m => m.Id.Contains("translategemma", StringComparison.OrdinalIgnoreCase)) is ModelInfo tg)
-            {
-                settings.Model = tg.Id;
-                settings.Save();
-            }
         }
         catch (Exception ex)
         {
@@ -28,7 +33,27 @@ internal static class ModelList
                 ? "llama-swap nicht erreichbar – läuft der Local KI Manager? Adresse prüfen."
                 : ex.Message;
         }
+        ProviderResults = await external;
+        Items = local.Concat(ProviderResults.SelectMany(r => r.Models).Where(m => m.Show)
+            .Select(m => new ModelInfo(m.QualifiedId, m.DisplayName, m.Vision, m.Context, m.Provider.Name))).ToList();
+        try
+        {
+            if (Items.Count > 0 && !Items.Any(m => m.Id == settings.Model)
+                && Items.FirstOrDefault(m => m.Id.Contains("translategemma", StringComparison.OrdinalIgnoreCase)) is ModelInfo tg)
+            {
+                settings.Model = tg.Id;
+                settings.Save();
+            }
+        }
+        catch { }
         Changed?.Invoke();
+    }
+
+    /// <summary>Externe Anbieter neu einlesen und abrufen (entfernte Modelle und eine um „/v1“ ergänzte Adresse werden gespeichert).</summary>
+    private static async Task<List<ProviderResult>> LoadProvidersAsync()
+    {
+        try { return await Providers.LoadAllAsync(ProviderStore.Load()); }
+        catch { return new(); }
     }
 
     public static string DisplayName(string id) => Items.FirstOrDefault(m => m.Id == id)?.Name ?? id;

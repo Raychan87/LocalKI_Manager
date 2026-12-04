@@ -514,13 +514,14 @@ internal sealed class TextRecognizer
     {
         try
         {
+            if (Providers.IsExternal(model)) throw new InvalidOperationException();   // externe Anbieter: kein Laden wie bei llama-swap
             List<RunningModel> running = await llm.RunningAsync(ct);
             onStatus(running.Any(m => m.Id == model && m.State == "ready")
                 ? $"„{ModelList.DisplayName(model)}“ liest den Text …"
                 : $"Modell „{ModelList.DisplayName(model)}“ wird geladen …");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { onStatus("Erkenne Text …"); }
+        catch { onStatus(Providers.IsExternal(model) ? $"„{ModelList.DisplayName(model)}“ liest den Text …" : "Erkenne Text …"); }
 
         var request = new JsonObject
         {

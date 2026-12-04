@@ -84,6 +84,23 @@
         </ScrollViewer>
       </TabItem>
 
+      <!-- Anbieter -->
+      <TabItem Header="Anbieter">
+        <ScrollViewer>
+          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="hint" Margin="0,0,0,4"
+                       Text="Neben dem Local KI Manager lassen sich Modelle anderer Dienste mit OpenAI-kompatibler Schnittstelle einbinden (z. B. Blablador, OpenRouter, Ollama, LM Studio): Adresse und API-Key angeben, die Modelle werden abgerufen und erscheinen in der Modellauswahl als „Anbieter · Modell“. Bildfähigkeit und Kontextgröße werden erkannt und lassen sich je Modell ändern. Die Liste gilt auch für Local KI Chat." />
+            <TextBlock Grid.Row="1" Text="Anbieter" VerticalAlignment="Top" Margin="0,6,0,0" />
+            <ListBox x:Name="providerList" Grid.Row="1" Grid.Column="1" Height="150" />
+            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <Button x:Name="addProviderButton" Content="Hinzufügen …" />
+              <Button x:Name="editProviderButton" Content="Bearbeiten …" IsEnabled="False" />
+              <Button x:Name="removeProviderButton" Content="Entfernen" IsEnabled="False" />
+            </StackPanel>
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
+
       <!-- Texterkennung -->
       <TabItem Header="Texterkennung">
         <ScrollViewer>

@@ -33,7 +33,7 @@ internal sealed class Translator
         PromptFormat format = FormatFor(job.Model, job.Format);
         await CheckLoadedAsync(job.Model, onStatus, ct);
 
-        List<string> chunks = Chunks(job.Text);
+        List<string> chunks = Chunks(job.Text, ChunkCharsFor(ModelList.ContextOf(job.Model)));
         bool romaji = job.Target.Code == Languages.RomajiCode;
         bool alreadyJapanese = job.Source?.Code == "ja";
         double? tokS = null;
@@ -70,6 +70,7 @@ internal sealed class Translator
 
     private async Task CheckLoadedAsync(string model, Action<string> onStatus, CancellationToken ct)
     {
+        if (Providers.IsExternal(model)) return;   // externe Anbieter: kein Laden wie bei llama-swap
         try
         {
             List<RunningModel> running = await llm.RunningAsync(ct);
@@ -136,18 +137,26 @@ internal sealed class Translator
     private static readonly Regex BlankLines = new(@"\n[ \t]*\n\s*", RegexOptions.Compiled);
     private static readonly Regex Sentences = new(@"(?<=[.!?。！？])\s+", RegexOptions.Compiled);
 
-    /// <summary>Text in Abschnitte bis <see cref="ChunkChars"/> teilen – an Absätzen, notfalls an Satzenden.</summary>
-    public static List<string> Chunks(string text)
+    /// <summary>
+    /// Abschnittslänge passend zum Kontext des Modells: Prompt und Antwort müssen zusammen hineinpassen (grob 1,5 Zeichen
+    /// je Token, Antwort etwa so lang wie der Abschnitt, 512 Token für die Anweisung). Unbekannter oder großer Kontext:
+    /// <see cref="ChunkChars"/>.
+    /// </summary>
+    public static int ChunkCharsFor(int? context) =>
+        context is int c ? Math.Clamp((int)((c - 512) / 2 * 1.5), 200, ChunkChars) : ChunkChars;
+
+    /// <summary>Text in Abschnitte bis <paramref name="max"/> Zeichen teilen – an Absätzen, notfalls an Satzenden.</summary>
+    public static List<string> Chunks(string text, int max = ChunkChars)
     {
         text = text.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
         var parts = new List<string>();
         foreach (string paragraph in BlankLines.Split(text))
         {
-            if (paragraph.Length <= ChunkChars) { parts.Add(paragraph); continue; }
+            if (paragraph.Length <= max) { parts.Add(paragraph); continue; }
             var sentence = new StringBuilder();
             foreach (string s in Sentences.Split(paragraph))
             {
-                if (sentence.Length > 0 && sentence.Length + s.Length + 1 > ChunkChars) { parts.Add(sentence.ToString()); sentence.Clear(); }
+                if (sentence.Length > 0 && sentence.Length + s.Length + 1 > max) { parts.Add(sentence.ToString()); sentence.Clear(); }
                 if (sentence.Length > 0) sentence.Append(' ');
                 sentence.Append(s);
             }
@@ -158,7 +167,7 @@ internal sealed class Translator
         var current = new StringBuilder();
         foreach (string t in parts.Where(t => t.Trim().Length > 0))
         {
-            if (current.Length > 0 && current.Length + t.Length + 2 > ChunkChars) { chunks.Add(current.ToString()); current.Clear(); }
+            if (current.Length > 0 && current.Length + t.Length + 2 > max) { chunks.Add(current.ToString()); current.Clear(); }
             if (current.Length > 0) current.Append("\n\n");
             current.Append(t);
         }

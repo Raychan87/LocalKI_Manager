@@ -5,7 +5,14 @@ using System.Text.Json.Nodes;
 
 namespace Local_KI_Chat;
 
-internal sealed record ModelInfo(string Id, string Name, bool Vision, string? Description);
+/// <param name="Name">Anzeigename; bei externen Modellen „Anbieter · Modell“.</param>
+/// <param name="Label">Name des Modells ohne Anbieter (für die gruppierte Auswahl).</param>
+/// <param name="Context">Kontextgröße in Token, falls bekannt (nur externe Anbieter).</param>
+/// <param name="Provider">Name des externen Anbieters; null = llama-swap.</param>
+internal sealed record ModelInfo(string Id, string Name, bool Vision, string? Description, string? Label = null, int? Context = null, string? Provider = null)
+{
+    public bool External => Provider != null;
+}
 
 internal sealed record RunningModel(string Id, string State, string? Name);
 
@@ -18,10 +25,15 @@ internal sealed class ResponseResult
     public Stats Stats { get; } = new();
 }
 
-/// <summary>OpenAI-kompatible API von llama-swap (Port 9292) – auch übers Netz.</summary>
+/// <summary>
+/// OpenAI-kompatible API von llama-swap (Port 9292) – auch übers Netz. Anfragen an Modelle externer Anbieter
+/// („@anbieter/modell“) gehen an deren Adresse mit deren Key.
+/// </summary>
 internal sealed class LlmClient : IDisposable
 {
     private readonly HttpClient http = new() { Timeout = Timeout.InfiniteTimeSpan };
+    /// <summary>Für externe Anbieter: ohne Standard-Header, damit der Key von llama-swap nie an einen fremden Dienst geht.</summary>
+    private readonly HttpClient externalHttp = new() { Timeout = Timeout.InfiniteTimeSpan };
     private string baseUrl = "";
 
     public void Configure(string baseAddress, string key)
@@ -30,7 +42,11 @@ internal sealed class LlmClient : IDisposable
         http.DefaultRequestHeaders.Authorization = key.Length > 0 ? new AuthenticationHeaderValue("Bearer", key) : null;
     }
 
-    public void Dispose() => http.Dispose();
+    public void Dispose()
+    {
+        http.Dispose();
+        externalHttp.Dispose();
+    }
 
     public async Task<List<ModelInfo>> GetModelsAsync(CancellationToken ct = default)
     {
@@ -70,16 +86,33 @@ internal sealed class LlmClient : IDisposable
     {
         request["stream"] = true;
         request["stream_options"] = new JsonObject { ["include_usage"] = true };
-        using var req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v1/chat/completions")
+        string modelId = request["model"]?.GetValue<string>() ?? "";
+        var external = Providers.Resolve(modelId);
+        if (Providers.IsExternal(modelId) && external == null)
+            throw new LlmException(404, "Der Anbieter dieses Modells ist ausgeschaltet oder gelöscht (Einstellungen → Anbieter).");
+        HttpRequestMessage req;
+        if (external is (Provider provider, string providerModel))
         {
-            Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json"),
-        };
+            request["model"] = providerModel;
+            req = Providers.Request(HttpMethod.Post, provider.Url.TrimEnd('/') + "/chat/completions", provider);
+        }
+        else req = new HttpRequestMessage(HttpMethod.Post, baseUrl + "/v1/chat/completions");
+        req.Content = new StringContent(request.ToJsonString(), Encoding.UTF8, "application/json");
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        using HttpResponseMessage r = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        HttpResponseMessage response;
+        try { response = await (external != null ? externalHttp : http).SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct); }
+        catch (HttpRequestException ex) when (external != null)
+        {
+            throw new LlmException(0, $"{external.Value.Provider.Name} nicht erreichbar ({ex.Message}).");
+        }
+        finally { req.Dispose(); }
+        using HttpResponseMessage r = response;
         if (!r.IsSuccessStatusCode)
         {
             string error = await r.Content.ReadAsStringAsync(ct);
-            throw new LlmException((int)r.StatusCode, Truncate(error));
+            if (external != null && (int)r.StatusCode == 401)
+                throw new LlmException(401, $"API-Key von {external.Value.Provider.Name} falsch oder fehlt (Einstellungen → Anbieter).");
+            throw new LlmException((int)r.StatusCode, (external != null ? external.Value.Provider.Name + ": " : "") + Truncate(error));
         }
         var result = new ResponseResult();
         var calls = new SortedDictionary<int, (StringBuilder Id, StringBuilder Name, StringBuilder Args)>();

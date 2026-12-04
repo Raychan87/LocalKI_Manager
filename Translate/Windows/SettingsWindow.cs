@@ -7,7 +7,7 @@ namespace Local_KI_Translate;
 /// </summary>
 internal sealed class SettingsWindow : Form
 {
-    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Markierter Text", "Texterkennung", "Dokumente", "Allgemein" };
+    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Anbieter", "Markierter Text", "Texterkennung", "Dokumente", "Allgemein" };
 
     /// <summary>Erster Eintrag der Bildmodell-Auswahl: kein festes Modell.</summary>
     private const string AutoVisionModel = "Automatisch (erstes bildfähiges Modell)";
@@ -32,6 +32,9 @@ internal sealed class SettingsWindow : Form
     private readonly HotkeyBox hotkey, snipHotkey;
     private readonly TextBox exclusions;
     private readonly Label connection, formatHint, status;
+    private readonly ListBox providerList;
+    private readonly Button addProvider, editProvider, removeProvider;
+    private readonly Icon icon;
     private readonly Button saveButton, closeButton;
 
     public SettingsWindow(Settings settings, LlmClient llm, ISystemOcr systemOcr, Icon icon)
@@ -39,6 +42,7 @@ internal sealed class SettingsWindow : Form
         this.settings = settings;
         this.llm = llm;
         this.systemOcr = systemOcr;
+        this.icon = icon;
         Text = "Local KI Translate – Einstellungen";
         Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
@@ -114,6 +118,14 @@ internal sealed class SettingsWindow : Form
         ocrLanguage.Width = S(300);
         ocrModel.Width = S(330);
         exclusions.Width = S(380);
+        providerList = new ListBox
+        {
+            BackColor = Palette.Surface, ForeColor = Palette.Text, BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false,
+            Width = S(560), Height = S(150), Font = Ui.BaseFont,
+        };
+        addProvider = Ui.NewButton("Hinzufügen …");
+        editProvider = Ui.NewButton("Bearbeiten …");
+        removeProvider = Ui.NewButton("Entfernen");
         foreach (Button b in new[] { testButton, reloadButton })
         {
             b.Size = new Size(Ui.ButtonWidth(b), h);
@@ -143,6 +155,14 @@ internal sealed class SettingsWindow : Form
              "Rōmaji: das Modell übersetzt ins Japanische, die Umschrift macht ein eingebautes Wörterbuch.");
         Field("Hauptsprache", primary);
         Field("Zweitsprache", secondary);
+
+        NewPage();   // Anbieter
+        Hint("Neben dem Local KI Manager lassen sich Modelle anderer Dienste mit OpenAI-kompatibler Schnittstelle einbinden " +
+             "(z. B. Blablador, OpenRouter, Ollama, LM Studio): Adresse und API-Key angeben, die Modelle werden abgerufen und " +
+             "erscheinen in der Modellauswahl als „Anbieter · Modell“. Bildfähigkeit und Kontextgröße werden erkannt und lassen " +
+             "sich je Modell ändern. Die Liste gilt auch für Local KI Chat.");
+        Field("Anbieter", providerList);
+        Field("", addProvider, editProvider, removeProvider);
 
         NewPage();   // Markierter Text
         Hint("Markierten Text in allen Programmen übersetzen: Text in einem beliebigen Programm markieren und einen der " +
@@ -243,6 +263,11 @@ internal sealed class SettingsWindow : Form
         format.SelectedIndexChanged += (_, _) => UpdateFormatHint();
         foreach (CheckBox c in new[] { ccEnabled, hotkeyEnabled, clickEnabled, snipEnabled }) c.CheckedChanged += (_, _) => UpdateEnabled();
         saveButton.Click += (_, _) => Apply();
+        addProvider.Click += async (_, _) => await EditProviderAsync(null);
+        editProvider.Click += async (_, _) => { if (providerList.SelectedItem is ProviderItem item) await EditProviderAsync(item.Provider); };
+        providerList.DoubleClick += async (_, _) => { if (providerList.SelectedItem is ProviderItem item) await EditProviderAsync(item.Provider); };
+        removeProvider.Click += async (_, _) => await RemoveProviderAsync();
+        providerList.SelectedIndexChanged += (_, _) => editProvider.Enabled = removeProvider.Enabled = providerList.SelectedItem != null;
         closeButton.Click += (_, _) => Close();
         KeyDown += (_, e) =>
         {
@@ -471,6 +496,7 @@ internal sealed class SettingsWindow : Form
         else model.Text = current;
         model.SelectionLength = 0;
         FillVisionModels();
+        FillProviders();
         if (ModelList.Error != null) SetConnection("Keine Verbindung: " + ModelList.Error, Palette.Red);
         else if (ModelList.Items.Count > 0) SetConnection($"Verbunden – {ModelList.Items.Count} Modelle.", Palette.Green);
     }
@@ -496,6 +522,64 @@ internal sealed class SettingsWindow : Form
         if (ocrModel.SelectedItem is ModelInfo m) return m.Id;
         string text = ocrModel.Text.Trim();
         return text.Length == 0 || text == AutoVisionModel ? "" : ModelId(text);
+    }
+
+    // ================================================================ Anbieter
+
+    /// <summary>Eintrag der Anbieterliste: „Name – Adresse – 12 Modelle“ (bzw. Fehler, „aus“).</summary>
+    private sealed record ProviderItem(Provider Provider, string Text)
+    {
+        public override string ToString() => Text;
+    }
+
+    private void FillProviders()
+    {
+        string? selected = (providerList.SelectedItem as ProviderItem)?.Provider.Id;
+        providerList.BeginUpdate();
+        providerList.Items.Clear();
+        foreach (Provider p in ProviderStore.Load().Providers)
+        {
+            ProviderResult? r = ModelList.ProviderResults.FirstOrDefault(x => x.Provider.Id == p.Id);
+            string state = Providers.StateText(p, r);
+            providerList.Items.Add(new ProviderItem(p, $"{p.Name}  –  {p.Url}  –  {state}"));
+        }
+        providerList.EndUpdate();
+        foreach (ProviderItem item in providerList.Items)
+            if (item.Provider.Id == selected) providerList.SelectedItem = item;
+        editProvider.Enabled = removeProvider.Enabled = providerList.SelectedItem != null;
+    }
+
+    /// <summary>Anbieter anlegen (null) oder bearbeiten; danach gespeichert und die Modellliste neu geladen.</summary>
+    private async Task EditProviderAsync(Provider? existing)
+    {
+        using var dialog = new ProviderDialog(existing?.Copy() ?? new Provider(), icon);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        ProviderStore store = ProviderStore.Load();
+        int index = store.Providers.FindIndex(p => p.Id == dialog.Result.Id);
+        if (index >= 0) store.Providers[index] = dialog.Result;
+        else store.Providers.Add(dialog.Result);
+        try { store.Save(); }
+        catch (Exception ex) { SetStatus("Anbieter nicht gespeichert: " + ex.Message, Palette.Red); return; }
+        SetStatus($"Anbieter „{dialog.Result.Name}“ gespeichert.", Palette.Green);
+        await TestConnectionAsync();
+    }
+
+    private async Task RemoveProviderAsync()
+    {
+        if (providerList.SelectedItem is not ProviderItem item) return;
+        if (MessageBox.Show(this, $"Anbieter „{item.Provider.Name}“ entfernen?", "Anbieter entfernen", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question) != DialogResult.Yes) return;
+        ProviderStore store = ProviderStore.Load();
+        store.Providers.RemoveAll(p => p.Id == item.Provider.Id);
+        try { store.Save(); }
+        catch (Exception ex) { SetStatus("Nicht gespeichert: " + ex.Message, Palette.Red); return; }
+        await TestConnectionAsync();
+    }
+
+    private void SetStatus(string text, Color color)
+    {
+        status.Text = text;
+        status.ForeColor = color;
     }
 
     private void SetConnection(string text, Color color)

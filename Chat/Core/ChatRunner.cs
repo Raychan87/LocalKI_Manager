@@ -88,12 +88,21 @@ internal sealed class ChatRunner
     {
         chat.Model = model.Id;
         JsonArray tools = Tools(imageTools, webTools);
+        int dropped = 0;
         for (int round = 0; round < MaxRounds; round++)
         {
+            JsonArray messages = ApiMessages(chat, model);
+            int left = FitToContext(messages, model, tools);
+            if (left > dropped)
+            {
+                dropped = left;
+                post(Notice($"Älterer Verlauf weggelassen: {left} Nachricht(en) passen nicht mehr in den Kontext von „{model.Name}“ " +
+                            $"({Providers.ShortContext(model.Context ?? 0)} Token). Für lange Gespräche einen neuen Chat beginnen."));
+            }
             var request = new JsonObject
             {
                 ["model"] = model.Id,
-                ["messages"] = ApiMessages(chat, model),
+                ["messages"] = messages,
             };
             if (tools.Count > 0) request["tools"] = tools.DeepClone();
 
@@ -240,6 +249,51 @@ internal sealed class ChatRunner
             }
         }
         return list;
+    }
+
+    /// <summary>Geschätzte Token je angehängtem Bild (je nach Modell etwa 250–1500).</summary>
+    private const int ImageTokens = 1000;
+
+    /// <summary>
+    /// Ist die Kontextgröße des Modells bekannt (externe Anbieter), ältere Runden weglassen, bis der Verlauf hineinpasst:
+    /// Systemanweisung und die letzte Runde (ab der letzten Nachricht des Nutzers) bleiben immer, weggelassen wird von vorn
+    /// je ganze Runde (Nachricht des Nutzers bis vor die nächste), damit Werkzeugaufrufe und ihre Ergebnisse zusammen bleiben.
+    /// Geschätzt wird grob mit 3 Zeichen je Token; Platz für die Antwort bleibt frei. Ergebnis: Zahl der weggelassenen Nachrichten.
+    /// </summary>
+    private static int FitToContext(JsonArray messages, ModelInfo model, JsonArray tools)
+    {
+        if (model.Context is not int context || messages.Count < 3) return 0;
+        int reserve = Math.Clamp(context / 4, 1024, 8192);   // für die Antwort
+        int budget = context - reserve - Estimate(tools.ToJsonString().Length) - Estimate(messages[0]!);
+        var sizes = messages.Skip(1).Select(n => Estimate(n!)).ToList();
+        int total = sizes.Sum();
+        if (total <= budget) return 0;
+
+        // Anfänge der Runden (Index in messages); die letzte Runde bleibt immer
+        var starts = Enumerable.Range(1, messages.Count - 1).Where(i => messages[i]?["role"]?.GetValue<string>() == "user").ToList();
+        int keepFrom = 1;
+        for (int r = 0; r < starts.Count - 1 && total > budget; r++)
+        {
+            int next = starts[r + 1];
+            for (int i = keepFrom; i < next; i++) total -= sizes[i - 1];
+            keepFrom = next;
+        }
+        if (keepFrom <= 1) return 0;
+        int removed = keepFrom - 1;
+        for (int i = 0; i < removed; i++) messages.RemoveAt(1);
+        return removed;
+    }
+
+    private static int Estimate(int chars) => chars / 3 + 4;
+
+    /// <summary>Geschätzte Token einer API-Nachricht: Text grob, Bilder pauschal.</summary>
+    private static int Estimate(JsonNode message)
+    {
+        if (message["content"] is not JsonArray parts) return Estimate(message.ToJsonString().Length);
+        int tokens = 4;
+        foreach (JsonNode? part in parts)
+            tokens += part?["type"]?.GetValue<string>() == "image_url" ? ImageTokens : Estimate(part?["text"]?.ToString().Length ?? 0);
+        return tokens + (message["tool_calls"] is JsonNode calls ? Estimate(calls.ToJsonString().Length) : 0);
     }
 
     /// <summary>PNG, JPEG, GIF oder BMP (das, was llama.cpp/stb_image sicher liest) – erkannt an den ersten Bytes.</summary>
