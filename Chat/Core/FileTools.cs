@@ -1,0 +1,552 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Local_KI_Chat;
+
+/// <summary>Wann der Chat vor einer Aktion nachfragt (je Chat in der Eingabeleiste).</summary>
+internal static class PermissionModes
+{
+    /// <summary>Fragt bei Erstellen, Schreiben, Umbenennen, Löschen und Befehlen.</summary>
+    public const string AskChanges = "askChanges";
+    /// <summary>Fragt nur beim Löschen und bei Befehlen.</summary>
+    public const string AskDelete = "askDelete";
+    /// <summary>Fragt nur bei Befehlen.</summary>
+    public const string AskCommands = "askCommands";
+    /// <summary>Fragt nie.</summary>
+    public const string Yolo = "yolo";
+
+    public static string Normalize(string? mode) => mode is AskDelete or AskCommands or Yolo ? mode : AskChanges;
+}
+
+/// <summary>Ein für den Chat freigegebener Ort mit vollem Pfad.</summary>
+internal sealed record GrantedLocation(Location Location, bool Write, string Root);
+
+/// <summary>
+/// Datei-Werkzeuge für das Modell, beschränkt auf die für den Chat freigegebenen Ordner: auflisten, lesen, suchen,
+/// schreiben, ersetzen, Ordner anlegen, umbenennen/verschieben, löschen (in den Papierkorb) und – wenn eingeschaltet –
+/// Befehle ausführen (PowerShell bzw. bash). Pfade beginnen mit dem Namen des Ortes („Projekte/src/main.cs“); alles
+/// außerhalb der Orte wird abgelehnt, auch über Verknüpfungen. Befehle selbst lassen sich nicht auf den Ordner
+/// beschränken – deshalb fragt der Chat bei ihnen außer im YOLO-Modus immer nach.
+/// </summary>
+internal sealed class FileTools
+{
+    private const int MaxReadChars = 60_000;
+    private const int MaxOutputChars = 20_000;
+    private const int MaxListEntries = 500;
+    private const int MaxSearchResults = 200;
+    private static readonly HashSet<string> SkippedFolders = new(StringComparer.OrdinalIgnoreCase) { ".git", "node_modules", ".vs" };
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private readonly List<GrantedLocation> grants;
+    private readonly bool commands;
+    private readonly string mode;
+    private readonly Func<string, string, CancellationToken, Task<bool>> confirm;
+
+    /// <param name="confirm">Rückfrage an den Nutzer (Titel, Details) – true = erlaubt.</param>
+    public FileTools(List<GrantedLocation> grants, bool commands, string mode, Func<string, string, CancellationToken, Task<bool>> confirm)
+    {
+        this.grants = grants;
+        this.commands = commands && grants.Any(g => g.Write);
+        this.mode = PermissionModes.Normalize(mode);
+        this.confirm = confirm;
+    }
+
+    /// <summary>Freigaben eines Chats auflösen (unbekannte oder nicht vorhandene Orte entfallen).</summary>
+    public static List<GrantedLocation> Grants(IEnumerable<FolderGrant> folders, List<Location> locations)
+    {
+        var list = new List<GrantedLocation>();
+        foreach (FolderGrant f in folders)
+        {
+            Location? l = locations.FirstOrDefault(x => x.Id == f.LocationId);
+            if (l == null || l.Path.Trim().Length == 0) continue;
+            try
+            {
+                string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(l.Path.Trim()));
+                if (Directory.Exists(root) && !list.Any(x => x.Location.Id == l.Id)) list.Add(new GrantedLocation(l, f.Write, root));
+            }
+            catch { }
+        }
+        return list;
+    }
+
+    public bool Active => grants.Count > 0;
+
+    /// <summary>Dieselben Ordner, nur lesend und ohne Befehle (für Sub-Agenten mit „nur lesen“).</summary>
+    public FileTools ReadOnly() => new(grants.Select(g => g with { Write = false }).ToList(), false, mode, confirm);
+
+    // ------------------------------------------------------------------ Beschreibung für das Modell
+
+    public static bool Handles(string name) => name.StartsWith("files_", StringComparison.Ordinal) || name == "run_command";
+
+    public JsonArray Definitions()
+    {
+        var list = new JsonArray
+        {
+            Tool("files_list", "Listet Dateien und Ordner eines freigegebenen Ordners auf (mit Größe und Änderungsdatum).",
+                 new() { ["path"] = Str("Ordner, beginnt mit dem Namen des Ortes, z. B. „Projekte“ oder „Projekte/src“"),
+                         ["depth"] = Int("Wie tief in Unterordner (1–3, Standard 1)") }, "path"),
+            Tool("files_read", "Liest eine Textdatei (mit Zeilennummern). Lange Dateien abschnittsweise mit start_line lesen.",
+                 new() { ["path"] = Str("Datei, z. B. „Projekte/README.md“"), ["start_line"] = Int("Erste Zeile (ab 1)"),
+                         ["max_lines"] = Int("Höchstens so viele Zeilen (Standard 600)") }, "path"),
+            Tool("files_search", "Sucht Dateien nach Namen (Muster wie *.cs) und/oder Inhalt (Text, ohne Groß-/Kleinschreibung).",
+                 new() { ["path"] = Str("Ordner, in dem gesucht wird"), ["name"] = Str("Namensmuster, z. B. *.md (leer = alle)"),
+                         ["text"] = Str("Text, der in der Datei vorkommen soll (leer = egal)") }, "path"),
+        };
+        if (grants.Any(g => g.Write))
+        {
+            list.Add(Tool("files_write", "Schreibt eine Textdatei (legt sie samt Ordnern an oder überschreibt sie komplett).",
+                new() { ["path"] = Str("Datei"), ["content"] = Str("Vollständiger neuer Inhalt") }, "path", "content"));
+            list.Add(Tool("files_replace", "Ersetzt einen Textabschnitt in einer Datei (für kleine Änderungen statt die Datei neu zu schreiben). " +
+                "old_text muss genau einmal vorkommen (mit Leerzeichen und Einrückung), außer replace_all ist true.",
+                new() { ["path"] = Str("Datei"), ["old_text"] = Str("Bisheriger Text"), ["new_text"] = Str("Neuer Text"),
+                        ["replace_all"] = Bool("Alle Vorkommen ersetzen") }, "path", "old_text", "new_text"));
+            list.Add(Tool("files_create_folder", "Legt einen Ordner an (auch mehrere Ebenen).", new() { ["path"] = Str("Ordner") }, "path"));
+            list.Add(Tool("files_move", "Benennt eine Datei oder einen Ordner um oder verschiebt sie (auch zwischen freigegebenen Orten mit Vollzugriff).",
+                new() { ["from"] = Str("Bisheriger Pfad"), ["to"] = Str("Neuer Pfad") }, "from", "to"));
+            list.Add(Tool("files_delete", "Löscht eine Datei oder einen Ordner samt Inhalt (in den Papierkorb).", new() { ["path"] = Str("Datei oder Ordner") }, "path"));
+        }
+        if (commands)
+            list.Add(Tool("run_command", OperatingSystem.IsWindows()
+                    ? "Führt einen PowerShell-Befehl aus (Windows) und liefert die Ausgabe. Für Python: python … bzw. py …"
+                    : "Führt einen bash-Befehl aus (Linux) und liefert die Ausgabe. Für Python: python3 …",
+                new() { ["command"] = Str("Der Befehl"), ["folder"] = Str("Arbeitsordner, ein freigegebener Ordner mit Vollzugriff (Standard: der erste)"),
+                        ["timeout_seconds"] = Int("Abbruch nach so vielen Sekunden (Standard 120, höchstens 1800)") }, "command"));
+        return list;
+    }
+
+    /// <summary>Abschnitt für die Systemanweisung: welche Orte es gibt und was erlaubt ist.</summary>
+    public string Prompt()
+    {
+        var text = new StringBuilder("Du hast Zugriff auf diese Ordner des Nutzers (Pfade in den files_-Werkzeugen beginnen mit dem Namen):");
+        foreach (GrantedLocation g in grants)
+            text.Append($"\n- {g.Location.Name}: {(g.Write ? "Vollzugriff" : "nur lesen")} ({g.Root})");
+        text.Append("\nLies Dateien, bevor du sie änderst. Für kleine Änderungen files_replace statt files_write.");
+        if (commands) text.Append(OperatingSystem.IsWindows()
+            ? " Mit run_command kannst du PowerShell-Befehle in einem Ordner mit Vollzugriff ausführen."
+            : " Mit run_command kannst du bash-Befehle in einem Ordner mit Vollzugriff ausführen.");
+        if (mode != PermissionModes.Yolo)
+            text.Append(" Manche Aktionen muss der Nutzer bestätigen; lehnt er ab, versuche es nicht auf anderem Weg.");
+        return text.ToString();
+    }
+
+    // ------------------------------------------------------------------ Ausführen
+
+    public async Task<string> RunAsync(string name, JsonObject args, CancellationToken ct)
+    {
+        try
+        {
+            return name switch
+            {
+                "files_list" => List(Str(args, "path"), Math.Clamp(Int(args, "depth") ?? 1, 1, 3)),
+                "files_read" => Read(Str(args, "path"), Int(args, "start_line") ?? 1, Int(args, "max_lines") ?? 600),
+                "files_search" => Search(Str(args, "path"), Str(args, "name"), Str(args, "text"), ct),
+                "files_write" => await WriteAsync(Str(args, "path"), args["content"]?.ToString() ?? "", ct),
+                "files_replace" => await ReplaceAsync(Str(args, "path"), args["old_text"]?.ToString() ?? "", args["new_text"]?.ToString() ?? "",
+                                                      args["replace_all"] is JsonValue v && v.TryGetValue(out bool all) && all, ct),
+                "files_create_folder" => await CreateFolderAsync(Str(args, "path"), ct),
+                "files_move" => await MoveAsync(Str(args, "from"), Str(args, "to"), ct),
+                "files_delete" => await DeleteAsync(Str(args, "path"), ct),
+                "run_command" => await RunCommandAsync(Str(args, "command"), Str(args, "folder"), Math.Clamp(Int(args, "timeout_seconds") ?? 120, 5, 1800), ct),
+                _ => "Fehler: unbekanntes Werkzeug.",
+            };
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (ToolException ex) { return "Fehler: " + ex.Message; }
+        catch (Exception ex) { return "Fehler: " + ex.Message; }
+    }
+
+    private sealed class ToolException(string message) : Exception(message);
+
+    /// <summary>Bestätigung je nach Modus. kind: "create", "write", "delete", "command".</summary>
+    private async Task Allow(string kind, string title, string detail, CancellationToken ct)
+    {
+        bool ask = mode switch
+        {
+            PermissionModes.Yolo => false,
+            PermissionModes.AskCommands => kind == "command",
+            PermissionModes.AskDelete => kind is "delete" or "command",
+            _ => true,
+        };
+        if (ask && !await confirm(title, detail, ct)) throw new ToolException("Der Nutzer hat das abgelehnt.");
+    }
+
+    /// <summary>
+    /// Pfad des Modells („Ort/Unterordner/Datei“) in einen vollen Pfad innerhalb eines freigegebenen Ortes auflösen.
+    /// Abgelehnt: unbekannter Ort, Pfade außerhalb (.., Laufwerke, Verknüpfungen nach draußen), Schreiben ohne Vollzugriff.
+    /// </summary>
+    private (GrantedLocation Grant, string Full) Resolve(string path, bool write)
+    {
+        if (grants.Count == 0) throw new ToolException("Für diesen Chat ist kein Ordner freigegeben.");
+        string raw = path.Trim();
+        string p = raw.Replace('\\', '/').Trim('/');
+        string first = p.Split('/')[0];
+        GrantedLocation? g = grants.FirstOrDefault(x => x.Location.Name.Equals(first, StringComparison.OrdinalIgnoreCase));
+        string rest;
+        if (g != null) rest = p.Length > first.Length ? p[(first.Length + 1)..] : "";
+        else if (Path.IsPathFullyQualified(raw)
+                 && grants.FirstOrDefault(x => IsInside(x.Root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw)))) is GrantedLocation byRoot)
+        {
+            g = byRoot;   // das Modell hat den vollen Pfad genommen; geprüft wird unten wie sonst auch
+            rest = Path.GetRelativePath(byRoot.Root, Path.GetFullPath(raw));
+            if (rest == ".") rest = "";
+        }
+        else throw new ToolException($"Unbekannter Ort „{first}“. Pfade beginnen mit einem dieser Namen: {string.Join(", ", grants.Select(x => x.Location.Name))}.");
+        if (OperatingSystem.IsWindows() && rest.Contains(':')) throw new ToolException("Ungültiger Pfad.");
+        if (write && !g.Write) throw new ToolException($"Für „{g.Location.Name}“ gibt es nur Lesezugriff.");
+        string full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(g.Root, rest)));
+        if (!IsInside(g.Root, full)) throw new ToolException("Der Pfad liegt außerhalb des freigegebenen Ordners.");
+        CheckLinks(g.Root, full);
+        return (g, full);
+    }
+
+    private static bool IsInside(string root, string full) =>
+        full.Equals(root, PathComparison) || full.StartsWith(root + Path.DirectorySeparatorChar, PathComparison);
+
+    /// <summary>Verknüpfungen (Symlinks, Junctions) auf dem Weg dürfen nicht aus dem Ort hinausführen.</summary>
+    private static void CheckLinks(string root, string full)
+    {
+        string current = root;
+        foreach (string part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            FileSystemInfo info = Directory.Exists(current) ? new DirectoryInfo(current) : new FileInfo(current);
+            if (!info.Exists) return;
+            if (info.LinkTarget == null) continue;
+            FileSystemInfo? target = info.ResolveLinkTarget(returnFinalTarget: true);
+            if (target == null || !IsInside(root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.FullName))))
+                throw new ToolException("Der Pfad führt über eine Verknüpfung aus dem freigegebenen Ordner hinaus.");
+        }
+    }
+
+    /// <summary>Pfad für Meldungen: „Ort/relativ“.</summary>
+    private static string Show(GrantedLocation g, string full) =>
+        (g.Location.Name + "/" + Path.GetRelativePath(g.Root, full).Replace('\\', '/')).TrimEnd('/', '.');
+
+    private string List(string path, int depth)
+    {
+        var (g, full) = Resolve(path, false);
+        if (!Directory.Exists(full)) throw new ToolException($"Ordner nicht gefunden: {path}");
+        var lines = new List<string>();
+        void Walk(string folder, int level, string indent)
+        {
+            IEnumerable<string> dirs, files;
+            try
+            {
+                dirs = Directory.GetDirectories(folder).Order(StringComparer.OrdinalIgnoreCase);
+                files = Directory.GetFiles(folder).Order(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception ex) { lines.Add(indent + "(nicht lesbar: " + ex.Message + ")"); return; }
+            foreach (string d in dirs)
+            {
+                if (lines.Count >= MaxListEntries) return;
+                // Verknüpfungen (Symlinks, Junctions) nur zeigen, nicht betreten – sie können aus dem Ort hinausführen
+                bool link = new DirectoryInfo(d).LinkTarget != null;
+                lines.Add($"{indent}📁 {Path.GetFileName(d)}/" + (link ? "  (Verknüpfung)" : ""));
+                if (level < depth && !link && !SkippedFolders.Contains(Path.GetFileName(d))) Walk(d, level + 1, indent + "  ");
+            }
+            foreach (string f in files)
+            {
+                if (lines.Count >= MaxListEntries) return;
+                var info = new FileInfo(f);
+                lines.Add($"{indent}{info.Name}  ({Size(info.Length)}, {info.LastWriteTime:yyyy-MM-dd HH:mm})");
+            }
+        }
+        Walk(full, 1, "");
+        if (lines.Count == 0) return $"{Show(g, full)}: leer";
+        return Show(g, full) + ":\n" + string.Join("\n", lines) + (lines.Count >= MaxListEntries ? $"\n… (nach {MaxListEntries} Einträgen abgebrochen)" : "");
+    }
+
+    private string Read(string path, int start, int maxLines)
+    {
+        var (g, full) = Resolve(path, false);
+        if (!File.Exists(full)) throw new ToolException($"Datei nicht gefunden: {path}");
+        string? text = ReadText(full, out long size);
+        if (text == null) return $"{Show(g, full)} ist keine Textdatei ({Size(size)}).";
+        string[] lines = text.Replace("\r\n", "\n").Split('\n');
+        start = Math.Clamp(start, 1, Math.Max(1, lines.Length));
+        maxLines = Math.Clamp(maxLines, 1, 5000);
+        var result = new StringBuilder($"{Show(g, full)} ({lines.Length} Zeilen)\n");
+        int i = start - 1;
+        for (; i < lines.Length && i < start - 1 + maxLines; i++)
+        {
+            if (result.Length > MaxReadChars) break;
+            result.Append($"{i + 1,5}| {lines[i]}\n");
+        }
+        if (i < lines.Length) result.Append($"… weiter ab Zeile {i + 1} (start_line={i + 1})");
+        return result.ToString();
+    }
+
+    private string Search(string path, string pattern, string text, CancellationToken ct)
+    {
+        var (g, full) = Resolve(path, false);
+        if (!Directory.Exists(full)) throw new ToolException($"Ordner nicht gefunden: {path}");
+        Regex? name = pattern.Trim().Length == 0 ? null
+            : new Regex("^" + Regex.Escape(pattern.Trim()).Replace(@"\*", ".*").Replace(@"\?", ".") + "$", RegexOptions.IgnoreCase);
+        var results = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(full);
+        while (pending.Count > 0 && results.Count < MaxSearchResults)
+        {
+            ct.ThrowIfCancellationRequested();
+            string folder = pending.Pop();
+            try
+            {
+                foreach (string d in Directory.GetDirectories(folder))
+                    if (!SkippedFolders.Contains(Path.GetFileName(d)) && new DirectoryInfo(d).LinkTarget == null) pending.Push(d);
+                foreach (string f in Directory.GetFiles(folder))
+                {
+                    if (results.Count >= MaxSearchResults) break;
+                    if (name != null && !name.IsMatch(Path.GetFileName(f))) continue;
+                    if (text.Length > 0)
+                    {
+                        if (new FileInfo(f).LinkTarget != null) continue;   // Datei-Verknüpfung: Inhalt kann außerhalb liegen
+                        if (new FileInfo(f).Length > 2_000_000 || ReadText(f, out _) is not string content) continue;
+                        int at = content.IndexOf(text, StringComparison.OrdinalIgnoreCase);
+                        if (at < 0) continue;
+                        int line = content.AsSpan(0, at).Count('\n') + 1;
+                        results.Add($"{Show(g, f)}:{line}: {content.Split('\n')[line - 1].Trim().Truncate(160)}");
+                    }
+                    else results.Add(Show(g, f));
+                }
+            }
+            catch (UnauthorizedAccessException) { }
+            catch (IOException) { }
+        }
+        if (results.Count == 0) return "Nichts gefunden.";
+        return string.Join("\n", results) + (results.Count >= MaxSearchResults ? $"\n… (nach {MaxSearchResults} Treffern abgebrochen)" : "");
+    }
+
+    private async Task<string> WriteAsync(string path, string content, CancellationToken ct)
+    {
+        var (g, full) = Resolve(path, true);
+        if (Directory.Exists(full)) throw new ToolException("Das ist ein Ordner.");
+        bool exists = File.Exists(full);
+        await Allow(exists ? "write" : "create", (exists ? "Datei überschreiben: " : "Datei anlegen: ") + Show(g, full), Preview(content), ct);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
+        return $"{(exists ? "Überschrieben" : "Angelegt")}: {Show(g, full)} ({Size(new FileInfo(full).Length)})";
+    }
+
+    private async Task<string> ReplaceAsync(string path, string oldText, string newText, bool all, CancellationToken ct)
+    {
+        var (g, full) = Resolve(path, true);
+        if (!File.Exists(full)) throw new ToolException($"Datei nicht gefunden: {path}");
+        if (oldText.Length == 0) throw new ToolException("old_text ist leer.");
+        string? content = ReadText(full, out _);
+        if (content == null) throw new ToolException("Keine Textdatei.");
+        // Zeilenenden der Datei beibehalten, das Modell schickt meist \n
+        bool crlf = content.Contains("\r\n");
+        if (crlf) { oldText = oldText.Replace("\r\n", "\n").Replace("\n", "\r\n"); newText = newText.Replace("\r\n", "\n").Replace("\n", "\r\n"); }
+        int count = Regex.Matches(content, Regex.Escape(oldText)).Count;
+        if (count == 0) throw new ToolException("old_text kommt in der Datei nicht vor (Leerzeichen und Einrückung prüfen, ggf. neu lesen).");
+        if (count > 1 && !all) throw new ToolException($"old_text kommt {count}-mal vor – mehr Umgebung angeben oder replace_all setzen.");
+        await Allow("write", "Datei ändern: " + Show(g, full), "– " + Preview(oldText, 1500) + "\n+ " + Preview(newText, 1500), ct);
+        string updated = all ? content.Replace(oldText, newText) : ReplaceFirst(content, oldText, newText);
+        Encoding encoding = DetectEncoding(full);
+        await File.WriteAllTextAsync(full, updated, encoding, ct);
+        return $"Geändert: {Show(g, full)} ({count} Stelle{(count == 1 ? "" : "n")})";
+    }
+
+    private async Task<string> CreateFolderAsync(string path, CancellationToken ct)
+    {
+        var (g, full) = Resolve(path, true);
+        if (Directory.Exists(full)) return $"Gibt es schon: {Show(g, full)}";
+        await Allow("create", "Ordner anlegen: " + Show(g, full), "", ct);
+        Directory.CreateDirectory(full);
+        return $"Angelegt: {Show(g, full)}/";
+    }
+
+    private async Task<string> MoveAsync(string from, string to, CancellationToken ct)
+    {
+        var (gFrom, source) = Resolve(from, true);
+        var (gTo, target) = Resolve(to, true);
+        bool folder = Directory.Exists(source);
+        if (!folder && !File.Exists(source)) throw new ToolException($"Nicht gefunden: {from}");
+        if (source.Equals(gFrom.Root, PathComparison)) throw new ToolException("Der freigegebene Ordner selbst lässt sich nicht verschieben.");
+        if (File.Exists(target) || Directory.Exists(target)) throw new ToolException($"Ziel gibt es schon: {to}");
+        await Allow("write", "Umbenennen/verschieben: " + Show(gFrom, source), "→ " + Show(gTo, target), ct);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        if (folder) Directory.Move(source, target);
+        else File.Move(source, target);
+        return $"Verschoben: {Show(gFrom, source)} → {Show(gTo, target)}";
+    }
+
+    private async Task<string> DeleteAsync(string path, CancellationToken ct)
+    {
+        var (g, full) = Resolve(path, true);
+        bool folder = Directory.Exists(full);
+        if (!folder && !File.Exists(full)) throw new ToolException($"Nicht gefunden: {path}");
+        if (full.Equals(g.Root, PathComparison)) throw new ToolException("Der freigegebene Ordner selbst lässt sich nicht löschen.");
+        string detail = folder ? $"Ordner samt Inhalt ({Directory.EnumerateFileSystemEntries(full, "*", SearchOption.AllDirectories).Take(10001).Count()} Einträge)" : Size(new FileInfo(full).Length);
+        await Allow("delete", (folder ? "Ordner löschen: " : "Datei löschen: ") + Show(g, full), detail + " – kommt in den Papierkorb", ct);
+        await Trash.MoveAsync(full, folder);
+        return $"In den Papierkorb: {Show(g, full)}";
+    }
+
+    private async Task<string> RunCommandAsync(string command, string folder, int timeout, CancellationToken ct)
+    {
+        if (!commands) throw new ToolException("Befehle sind für diesen Chat nicht eingeschaltet.");
+        if (command.Trim().Length == 0) throw new ToolException("Kein Befehl.");
+        GrantedLocation first = grants.First(x => x.Write);
+        var (g, dir) = folder.Trim().Length > 0 ? Resolve(folder, true) : (first, first.Root);
+        if (!Directory.Exists(dir)) throw new ToolException($"Ordner nicht gefunden: {folder}");
+        await Allow("command", "Befehl ausführen in " + Show(g, dir), command, ct);
+
+        var start = new ProcessStartInfo
+        {
+            WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            start.FileName = "powershell.exe";
+            foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+                         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; " + command })
+                start.ArgumentList.Add(a);
+        }
+        else
+        {
+            start.FileName = "/bin/bash";
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add(command);
+        }
+        start.Environment["PYTHONIOENCODING"] = "utf-8";
+        using Process process = Process.Start(start) ?? throw new ToolException("Befehl ließ sich nicht starten.");
+        process.StandardInput.Close();
+        var output = new StringBuilder();
+        void Add(string? line)
+        {
+            if (line == null) return;
+            lock (output) { if (output.Length < MaxOutputChars * 2) output.AppendLine(line); }
+        }
+        process.OutputDataReceived += (_, e) => Add(e.Data);
+        process.ErrorDataReceived += (_, e) => Add(e.Data);
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(timeout));
+        bool timedOut = false;
+        try { await process.WaitForExitAsync(limit.Token); }
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            if (ct.IsCancellationRequested) throw;
+            timedOut = true;
+        }
+        if (!timedOut) process.WaitForExit();   // restliche Ausgabe abholen
+        string text;
+        lock (output) text = output.ToString().TrimEnd();
+        if (text.Length > MaxOutputChars) text = text[..(MaxOutputChars / 2)] + "\n… (gekürzt) …\n" + text[^(MaxOutputChars / 2)..];
+        return (timedOut ? $"Abgebrochen nach {timeout} s." : $"Exit-Code {process.ExitCode}.") + (text.Length > 0 ? "\n" + text : " (keine Ausgabe)");
+    }
+
+    // ------------------------------------------------------------------ Hilfen
+
+    /// <summary>Textdatei lesen; null = Binärdatei (Nullbytes am Anfang) oder nicht lesbar. size = Dateigröße.</summary>
+    public static string? ReadText(string path, out long size)
+    {
+        size = 0;
+        try
+        {
+            var info = new FileInfo(path);
+            size = info.Length;
+            if (size > 20_000_000) return null;
+            byte[] data = File.ReadAllBytes(path);
+            int check = Math.Min(data.Length, 8192);
+            for (int i = 0; i < check; i++) if (data[i] == 0) return null;
+            using var reader = new StreamReader(new MemoryStream(data), new UTF8Encoding(false), detectEncodingFromByteOrderMarks: true);
+            return reader.ReadToEnd();
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Kodierung einer vorhandenen Datei beibehalten (UTF-8 mit oder ohne BOM, UTF-16).</summary>
+    private static Encoding DetectEncoding(string path)
+    {
+        byte[] head = new byte[3];
+        using (FileStream f = File.OpenRead(path)) _ = f.Read(head, 0, 3);
+        if (head[0] == 0xEF && head[1] == 0xBB && head[2] == 0xBF) return new UTF8Encoding(true);
+        if (head[0] == 0xFF && head[1] == 0xFE) return Encoding.Unicode;
+        if (head[0] == 0xFE && head[1] == 0xFF) return Encoding.BigEndianUnicode;
+        return new UTF8Encoding(false);
+    }
+
+    private static string ReplaceFirst(string text, string oldText, string newText)
+    {
+        int i = text.IndexOf(oldText, StringComparison.Ordinal);
+        return text[..i] + newText + text[(i + oldText.Length)..];
+    }
+
+    private static string Preview(string text, int max = 4000) => text.Length > max ? text[..max] + "\n… (" + (text.Length - max) + " Zeichen mehr)" : text;
+
+    public static string Size(long bytes) => bytes switch
+    {
+        < 1024 => bytes + " B",
+        < 1024 * 1024 => (bytes / 1024.0).ToString("0.#") + " KB",
+        _ => (bytes / 1024.0 / 1024).ToString("0.#") + " MB",
+    };
+
+    private static string Str(JsonObject args, string key) => args[key]?.ToString() ?? "";
+
+    private static int? Int(JsonObject args, string key) => args[key] switch
+    {
+        JsonValue v when v.TryGetValue(out int i) => i,
+        JsonValue v when v.TryGetValue(out double d) => (int)d,
+        JsonValue v when int.TryParse(v.ToString(), out int i) => i,
+        _ => null,
+    };
+
+    private static JsonObject Str(string description) => new() { ["type"] = "string", ["description"] = description };
+    private static JsonObject Int(string description) => new() { ["type"] = "integer", ["description"] = description };
+    private static JsonObject Bool(string description) => new() { ["type"] = "boolean", ["description"] = description };
+
+    private static JsonObject Tool(string name, string description, JsonObject properties, params string[] required) => new()
+    {
+        ["type"] = "function",
+        ["function"] = new JsonObject
+        {
+            ["name"] = name, ["description"] = description,
+            ["parameters"] = new JsonObject
+            {
+                ["type"] = "object", ["properties"] = properties,
+                ["required"] = new JsonArray(required.Select(r => (JsonNode)JsonValue.Create(r)!).ToArray()),
+            },
+        },
+    };
+}
+
+/// <summary>Löschen in den Papierkorb: Windows über die Shell, Linux mit „gio trash“ (ohne gio wird nicht gelöscht).</summary>
+internal static class Trash
+{
+    public static async Task MoveAsync(string path, bool folder)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (folder)
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            else
+                Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(path, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+                    Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+            return;
+        }
+        var start = new ProcessStartInfo("gio") { UseShellExecute = false, RedirectStandardError = true, CreateNoWindow = true };
+        start.ArgumentList.Add("trash");
+        start.ArgumentList.Add(path);
+        Process? p;
+        try { p = Process.Start(start); }
+        catch { throw new IOException("„gio“ fehlt – ohne Papierkorb wird nicht gelöscht (Paket libglib2.0-bin)."); }
+        if (p == null) throw new IOException("„gio trash“ ließ sich nicht starten.");
+        string error = await p.StandardError.ReadToEndAsync();
+        await p.WaitForExitAsync();
+        if (p.ExitCode != 0) throw new IOException("Papierkorb: " + error.Trim());
+    }
+}
+
+internal static class StringExtensions
+{
+    public static string Truncate(this string s, int max) => s.Length > max ? s[..max] + " …" : s;
+}

@@ -216,3 +216,57 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 .modelTable input[type="text"] { width: 90px; }
 .dialogButtons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 ::-webkit-scrollbar { width: 10px; height: 10px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 5px; } ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------------- Projekte (Seitenleiste) */
+#projectArea { display: flex; flex-direction: column; margin: 0 -4px; padding: 0 4px; max-height: 32vh; overflow-y: auto; flex: none; }
+.projectsHeader { display: flex; align-items: center; justify-content: space-between; margin-top: 2px; }
+.projectsHeader .action { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 15px; padding: 0 4px; }
+.projectsHeader .action:hover { color: var(--text); }
+.projectEntry { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 8px; cursor: pointer; color: var(--entryText); }
+.projectEntry:hover { background: var(--surface); }
+.projectEntry.active { background: var(--accentSoft); color: var(--text); }
+.projectEntry .title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.projectEntry .action { visibility: hidden; border: 0; background: none; cursor: pointer; padding: 0 3px; color: var(--muted); }
+.projectEntry:hover .action, .projectEntry.active .action { visibility: visible; }
+.chatEntry .projectTag { font-size: 11px; color: var(--muted); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+
+/* ---------------- Eingabeleiste: Agent, Ordner */
+#agentSelect { background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; max-width: 190px; }
+#composer { position: relative; }
+#folderPanel { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 30; background: var(--surface2); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 24px var(--shadow); display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
+#folderPanel h4 { margin: 4px 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.folderRow { display: flex; align-items: center; gap: 10px; }
+.folderRow .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folderRow select, #folderPanel select { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 3px 6px; }
+#folderPanel label { display: flex; align-items: center; gap: 8px; }
+
+/* ---------------- Rückfrage im Chat */
+.confirmCard { border: 1px solid var(--accentLine); background: var(--accentSoft); border-radius: 10px; padding: 10px 12px; margin: 8px auto 16px; }
+.confirmCard .title { font-weight: 600; margin-bottom: 4px; word-break: break-all; }
+.confirmCard pre { white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow-y: auto; background: var(--code); padding: 8px; border-radius: 7px; margin: 6px 0; font-size: 12px; }
+.confirmCard .bar { justify-content: flex-end; }
+
+/* ---------------- Listen in Einstellungen und Dialogen */
+.entryList { display: flex; flex-direction: column; gap: 4px; }
+.entryList:empty { display: none; }
+.entry { display: flex; align-items: center; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+.entry .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.entry .info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry .icon { font-size: 18px; width: 24px; text-align: center; flex: none; }
+.entry .text { flex: 1; min-width: 0; word-break: break-word; }
+.entry input[type="text"], .entry .text input { flex: 1; }
+.entry select { padding: 3px 6px !important; }
+/* Sub-Agenten: Auswahl darf schrumpfen (sonst so breit wie der längste Modellname), Name bleibt einzeilig */
+#agentSubs .entry select { flex: 0 1 auto; min-width: 0; max-width: 45%; text-overflow: ellipsis; }
+#agentSubs .entry select.subWrite { flex: none; }
+#settingsMemoryModel { max-width: 260px; }
+#agentSubs .entry .text { flex: 1 1 auto; min-width: 90px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.entry .missing { color: var(--red); }
+.btn.danger { color: var(--red); }
+.btn.confirm, button.confirm { color: var(--red); }
+.checks { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.checks label { flex-direction: row !important; color: var(--text) !important; }
+.iconInput { width: 70px; text-align: center; }
+.columns { display: flex; gap: 20px; } .column { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.modal .bar input.grow, .settingsPage .bar input.grow { flex: 1; }

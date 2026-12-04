@@ -6,6 +6,23 @@ namespace Local_KI_Chat;
 /// <summary>Eingehender Anhang aus der Oberfläche (Datei-Auswahl, Ziehen, Strg+V).</summary>
 internal sealed record NewAttachment(string Name, string Mime, byte[] Data);
 
+/// <summary>Ein Sub-Agent, wie er in diesem Chat läuft: Agent, Modell (aufgelöst) und ob er in den Ordnern schreiben darf.</summary>
+internal sealed record SubAgentRun(Agent Agent, ModelInfo Model, bool Write);
+
+/// <summary>Was für eine Antwort gilt: Agent, Projekt, eingeschaltete Werkzeuge, Ordner, Skills, Sub-Agenten.</summary>
+internal sealed class RunOptions
+{
+    public required Agent Agent { get; init; }
+    public Project? Project { get; init; }
+    public bool Web { get; init; }
+    public bool Images { get; init; }
+    public bool Memory { get; init; }
+    public required FileTools Files { get; init; }
+    /// <summary>Skills, die der Agent laden darf.</summary>
+    public List<Skill> Skills { get; init; } = new();
+    public List<SubAgentRun> SubAgents { get; init; } = new();
+}
+
 /// <summary>
 /// Eine Runde im Chat: Nachricht speichern, Modell streamen lassen, Werkzeugaufrufe (Web, Bild-MCP) ausführen und
 /// ihre Ergebnisse zurückgeben, bis das Modell ohne Aufruf antwortet. Meldungen an die Oberfläche über post().
@@ -84,14 +101,14 @@ internal sealed class ChatRunner
 
     // ------------------------------------------------------------------ Antwort
 
-    public async Task RespondAsync(Conversation chat, ModelInfo model, bool imageTools, bool webTools, CancellationToken ct)
+    public async Task RespondAsync(Conversation chat, ModelInfo model, RunOptions o, CancellationToken ct)
     {
         chat.Model = model.Id;
-        JsonArray tools = Tools(imageTools, webTools);
+        JsonArray tools = Tools(o, sub: false);
         int dropped = 0;
         for (int round = 0; round < MaxRounds; round++)
         {
-            JsonArray messages = ApiMessages(chat, model);
+            JsonArray messages = ApiMessages(chat, model, o);
             int left = FitToContext(messages, model, tools);
             if (left > dropped)
             {
@@ -144,7 +161,7 @@ internal sealed class ChatRunner
             foreach (ToolCall a in answer.ToolCalls)
             {
                 post(new JsonObject { ["type"] = "toolStart", ["id"] = a.Id, ["name"] = a.Name, ["arguments"] = a.Arguments });
-                Message toolResult = await RunToolAsync(chat, a, ct);
+                Message toolResult = await RunToolAsync(Path.Combine("chats", chat.Id, "images"), a, o, sub: false, ct);
                 chat.Messages.Add(toolResult);
                 post(new JsonObject { ["type"] = "toolEnd", ["message"] = ToJson(toolResult, chat.Messages.Count - 1) });
                 History.Save(chat);
@@ -153,11 +170,16 @@ internal sealed class ChatRunner
         post(Notice($"Nach {MaxRounds} Werkzeug-Runden angehalten."));
     }
 
-    private JsonArray Tools(bool imageTools, bool webTools)
+    /// <param name="sub">Für einen Sub-Agenten: ohne Gedächtnis und ohne weitere Sub-Agenten.</param>
+    private JsonArray Tools(RunOptions o, bool sub)
     {
         var list = new JsonArray();
-        if (webTools) foreach (JsonNode? w in WebTools.Definitions()) list.Add(w!.DeepClone());
-        if (imageTools && mcp.Connected)
+        if (o.Web) foreach (JsonNode? w in WebTools.Definitions()) list.Add(w!.DeepClone());
+        foreach (JsonNode? f in o.Files.Definitions()) list.Add(f!.DeepClone());
+        if (o.Skills.Count > 0) foreach (JsonNode? k in Skills.Definitions(o.Skills)) list.Add(k!.DeepClone());
+        if (!sub && o.Memory) foreach (JsonNode? m in Memory.Definitions()) list.Add(m!.DeepClone());
+        if (!sub && o.SubAgents.Count > 0) list.Add(DelegateDefinition(o));
+        if (o.Images && mcp.Connected)
             foreach (McpTool w in mcp.Tools)
                 list.Add(new JsonObject
                 {
@@ -167,7 +189,7 @@ internal sealed class ChatRunner
         return list;
     }
 
-    private async Task<Message> RunToolAsync(Conversation chat, ToolCall a, CancellationToken ct)
+    private async Task<Message> RunToolAsync(string imageFolder, ToolCall a, RunOptions o, bool sub, CancellationToken ct)
     {
         var n = new Message { Role = "tool", ToolCallId = a.Id, ToolName = a.Name };
         JsonObject args;
@@ -175,14 +197,42 @@ internal sealed class ChatRunner
         catch { n.Text = "Fehler: Die Argumente sind kein gültiges JSON: " + a.Arguments; n.Error = true; return n; }
         try
         {
-            if (WebTools.Handles(a.Name))
+            if (WebTools.Handles(a.Name) && o.Web)
                 n.Text = await WebTools.RunAsync(a.Name, args, ct);
+            else if (FileTools.Handles(a.Name) && o.Files.Active)
+            {
+                n.Text = await o.Files.RunAsync(a.Name, args, ct);
+                n.Error = n.Text.StartsWith("Fehler:", StringComparison.Ordinal);
+            }
+            else if (Skills.Handles(a.Name) && o.Skills.Count > 0)
+            {
+                n.Text = Skills.Run(a.Name, args, o.Skills);
+                n.Error = n.Text.StartsWith("Fehler:", StringComparison.Ordinal);
+            }
+            else if (Memory.Handles(a.Name) && o.Memory && !sub)
+            {
+                var (read, write) = Memory.Scope(o.Project);
+                n.Text = Memory.Run(a.Name, args, read, write);
+                n.Error = n.Text.StartsWith("Fehler:", StringComparison.Ordinal);
+            }
+            else if (a.Name == DelegateTool && !sub)
+            {
+                string name = args["agent"]?.ToString() ?? "";
+                SubAgentRun? target = o.SubAgents.FirstOrDefault(x => x.Agent.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+                if (target == null) { n.Text = $"Unbekannter Sub-Agent „{name}“. Verfügbar: {string.Join(", ", o.SubAgents.Select(x => x.Agent.Name))}."; n.Error = true; }
+                else
+                {
+                    var (text, images) = await RunSubAgentAsync(target, args["task"]?.ToString() ?? "", a.Id, imageFolder, o, ct);
+                    n.Text = text;
+                    n.Images = images;
+                }
+            }
             else if (mcp.Tools.Any(w => w.Name == a.Name))
             {
                 McpResult e = await mcp.CallAsync(a.Name, args, f => post(ProgressJson("toolProgress", a.Id, f)), ct);
                 n.Error = e.Error;
                 n.Text = e.Text;
-                n.Images = SaveImages(Path.Combine("chats", chat.Id, "images"), e);
+                n.Images = SaveImages(imageFolder, e);
             }
             else { n.Text = $"Unbekanntes Werkzeug „{a.Name}“."; n.Error = true; }
         }
@@ -210,19 +260,152 @@ internal sealed class ChatRunner
         return list;
     }
 
+    // ------------------------------------------------------------------ Systemanweisung
+
+    /// <summary>
+    /// Anweisung des Agenten, dazu Projekt (Anweisung, Dateien), Gedächtnis und Hinweise zu den eingeschalteten Werkzeugen.
+    /// Sub-Agenten bekommen nur ihre eigene Anweisung und die Werkzeug-Hinweise.
+    /// </summary>
+    private string SystemPrompt(RunOptions o, bool sub, Agent? agent = null)
+    {
+        agent ??= o.Agent;
+        var text = new StringBuilder(agent.Prompt.Trim());
+        if (!sub && o.Project is Project p)
+        {
+            text.Append($"\n\n# Projekt „{p.Name}“");
+            if (p.Description.Trim().Length > 0) text.Append("\n" + p.Description.Trim());
+            if (p.Instructions.Trim().Length > 0) text.Append("\n\n## Anweisungen des Projekts\n" + p.Instructions.Trim());
+            if (p.Files.Count > 0) text.Append("\n\n## Projektdateien (Wissen)" + Projects.Knowledge(p));
+        }
+        var hints = new List<string>();
+        if (o.Web)
+            hints.Add("Für aktuelle Fakten, Nachrichten oder wenn du unsicher bist: web_search nutzen und danach wichtige Treffer mit " +
+                      "web_read öffnen; nenne die Quellen als Links.");
+        if (o.Images)
+            hints.Add(mcp.Connected
+                ? "Bilder erzeugst oder bearbeitest du mit den image_-Werkzeugen – sie erscheinen automatisch im Chat, beschreibe sie danach " +
+                  "nur kurz (Rezept, Modell, Seed). Angehängte Bilder haben einen Wert upload:…, den du bei Bild-Werkzeugen als Parameter image angibst."
+                : "Der Bild-MCP ist gerade nicht erreichbar – keine Bilder möglich.");
+        if (o.Files.Active) hints.Add(o.Files.Prompt());
+        if (o.Skills.Count > 0) hints.Add(Skills.Prompt(o.Skills));
+        if (!sub && o.SubAgents.Count > 0)
+            hints.Add("Hilfsaufgaben kannst du mit delegate_task an Sub-Agenten abgeben – vor allem solche, bei denen viel gelesen " +
+                      "oder gesucht wird und ein kurzes Ergebnis reicht (Ordner erkunden, im Web recherchieren, prüfen). Sie arbeiten " +
+                      "selbstständig und liefern einen Bericht; die eigentliche Arbeit und Änderungen machst du selbst. Sub-Agenten: " +
+                      string.Join("; ", o.SubAgents.Select(x => $"{x.Agent.Name} – {x.Agent.Description}" + (x.Write ? "" : " (nur lesen)"))) +
+                      ". Beschreibe die Aufgabe vollständig mit allem Hintergrund, der Sub-Agent kennt den Chat nicht.");
+        if (hints.Count > 0) text.Append("\n\n# Werkzeuge\n" + string.Join("\n", hints));
+        if (!sub && o.Memory)
+        {
+            var (read, _) = Memory.Scope(o.Project);
+            text.Append("\n\n# Gedächtnis\nDas hast du dir aus früheren Chats gemerkt:\n" + Memory.Prompt(read) +
+                        "\nMerke dir mit memory_save Dauerhaftes, das in künftigen Chats nützt (Vorlieben, Fakten, Absprachen), oder wenn der " +
+                        "Nutzer darum bittet; korrigiere mit memory_update, lösche Veraltetes mit memory_delete. Nichts Vertrauliches merken. " +
+                        "Erwähne das Gedächtnis nur, wenn es passt.");
+        }
+        text.Append($"\n\nHeute ist {DateTime.Now:dddd, dd.MM.yyyy, HH:mm} Uhr.");
+        return text.ToString();
+    }
+
+    // ------------------------------------------------------------------ Sub-Agenten
+
+    private const string DelegateTool = "delegate_task";
+    private const int MaxSubRounds = 10;
+
+    private static JsonObject DelegateDefinition(RunOptions o) => new()
+    {
+        ["type"] = "function",
+        ["function"] = new JsonObject
+        {
+            ["name"] = DelegateTool,
+            ["description"] = "Gibt eine Teilaufgabe an einen Sub-Agenten ab und liefert sein Ergebnis. Sub-Agenten: " +
+                              string.Join("; ", o.SubAgents.Select(x => $"{x.Agent.Name} ({x.Agent.Description})")),
+            ["parameters"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["agent"] = new JsonObject
+                    {
+                        ["type"] = "string", ["description"] = "Name des Sub-Agenten",
+                        ["enum"] = new JsonArray(o.SubAgents.Select(x => (JsonNode)JsonValue.Create(x.Agent.Name)!).ToArray()),
+                    },
+                    ["task"] = new JsonObject { ["type"] = "string", ["description"] = "Vollständige Aufgabe mit allem nötigen Hintergrund" },
+                },
+                ["required"] = new JsonArray("agent", "task"),
+            },
+        },
+    };
+
+    /// <summary>
+    /// Ein Sub-Agent bearbeitet eine Aufgabe mit seinem Modell und seinen Werkzeugen (Web, Bilder, Skills nach seiner
+    /// Vorgabe; Ordner des Chats nur lesend oder wie der Chat; ohne Gedächtnis und ohne weitere Sub-Agenten).
+    /// Fortschritt erscheint unter der Werkzeug-Karte.
+    /// </summary>
+    private async Task<(string Text, List<ChatImage> Images)> RunSubAgentAsync(SubAgentRun run, string task, string callId,
+                                                                             string imageFolder, RunOptions parent, CancellationToken ct)
+    {
+        if (task.Trim().Length == 0) return ("Fehler: keine Aufgabe.", new());
+        var (agent, model) = (run.Agent, run.Model);
+        var o = new RunOptions
+        {
+            Agent = agent, Web = agent.Web, Images = agent.Images, Memory = false,
+            Files = run.Write ? parent.Files : parent.Files.ReadOnly(), Skills = Skills.For(agent, settings),
+        };
+        JsonArray tools = Tools(o, sub: true);
+        var messages = new JsonArray
+        {
+            new JsonObject { ["role"] = "system", ["content"] = SystemPrompt(o, sub: true) },
+            new JsonObject { ["role"] = "user", ["content"] = task },
+        };
+        var images = new List<ChatImage>();
+        void Progress(string text) => post(new JsonObject { ["type"] = "toolProgress", ["id"] = callId, ["text"] = $"{agent.Icon} {agent.Name} ({model.Name}): {text}" });
+        for (int round = 0; round < MaxSubRounds; round++)
+        {
+            Progress(round == 0 ? "arbeitet …" : "denkt weiter …");
+            var send = (JsonArray)messages.DeepClone();
+            FitToContext(send, model, tools);
+            var request = new JsonObject { ["model"] = model.Id, ["messages"] = send };
+            if (tools.Count > 0) request["tools"] = tools.DeepClone();
+            ResponseResult result;
+            try { result = await llm.StreamAsync(request, _ => { }, _ => { }, ct); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { return ($"Fehler beim Sub-Agenten {agent.Name}: {ChatController.ErrorText(ex)}", images); }
+            var answer = new JsonObject { ["role"] = "assistant", ["content"] = result.Text.ToString() };
+            if (result.ToolCalls.Count == 0) return (result.Text.ToString().Trim() is { Length: > 0 } t ? t : "(keine Antwort)", images);
+            answer["tool_calls"] = new JsonArray(result.ToolCalls.Select(a => (JsonNode)new JsonObject
+            {
+                ["id"] = a.Id, ["type"] = "function", ["function"] = new JsonObject { ["name"] = a.Name, ["arguments"] = a.Arguments },
+            }).ToArray());
+            messages.Add(answer);
+            foreach (ToolCall a in result.ToolCalls)
+            {
+                Progress(ToolLabel(a.Name) + " …");
+                Message r = await RunToolAsync(imageFolder, a, o, sub: true, ct);
+                images.AddRange(r.Images);
+                string content = r.Text.Length > 20000 ? r.Text[..20000] + "\n… (gekürzt)" : r.Text;
+                messages.Add(new JsonObject { ["role"] = "tool", ["tool_call_id"] = a.Id, ["content"] = content });
+            }
+        }
+        return ($"Der Sub-Agent {agent.Name} hat nach {MaxSubRounds} Runden ohne Ergebnis angehalten.", images);
+    }
+
+    private static string ToolLabel(string name) => name switch
+    {
+        "web_search" => "sucht im Web",
+        "web_read" => "liest eine Seite",
+        "run_command" => "führt einen Befehl aus",
+        _ when name.StartsWith("files_", StringComparison.Ordinal) => "arbeitet mit Dateien",
+        _ when name.StartsWith("skill_", StringComparison.Ordinal) => "liest einen Skill",
+        _ when name.StartsWith("image", StringComparison.Ordinal) => "erzeugt ein Bild",
+        _ => name,
+    };
+
     // ------------------------------------------------------------------ Verlauf → API
 
-    private JsonArray ApiMessages(Conversation chat, ModelInfo model)
+    private JsonArray ApiMessages(Conversation chat, ModelInfo model, RunOptions o)
     {
-        var list = new JsonArray
-        {
-            new JsonObject
-            {
-                ["role"] = "system",
-                ["content"] = settings.SystemPrompt + $"\n\nHeute ist {DateTime.Now:dddd, dd.MM.yyyy, HH:mm} Uhr."
-                              + (mcp.Connected ? "" : "\nDer Bild-MCP ist gerade nicht erreichbar – keine Bilder möglich."),
-            },
-        };
+        var list = new JsonArray { new JsonObject { ["role"] = "system", ["content"] = SystemPrompt(o, sub: false) } };
         // Werkzeugaufrufe ohne Antwort (z. B. nach Abbruch) würden die API verwirren: nur vollständige Paare senden
         var answered = chat.Messages.Where(n => n.Role == "tool").Select(n => n.ToolCallId).ToHashSet();
         foreach (Message n in chat.Messages)

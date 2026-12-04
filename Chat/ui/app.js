@@ -28,6 +28,9 @@ const post = (o) => bridge.post(o);
 const state = {
   models: [], tools: [], chatId: null, busy: false, attachments: [], settings: {},
   running: [], gallery: [], imageInputs: {}, imageBusy: false, providers: [],
+  agents: [], defaultAgentIds: [], locations: [], projects: [], memory: [], skills: [],
+  currentProject: null,                       // in der Seitenleiste gewähltes Projekt (Filter der Chatliste)
+  chat: { projectId: null, folders: [], mode: "askChanges", commands: false },   // Einstellungen des offenen Chats
 };
 
 // ------------------------------------------------------------------ Markdown
@@ -219,7 +222,11 @@ function toolCard(a) {
 }
 
 // Anzeigenamen der Werkzeuge und Bereiche des Bild-MCP (unbekannte: Name mit Leerzeichen statt _)
-const TOOL_LABELS = { web_search: "🔎 Websuche", web_read: "🌐 Seite lesen", paint_by_numbers_from_image: "🖼 Malen nach Zahlen aus Bild",
+const TOOL_LABELS = { web_search: "🔎 Websuche", web_read: "🌐 Seite lesen",
+  files_list: "📁 Ordner ansehen", files_read: "📄 Datei lesen", files_search: "🔎 Dateien suchen", files_write: "✏️ Datei schreiben",
+  files_replace: "✏️ Datei ändern", files_create_folder: "📁 Ordner anlegen", files_move: "↔️ Umbenennen/Verschieben", files_delete: "🗑 Löschen",
+  run_command: "⌨️ Befehl", memory_save: "🧠 Gemerkt", memory_update: "🧠 Gedächtnis geändert", memory_delete: "🧠 Vergessen",
+  delegate_task: "🤝 Sub-Agent", paint_by_numbers_from_image: "🖼 Malen nach Zahlen aus Bild",
   animate_sticker: "🖼 Sticker animieren", list_characters: "🖼 Figuren-Liste", list_recipes: "🖼 Rezepte-Liste" };
 const AREA_LABELS = { anime: "Anime", scene: "Szene", background: "Hintergrund", manga: "Manga", sticker: "Sticker", photo: "Foto",
   gui_text: "GUI-Text", edit: "Bearbeiten", paint_by_numbers: "Malen nach Zahlen", nsfw: "NSFW" };
@@ -274,6 +281,14 @@ function showChat(c) {
   }
   regenerateButton();
   if (c.model && state.models.some((m) => m.id === c.model)) $("#modelSelect").value = c.model;
+  // Einstellungen dieses Chats: Agent, Projekt, Ordner, Modus, Befehle
+  state.chat = { projectId: c.projectId || null, folders: c.folders || [], mode: c.mode || "askChanges", commands: !!c.commands };
+  if (c.agentId && state.agents.some((a) => a.id === c.agentId)) {
+    const changed = $("#agentSelect").value !== c.agentId;
+    $("#agentSelect").value = c.agentId;
+    if (changed && !c.messages.length) applyAgentToggles();
+  }
+  showFolderButton(); $("#folderPanel").hidden = true;
   markChatList();
   scrollDown(true);
 }
@@ -340,7 +355,9 @@ input.addEventListener("keydown", (e) => {
 });
 
 function options() {
-  return { model: $("#modelSelect").value, web: $("#toggleWeb").classList.contains("on"), images: $("#toggleImages").classList.contains("on") };
+  return { model: $("#modelSelect").value, web: $("#toggleWeb").classList.contains("on"), images: $("#toggleImages").classList.contains("on"),
+           memory: $("#toggleMemory").classList.contains("on"), agent: $("#agentSelect").value,
+           folders: state.chat.folders, mode: state.chat.mode, commands: state.chat.commands };
 }
 
 function submit() {
@@ -393,6 +410,7 @@ function setBusy(on) {
   if (!on) regenerateButton(); else document.querySelectorAll(".regenerateButton, .editButton").forEach((x) => x.remove());
 }
 $("#sendButton").onclick = () => state.busy ? post({ type: "stop" }) : submit();
+$("#toggleMemory").onclick = (e) => e.currentTarget.classList.toggle("on");
 for (const s of ["#toggleWeb", "#toggleImages"])
   $(s).onclick = (e) => { e.currentTarget.classList.toggle("on"); const o = options(); post({ type: "toolToggles", web: o.web, images: o.images }); };
 $("#modelSelect").onchange = () => showStatus();
@@ -494,17 +512,24 @@ document.addEventListener("click", (e) => { if (!e.target.closest("#contextMenu"
 $("#lightbox").onclick = () => $("#lightbox").hidden = true;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#providerDialog").hidden) { $("#providerDialog").hidden = true; providerEdit = null; return; }
+  if (e.key === "Escape" && !$("#agentDialog").hidden) { $("#agentDialog").hidden = true; return; }
+  if (e.key === "Escape" && !$("#skillDialog").hidden) { $("#skillDialog").hidden = true; return; }
+  if (e.key === "Escape" && !$("#projectDialog").hidden) { $("#projectDialog").hidden = true; return; }
+  if (e.key === "Escape" && !$("#folderPanel").hidden) { $("#folderPanel").hidden = true; return; }
   if (e.key === "Escape") { $("#lightbox").hidden = true; $("#contextMenu").hidden = true; if (state.busy) post({ type: "stop" }); }
   if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); newChat(); }
 });
 
 // ------------------------------------------------------------------ Seitenleiste
 
-function newChat() { if (state.busy) return; showTab("chatView"); post({ type: "newChat" }); input.focus(); }
+function newChat() { if (state.busy) return; showTab("chatView"); post({ type: "newChat", projectId: state.currentProject }); input.focus(); }
 $("#newChat").onclick = newChat;
 
 function showChatList(list) {
+  state.chatList = list;
+  if (state.currentProject) list = list.filter((c) => c.projectId === state.currentProject);
   const z = $("#chatList"); z.innerHTML = "";
+  if (state.currentProject && !list.length) z.append(el("div", "muted small", "Noch kein Chat in diesem Projekt – „＋ Neuer Chat“."));
   const today = new Date().toDateString(), yesterday = new Date(Date.now() - 864e5).toDateString();
   let group = null;
   for (const c of list) {
@@ -515,7 +540,10 @@ function showChatList(list) {
     const t = el("span", "title", c.title); e.title = c.title;
     const rename = el("button", "action", "✎"); rename.title = "Umbenennen";
     const del = el("button", "action", "🗑"); del.title = "Löschen";
-    e.append(t, rename, del);
+    e.append(t);
+    const project = !state.currentProject && c.projectId ? state.projects.find((p) => p.id === c.projectId) : null;
+    if (project) { const tag = el("span", "projectTag", "📁 " + project.name); tag.title = "Projekt " + project.name; e.append(tag); }
+    e.append(rename, del);
     e.onclick = (ev) => { if (ev.target === rename || ev.target === del || ev.target.tagName === "INPUT") return; if (!state.busy) { showTab("chatView"); post({ type: "openChat", id: c.id }); } };
     rename.onclick = () => {
       const i = el("input"); i.value = c.title; t.replaceWith(i); i.focus(); i.select();
@@ -637,7 +665,10 @@ function openSettings() {
   const e = state.settings;
   $("#settingsServer").value = e.server || "127.0.0.1"; $("#settingsSwapPort").value = e.swapPort || 9292; $("#settingsMcpPort").value = e.mcpPort || 9294;
   $("#settingsKey").value = ""; $("#settingsKey").placeholder = e.keySet ? "gespeichert – leer lassen, um ihn zu behalten" : "Key aus der Datei config.yaml bzw. LLAMA_SWAP_KEY";
-  $("#settingsDeleteKey").checked = false; $("#settingsSystemPrompt").value = e.systemPrompt || "";
+  $("#settingsDeleteKey").checked = false; $("#settingsMemoryEnabled").checked = e.memoryEnabled !== false;
+  $("#settingsMemoryCurate").checked = e.memoryCurate !== false;
+  fillModelSelect($("#settingsMemoryModel"), e.memoryModel || "", "Wie der Chat");
+  post({ type: "memoryLoad" });
   $("#settingsTheme").value = e.theme || "system";
   showSettingsPage("settingsConnection");
   $("#settings").hidden = false; $("#settingsServer").focus();
@@ -660,12 +691,13 @@ function applyTheme() {
 }
 systemDark.addEventListener("change", () => { if ((state.settings.theme || "system") === "system") applyTheme(); });
 $("#settingsCancel").onclick = () => $("#settings").hidden = true;
-$("#settingsDefault").onclick = () => $("#settingsSystemPrompt").value = state.settings.defaultSystemPrompt || "";
 $("#settingsSave").onclick = () => {
   const e = { type: "saveSettings", server: $("#settingsServer").value.trim() || "127.0.0.1", swapPort: Number($("#settingsSwapPort").value) || 9292,
-    mcpPort: Number($("#settingsMcpPort").value) || 9294, key: $("#settingsKey").value.trim(), deleteKey: $("#settingsDeleteKey").checked, systemPrompt: $("#settingsSystemPrompt").value,
-    theme: $("#settingsTheme").value };
-  Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, systemPrompt: e.systemPrompt, theme: e.theme, keySet: state.settings.keySet || !!e.key });
+    mcpPort: Number($("#settingsMcpPort").value) || 9294, key: $("#settingsKey").value.trim(), deleteKey: $("#settingsDeleteKey").checked,
+    memoryEnabled: $("#settingsMemoryEnabled").checked, memoryCurate: $("#settingsMemoryCurate").checked,
+    memoryModel: $("#settingsMemoryModel").value, theme: $("#settingsTheme").value };
+  Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, memoryEnabled: e.memoryEnabled, memoryCurate: e.memoryCurate,
+    memoryModel: e.memoryModel, theme: e.theme, keySet: state.settings.keySet || !!e.key });
   applyTheme();
   post(e); $("#settings").hidden = true; $("#connectionText").textContent = "verbinde …";
 };
@@ -706,7 +738,7 @@ function openProvider(p) {
   $("#providerEnabled").checked = p ? p.enabled : true;
   $("#providerModels").innerHTML = ""; providerStatus("");
   $("#providerDialog").hidden = false;
-  if (p?.url) fetchProviderModels(); else $("#providerName").focus();
+  if (p?.url) fetchProviderModels(true); else $("#providerName").focus();
 }
 
 function providerStatus(text, kind) { const z = $("#providerStatus"); z.textContent = text; z.className = "small " + (kind || "muted"); }
@@ -716,11 +748,12 @@ function providerFields() {
            deleteKey: $("#providerDeleteKey").checked, enabled: $("#providerEnabled").checked };
 }
 
-function fetchProviderModels() {
+/** useCache (beim Öffnen): einen Abruf der letzten 10 Minuten zeigen; „Modelle abrufen“ ruft immer neu ab. */
+function fetchProviderModels(useCache) {
   if (!$("#providerUrl").value.trim()) { providerStatus("Bitte die Adresse angeben.", "error"); return; }
   if (providerEdit.models) { const t = providerTableSettings(); if (t.error) { providerStatus(t.error, "error"); return; } providerEdit.pending = t.settings; }
   providerStatus("Rufe Modelle ab und erkenne Bild und Kontext …"); $("#providerFetch").disabled = true;
-  post({ type: "providerDetect", provider: providerFields() });
+  post({ type: "providerDetect", provider: providerFields(), useCache: useCache === true });
 }
 $("#providerFetch").onclick = fetchProviderModels;
 
@@ -728,9 +761,10 @@ function providerModels(m) {
   if (!providerEdit || $("#providerDialog").hidden) return;
   $("#providerFetch").disabled = false;
   providerEdit.id = m.id; $("#providerUrl").value = m.url;   // Adresse evtl. um „/v1“ ergänzt
-  if (m.error) { providerStatus(m.error, "error"); return; }
+  if (m.error && !m.cachedFrom) { providerStatus(m.error, "error"); return; }
   providerEdit.models = m.models;
   showProviderModels(providerEdit.pending); providerEdit.pending = null;
+  if (m.cachedFrom) providerStatus(`${m.error} Gezeigt: letzter Stand vom ${m.cachedFrom}.`, "error");
 }
 
 /** Was die Erkennung gefunden hat, z. B. „Bild: ja (Modellliste) · Kontext: 128k (Ollama)“. */
@@ -748,8 +782,8 @@ function showProviderModels(previous) {
   t.append(head);
   for (const x of providerEdit.models) {
     const s = previous?.[x.id] ?? { show: x.show, vision: x.vision, context: x.context };
-    if (x.isNew) r.classList.add("new");
     const r = el("tr"); r.dataset.id = x.id;
+    if (x.isNew) r.classList.add("new");
     const show = el("input"); show.type = "checkbox"; show.checked = s.show ?? false; show.onchange = providerCount;
     const vision = el("select");
     for (const [v, txt] of [["", "Automatisch"], ["true", "Ja"], ["false", "Nein"]]) { const o = el("option", null, txt); o.value = v; vision.append(o); }
@@ -930,6 +964,406 @@ function showGallery(list) {
   }
 }
 
+// ------------------------------------------------------------------ Agenten
+
+/** Knopf mit Rückfrage per zweitem Klick (wie „Löschen“ an Nachrichten). */
+function confirmButton(text, cls, action) {
+  const b = el("button", cls, text);
+  b.onclick = (e) => {
+    e.stopPropagation();
+    if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Wirklich?"; setTimeout(() => { b.classList.remove("confirm"); b.textContent = text; }, 4000); return; }
+    action();
+  };
+  return b;
+}
+
+/** Hauptagenten: im Chat wählbar (Hilfsagenten nur als Sub-Agenten). */
+const mainAgents = () => state.agents.filter((a) => !a.helper);
+const currentAgent = () => state.agents.find((a) => a.id === $("#agentSelect").value) || mainAgents()[0];
+
+/** Modellauswahl füllen; empty = Text der Option mit leerem Wert (z. B. „Wie der Chat“). Unbekannte Werte bleiben sichtbar. */
+function fillModelSelect(s, value, empty) {
+  s.innerHTML = "";
+  if (empty) { const o = el("option", null, empty); o.value = ""; s.append(o); }
+  for (const m of state.models) { const o = el("option", null, m.name + (m.context ? " · " + shortContext(m.context) : "")); o.value = m.id; s.append(o); }
+  if (value && !state.models.some((m) => m.id === value)) { const o = el("option", null, value + " (nicht verfügbar)"); o.value = value; s.append(o); }
+  s.value = value || (empty ? "" : state.models[0]?.id || "");
+  const tip = () => s.title = s.selectedOptions[0]?.textContent || ""; tip(); s.onchange = tip;   // gekürzter Name: vollständig als Tooltip
+}
+
+function showAgents() {
+  // Auswahl in der Eingabeleiste: nur Hauptagenten
+  const s = $("#agentSelect"); const previous = s.value || state.settings.lastAgent; s.innerHTML = "";
+  for (const a of mainAgents()) { const o = el("option", null, `${a.icon} ${a.name}`); o.value = a.id; o.title = a.description; s.append(o); }
+  s.value = mainAgents().some((a) => a.id === previous) ? previous : (mainAgents()[0]?.id || "");
+  // Liste in den Einstellungen: erst Haupt-, dann Hilfsagenten
+  const z = $("#agentList"); z.innerHTML = "";
+  for (const helper of [false, true]) {
+    const group = state.agents.filter((a) => !!a.helper === helper);
+    if (!group.length) continue;
+    z.append(el("div", "muted small", helper ? "Hilfsagenten (nur als Sub-Agenten)" : "Hauptagenten (Auswahl im Chat)"));
+    for (const a of group) {
+      const e = el("div", "entry");
+      const info = el("div", "info");
+      const tools = [a.web && "🌐", a.images && "🖼", a.memory && !helper && "🧠"].filter(Boolean).join(" ");
+      const subs = a.subAgents.map((x) => state.agents.find((b) => b.id === x.agentId)?.name).filter(Boolean);
+      const skills = a.skills == null ? "" : a.skills.length ? ` · Skills: ${a.skills.length}` : " · ohne Skills";
+      info.append(el("span", null, a.name), el("span", "muted small", a.description || "—"),
+                  el("span", "muted small", (tools ? "Werkzeuge: " + tools : "ohne Web/Bilder") + skills + (subs.length ? " · Sub-Agenten: " + subs.join(", ") : "")));
+      const edit = el("button", "btn flat", "Bearbeiten …"); edit.onclick = () => openAgent(a);
+      e.append(el("span", "icon", a.icon), info, edit);
+      z.append(e);
+    }
+  }
+  $("#agentsRestore").hidden = state.defaultAgentIds.every((id) => state.agents.some((a) => a.id === id));
+  fillProjectAgents();
+}
+
+/** Werkzeug-Schalter auf die Vorgaben des gewählten Agenten setzen. */
+function applyAgentToggles() {
+  const a = currentAgent(); if (!a) return;
+  $("#toggleWeb").classList.toggle("on", a.web);
+  $("#toggleImages").classList.toggle("on", a.images);
+  $("#toggleMemory").classList.toggle("on", a.memory);
+}
+$("#agentSelect").onchange = applyAgentToggles;
+
+let agentEdit = null;
+function openAgent(a) {
+  agentEdit = a ? structuredClone(a) : { id: null, name: "", icon: "🤖", description: "", prompt: "", web: true, images: false, memory: true, helper: false, skills: null, subAgents: [] };
+  $("#agentTitle").textContent = a ? "Agent bearbeiten" : "Agent anlegen";
+  $("#agentIcon").value = agentEdit.icon; $("#agentName").value = agentEdit.name; $("#agentDescription").value = agentEdit.description;
+  $("#agentPrompt").value = agentEdit.prompt;
+  $("#agentWeb").checked = agentEdit.web; $("#agentImages").checked = agentEdit.images; $("#agentMemory").checked = agentEdit.memory;
+  $("#agentHelper").checked = !!agentEdit.helper;
+  // Skills: alle (null), keine ([]) oder ausgewählte
+  $("#agentSkillMode").value = agentEdit.skills == null ? "all" : agentEdit.skills.length ? "some" : "none";
+  const ks = $("#agentSkills"); ks.innerHTML = "";
+  for (const k of state.skills) {
+    const c = el("input"); c.type = "checkbox"; c.value = k.id; c.checked = agentEdit.skills == null || agentEdit.skills.includes(k.id);
+    const l = el("label"); const span = el("span"); span.append(c, " " + k.name + (k.enabled ? "" : " (aus)")); span.title = k.description; l.append(span); ks.append(l);
+  }
+  if (!state.skills.length) ks.append(el("span", "muted small", "Noch keine Skills – siehe Reiter „Skills“."));
+  const skillMode = () => ks.hidden = $("#agentSkillMode").value !== "some" || !state.skills.length;
+  $("#agentSkillMode").onchange = skillMode; skillMode();
+  // Sub-Agenten: alle anderen Agenten, je mit Modell
+  const z = $("#agentSubs"); z.innerHTML = "";
+  for (const other of state.agents.filter((x) => x.id !== agentEdit.id)) {
+    const current = agentEdit.subAgents.find((x) => x.agentId === other.id);
+    const e = el("div", "entry"); e.dataset.id = other.id;
+    const check = el("input"); check.type = "checkbox"; check.checked = !!current;
+    const model = el("select"); model.className = "subModel"; fillModelSelect(model, current?.model || "", "Wie der Chat");
+    const write = el("select"); write.className = "subWrite";
+    for (const [v, t] of [["", "Nur lesen"], ["1", "Wie der Chat"]]) { const o = el("option", null, t); o.value = v; write.append(o); }
+    write.value = current?.write ? "1" : ""; write.title = "Zugriff auf die Ordner des Chats";
+    const enable = () => { model.disabled = write.disabled = !check.checked; }; enable(); check.onchange = enable;
+    const name = el("span", "text", other.name); name.title = other.description + (other.helper ? " (Hilfsagent)" : "");
+    e.append(check, el("span", "icon", other.icon), name, model, write);
+    z.append(e);
+  }
+  if (!z.children.length) z.append(el("div", "muted small", "Keine anderen Agenten."));
+  $("#agentDelete").hidden = !a || (!a.helper && mainAgents().length <= 1);
+  $("#agentDelete").textContent = "Löschen"; $("#agentDelete").classList.remove("confirm");
+  $("#agentDialog").hidden = false; $("#agentName").focus();
+}
+$("#agentAdd").onclick = () => openAgent(null);
+$("#agentsRestore").onclick = () => post({ type: "agentsRestore" });
+$("#agentCancel").onclick = () => $("#agentDialog").hidden = true;
+$("#agentDelete").onclick = () => {
+  const b = $("#agentDelete");
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Wirklich löschen?"; return; }
+  post({ type: "agentDelete", id: agentEdit.id }); $("#agentDialog").hidden = true;
+};
+$("#agentSave").onclick = () => {
+  if (!$("#agentName").value.trim()) { toast("Bitte einen Namen angeben."); $("#agentName").focus(); return; }
+  const subAgents = [...document.querySelectorAll("#agentSubs .entry")]
+    .filter((e) => e.querySelector("input").checked)
+    .map((e) => ({ agentId: e.dataset.id, model: e.querySelector(".subModel").value, write: e.querySelector(".subWrite").value === "1" }));
+  const mode = $("#agentSkillMode").value;
+  const skills = mode === "all" ? null : mode === "none" ? [] : [...document.querySelectorAll("#agentSkills input:checked")].map((c) => c.value);
+  post({ type: "agentSave", agent: { id: agentEdit.id, name: $("#agentName").value.trim(), icon: $("#agentIcon").value.trim(),
+    description: $("#agentDescription").value.trim(), prompt: $("#agentPrompt").value, web: $("#agentWeb").checked,
+    images: $("#agentImages").checked, memory: $("#agentMemory").checked, helper: $("#agentHelper").checked, skills, subAgents } });
+  $("#agentDialog").hidden = true;
+};
+
+// ------------------------------------------------------------------ Ordner (Einstellungen und Eingabeleiste)
+
+const MODES = [["askChanges", "Fragt bei Erstellen, Schreiben, Löschen und Befehlen"], ["askDelete", "Fragt nur bei Löschen und Befehlen"],
+               ["askCommands", "Fragt nur bei Befehlen"], ["yolo", "YOLO – fragt nie"]];
+
+function showLocations() {
+  const z = $("#locationList"); z.innerHTML = "";
+  for (const l of state.locations) {
+    const e = el("div", "entry");
+    const info = el("div", "info");
+    info.append(el("span", null, "📁 " + l.name), el("span", "small " + (l.exists ? "muted" : "missing"), l.path + (l.exists ? "" : " – nicht gefunden")));
+    e.append(info, confirmButton("Entfernen", "btn flat", () => post({ type: "locationDelete", id: l.id })));
+    z.append(e);
+  }
+  if (!state.locations.length) z.append(el("div", "muted small", "Noch kein Ordner freigegeben."));
+  // Freigaben auf entfernte Orte fallen weg
+  state.chat.folders = state.chat.folders.filter((f) => state.locations.some((l) => l.id === f.locationId));
+  showFolderButton();
+  if (!$("#folderPanel").hidden) showFolderPanel();
+}
+$("#locationPick").onclick = () => post({ type: "pickFolder" });
+$("#locationAdd").onclick = () => {
+  const path = $("#locationPath").value.trim();
+  if (!path) { toast("Bitte einen Pfad angeben oder „Durchsuchen …“."); return; }
+  post({ type: "locationSave", location: { name: $("#locationName").value.trim(), path } });
+  $("#locationName").value = ""; $("#locationPath").value = "";
+};
+
+function showFolderButton() {
+  const n = state.chat.folders.length;
+  const b = $("#folderButton");
+  b.textContent = n ? `📁 ${n} Ordner` : "📁 Ordner";
+  b.classList.toggle("on", n > 0);
+  b.title = n ? "Freigegeben: " + state.chat.folders.map((f) => (state.locations.find((l) => l.id === f.locationId)?.name || "?") + (f.write ? " (Vollzugriff)" : " (nur lesen)")).join(", ")
+              + " · " + (MODES.find((x) => x[0] === state.chat.mode)?.[1] || "") + (state.chat.commands ? " · Befehle erlaubt" : "")
+              : "Ordner, auf die die KI in diesem Chat zugreifen darf";
+}
+
+/** Auswahl je Chat: Orte anhaken (Nur lesen / Vollzugriff), Rückfrage-Modus, Befehle. */
+function showFolderPanel() {
+  const z = $("#folderPanel"); z.innerHTML = "";
+  z.append(el("h4", null, "Ordner für diesen Chat"));
+  if (!state.locations.length) {
+    const b = el("button", "btn", "Ordner in den Einstellungen anlegen …");
+    b.onclick = () => { z.hidden = true; openSettings(); showSettingsPage("settingsFolders"); };
+    z.append(el("div", "muted small", "Noch keine Ordner freigegeben."), b);
+    return;
+  }
+  for (const l of state.locations) {
+    const grant = state.chat.folders.find((f) => f.locationId === l.id);
+    const row = el("div", "folderRow");
+    const check = el("input"); check.type = "checkbox"; check.checked = !!grant;
+    const access = el("select");
+    for (const [v, t] of [["read", "Nur lesen"], ["write", "Vollzugriff"]]) { const o = el("option", null, t); o.value = v; access.append(o); }
+    access.value = grant?.write ? "write" : "read"; access.disabled = !grant;
+    const name = el("span", "name", l.name); name.title = l.path;
+    const update = () => {
+      state.chat.folders = state.chat.folders.filter((f) => f.locationId !== l.id);
+      if (check.checked) state.chat.folders.push({ locationId: l.id, write: access.value === "write" });
+      access.disabled = !check.checked; showFolderButton();
+    };
+    check.onchange = update; access.onchange = update;
+    row.append(check, name, el("span", "muted small", l.exists ? "" : "fehlt"), access);
+    z.append(row);
+  }
+  z.append(el("h4", null, "Rückfrage"));
+  const mode = el("select");
+  for (const [v, t] of MODES) { const o = el("option", null, t); o.value = v; mode.append(o); }
+  mode.value = state.chat.mode; mode.onchange = () => { state.chat.mode = mode.value; showFolderButton(); };
+  z.append(mode);
+  const label = el("label");
+  const commands = el("input"); commands.type = "checkbox"; commands.checked = state.chat.commands;
+  commands.onchange = () => { state.chat.commands = commands.checked; showFolderButton(); };
+  label.append(commands, document.createTextNode(navigator.userAgent.includes("Windows") ? " Befehle ausführen erlauben (PowerShell, Python …)" : " Befehle ausführen erlauben (bash, Python …)"));
+  z.append(label, el("div", "muted small", "Befehle laufen in einem Ordner mit Vollzugriff, können aber auf den ganzen PC zugreifen – außer im YOLO-Modus fragt der Chat vor jedem Befehl. Gelöschtes kommt in den Papierkorb. Gilt ab der nächsten Nachricht und wird mit dem Chat gespeichert."));
+}
+$("#folderButton").onclick = (e) => { e.stopPropagation(); const z = $("#folderPanel"); if (z.hidden) { showFolderPanel(); z.hidden = false; } else z.hidden = true; };
+document.addEventListener("click", (e) => { if (!$("#folderPanel").hidden && !e.target.closest("#folderPanel") && !e.target.closest("#folderButton")) $("#folderPanel").hidden = true; });
+
+// ------------------------------------------------------------------ Rückfragen der KI (Dateien, Befehle)
+
+function showConfirm(m) {
+  $("#welcome")?.remove();
+  const card = el("div", "confirmCard"); card.dataset.id = m.id;
+  card.append(el("div", "title", "❓ " + m.title));
+  if (m.detail) card.append(el("pre", null, m.detail));
+  const bar = el("div", "bar");
+  const no = el("button", "btn", "Ablehnen"), yes = el("button", "btn accent", "Erlauben");
+  const answer = (allow) => { post({ type: "confirmAnswer", id: m.id, allow }); card.remove(); };
+  no.onclick = () => answer(false); yes.onclick = () => answer(true);
+  bar.append(no, yes); card.append(bar);
+  $("#messages").append(card); scrollDown(true);
+  yes.focus();
+}
+
+// ------------------------------------------------------------------ Projekte
+
+function showProjects() {
+  if (state.currentProject && !state.projects.some((p) => p.id === state.currentProject)) state.currentProject = null;
+  const z = $("#projectList"); z.innerHTML = "";
+  for (const p of state.projects) {
+    const e = el("div", "projectEntry" + (p.id === state.currentProject ? " active" : ""));
+    const t = el("span", "title", "📁 " + p.name); e.title = p.description || p.name;
+    const edit = el("button", "action", "⚙"); edit.title = "Projekt bearbeiten";
+    edit.onclick = (ev) => { ev.stopPropagation(); openProject(p); };
+    e.onclick = () => {
+      state.currentProject = state.currentProject === p.id ? null : p.id;
+      showProjects(); if (state.chatList) showChatList(state.chatList);
+      // Projekt gewählt und der offene Chat gehört nicht dazu: neuer Chat im Projekt
+      if (state.currentProject && state.chat.projectId !== state.currentProject && !state.busy) newChat();
+    };
+    e.append(t, edit);
+    z.append(e);
+  }
+  if (!state.projects.length) z.append(el("div", "muted small projectHint", "Noch keine Projekte."));
+  $("#newChat").textContent = state.currentProject ? "＋ Neuer Chat im Projekt" : "＋ Neuer Chat";
+  fillProjectAgents();
+}
+$("#projectAdd").onclick = () => openProject(null);
+
+function fillProjectAgents() {
+  const s = $("#projectAgent"); const previous = s.value; s.innerHTML = "";
+  const none = el("option", null, "Wie zuletzt gewählt"); none.value = ""; s.append(none);
+  for (const a of mainAgents()) { const o = el("option", null, `${a.icon} ${a.name}`); o.value = a.id; s.append(o); }
+  s.value = [...s.options].some((o) => o.value === previous) ? previous : "";
+}
+
+let projectEdit = null;
+function openProject(p) {
+  projectEdit = p ? { id: p.id, folders: structuredClone(p.folders) } : { id: null, folders: [] };
+  $("#projectName").value = p?.name || ""; $("#projectDescription").value = p?.description || "";
+  $("#projectInstructions").value = p?.instructions || ""; $("#projectAgent").value = p?.agentId || "";
+  $("#projectMemoryScope").value = p?.memoryScope || "both";
+  $("#projectDelete").textContent = "Projekt löschen"; $("#projectDelete").classList.remove("confirm");
+  fillProjectDialog();
+  $("#projectDialog").hidden = false; $("#projectName").focus();
+}
+
+/** Teile des Projektdialogs, die vom gespeicherten Projekt abhängen (Ordner, Dateien, Gedächtnis). */
+function fillProjectDialog() {
+  const p = state.projects.find((x) => x.id === projectEdit.id);
+  $("#projectTitle").textContent = projectEdit.id ? "Projekt bearbeiten" : "Neues Projekt";
+  $("#projectDelete").hidden = !projectEdit.id;
+  // Ordner-Vorgaben
+  const f = $("#projectFolders"); f.innerHTML = "";
+  for (const l of state.locations) {
+    const grant = projectEdit.folders.find((x) => x.locationId === l.id);
+    const e = el("div", "entry");
+    const check = el("input"); check.type = "checkbox"; check.checked = !!grant;
+    const access = el("select");
+    for (const [v, t] of [["read", "Nur lesen"], ["write", "Vollzugriff"]]) { const o = el("option", null, t); o.value = v; access.append(o); }
+    access.value = grant?.write ? "write" : "read"; access.disabled = !grant;
+    const update = () => {
+      projectEdit.folders = projectEdit.folders.filter((x) => x.locationId !== l.id);
+      if (check.checked) projectEdit.folders.push({ locationId: l.id, write: access.value === "write" });
+      access.disabled = !check.checked;
+    };
+    check.onchange = update; access.onchange = update;
+    e.append(check, el("span", "text", "📁 " + l.name), access);
+    f.append(e);
+  }
+  if (!state.locations.length) f.append(el("div", "muted small", "Keine Ordner freigegeben (Einstellungen → Ordner)."));
+  // Dateien
+  const files = $("#projectFiles"); files.innerHTML = "";
+  for (const file of p?.files || []) {
+    const e = el("div", "entry");
+    e.append(el("span", "text", "📄 " + file.name), el("span", "muted small", fileSize(file.size)),
+             confirmButton("Entfernen", "btn flat", () => post({ type: "projectFileDelete", projectId: projectEdit.id, name: file.name })));
+    files.append(e);
+  }
+  $("#projectFileInput").disabled = !projectEdit.id;
+  $("#projectFileHint").textContent = projectEdit.id ? "Textdateien (Markdown, Code, CSV …) gehen jedem Chat des Projekts mit." : "Erst speichern, dann Dateien hinzufügen.";
+  $("#projectMemoryNew").disabled = $("#projectMemoryAdd").disabled = !projectEdit.id;
+  $("#projectMemory").innerHTML = "";
+  if (projectEdit.id) post({ type: "memoryLoad", projectId: projectEdit.id });
+}
+const fileSize = (b) => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
+
+$("#projectFileInput").onchange = async (e) => {
+  for (const file of e.target.files) {
+    try { const r = await readFileRaw(file); post({ type: "projectFileAdd", projectId: projectEdit.id, name: r.name, data: r.data }); }
+    catch (err) { toast(err.message); }
+  }
+  e.target.value = "";
+};
+$("#projectCancel").onclick = () => { $("#projectDialog").hidden = true; projectEdit = null; };
+$("#projectDelete").onclick = () => {
+  const b = $("#projectDelete");
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Wirklich löschen? Die Chats bleiben (ohne Projekt)."; return; }
+  post({ type: "projectDelete", id: projectEdit.id }); $("#projectDialog").hidden = true; projectEdit = null;
+};
+$("#projectSave").onclick = () => {
+  if (!$("#projectName").value.trim()) { toast("Bitte einen Namen angeben."); $("#projectName").focus(); return; }
+  const isNew = !projectEdit.id;
+  post({ type: "projectSave", project: { id: projectEdit.id, name: $("#projectName").value.trim(), description: $("#projectDescription").value.trim(),
+    instructions: $("#projectInstructions").value, agentId: $("#projectAgent").value || null, memoryScope: $("#projectMemoryScope").value,
+    folders: projectEdit.folders } });
+  if (isNew) toast("Projekt angelegt – jetzt kannst du Dateien hinzufügen.");
+  else { $("#projectDialog").hidden = true; projectEdit = null; }
+};
+
+// ------------------------------------------------------------------ Skills
+
+function showSkills() {
+  const z = $("#skillList"); z.innerHTML = "";
+  for (const k of state.skills) {
+    const e = el("div", "entry");
+    const on = el("input"); on.type = "checkbox"; on.checked = k.enabled; on.title = "Eingeschaltet";
+    on.onchange = () => post({ type: "skillToggle", id: k.id, enabled: on.checked });
+    const info = el("div", "info");
+    info.append(el("span", null, k.name), el("span", "muted small", (k.description || "—") + (k.files > 0 ? ` · ${k.files} weitere Datei(en)` : "")));
+    const edit = el("button", "btn flat", "Bearbeiten …"); edit.onclick = () => openSkill(k);
+    e.append(on, info, edit);
+    z.append(e);
+  }
+  if (!state.skills.length) z.append(el("div", "muted small", "Noch keine Skills. Lege einen an oder übernimm einen Ordner mit SKILL.md."));
+}
+
+let skillEdit = null;
+function openSkill(k) {
+  skillEdit = k;
+  $("#skillTitle").textContent = k ? "Skill bearbeiten" : "Skill anlegen";
+  $("#skillName").value = k?.name || ""; $("#skillDescription").value = k?.description || ""; $("#skillBody").value = k?.body || "";
+  $("#skillFilesHint").textContent = k
+    ? `Ordner: ${state.skillsFolder}${state.skillsFolder.includes("/") ? "/" : "\\"}${k.id}` + (k.files > 0 ? ` – dazu ${k.files} weitere Datei(en) (Vorlagen, Beispiele), die die KI bei Bedarf liest.` : " – weitere Dateien (Vorlagen, Beispiele) kannst du dort ablegen.")
+    : "Weitere Dateien (Vorlagen, Beispiele) kannst du nach dem Speichern im Skills-Ordner ablegen.";
+  $("#skillDelete").hidden = !k; $("#skillDelete").textContent = "Löschen"; $("#skillDelete").classList.remove("confirm");
+  $("#skillDialog").hidden = false; $("#skillName").focus();
+}
+$("#skillAdd").onclick = () => openSkill(null);
+$("#skillImport").onclick = () => post({ type: "skillImport" });
+$("#skillsOpenFolder").onclick = () => post({ type: "skillsOpenFolder" });
+$("#skillCancel").onclick = () => $("#skillDialog").hidden = true;
+$("#skillDelete").onclick = () => {
+  const b = $("#skillDelete");
+  if (!b.classList.contains("confirm")) { b.classList.add("confirm"); b.textContent = "Wirklich löschen (Papierkorb)?"; return; }
+  post({ type: "skillDelete", id: skillEdit.id }); $("#skillDialog").hidden = true;
+};
+$("#skillSave").onclick = () => {
+  if (!$("#skillName").value.trim()) { toast("Bitte einen Namen angeben."); $("#skillName").focus(); return; }
+  if (!$("#skillDescription").value.trim()) { toast("Bitte eine Beschreibung angeben – danach wählt die KI den Skill aus."); $("#skillDescription").focus(); return; }
+  post({ type: "skillSave", id: skillEdit?.id || null, name: $("#skillName").value.trim(), description: $("#skillDescription").value.trim(), body: $("#skillBody").value });
+  $("#skillDialog").hidden = true;
+};
+
+// ------------------------------------------------------------------ Gedächtnis
+
+function showMemory(m) {
+  let target, projectId = m.projectId || null;
+  if (!projectId) target = $("#memoryList");
+  else if (projectEdit && projectEdit.id === projectId) target = $("#projectMemory");
+  else return;
+  target.innerHTML = "";
+  for (const entry of m.entries) {
+    const e = el("div", "entry");
+    const text = el("span", "text", entry.text);
+    const edit = el("button", "btn flat", "✎"); edit.title = "Ändern";
+    edit.onclick = () => {
+      const i = el("input"); i.type = "text"; i.value = entry.text; text.replaceWith(i); i.focus();
+      const done = (ok) => { if (ok && i.value.trim() !== entry.text) post({ type: "memorySave", projectId, id: entry.id, text: i.value.trim() }); else i.replaceWith(text); };
+      i.onkeydown = (k) => { if (k.key === "Enter") done(true); if (k.key === "Escape") { k.stopPropagation(); done(false); } };
+      i.onblur = () => done(true);
+    };
+    e.append(text, edit, confirmButton("🗑", "btn flat", () => post({ type: "memoryDelete", projectId, id: entry.id })));
+    target.append(e);
+  }
+  if (!m.entries.length) target.append(el("div", "muted small", "Noch nichts gemerkt."));
+}
+function addMemory(inputId, projectId) {
+  const i = $(inputId); const t = i.value.trim(); if (!t) return;
+  post({ type: "memorySave", projectId, text: t }); i.value = "";
+}
+$("#memoryAdd").onclick = () => addMemory("#memoryNew", null);
+$("#memoryNew").onkeydown = (e) => { if (e.key === "Enter") addMemory("#memoryNew", null); };
+$("#projectMemoryAdd").onclick = () => addMemory("#projectMemoryNew", projectEdit?.id);
+$("#projectMemoryNew").onkeydown = (e) => { if (e.key === "Enter") addMemory("#projectMemoryNew", projectEdit?.id); };
+
 // ------------------------------------------------------------------ Nachrichten von C#
 
 bridge.listen((m) => {
@@ -957,6 +1391,18 @@ bridge.listen((m) => {
       }
       showStatus(); break;
     case "providers": showProviders(m.list); break;
+    case "agents": state.agents = m.list; state.defaultAgentIds = m.defaultIds; showAgents(); break;
+    case "skills": state.skills = m.list; state.skillsFolder = m.folder; showSkills(); break;
+    case "locations": state.locations = m.list; showLocations(); break;
+    case "folderPicked": $("#locationPath").value = m.path; if (!$("#locationName").value.trim()) $("#locationName").value = m.path.split(/[\\/]/).filter(Boolean).pop() || ""; break;
+    case "projects":
+      state.projects = m.list; showProjects(); if (state.chatList) showChatList(state.chatList);
+      if (projectEdit?.id && !$("#projectDialog").hidden) fillProjectDialog();   // z. B. Datei hinzugefügt
+      break;
+    case "projectSaved": if (projectEdit && !projectEdit.id) { projectEdit.id = m.id; fillProjectDialog(); } break;
+    case "memory": showMemory(m); break;
+    case "confirm": showConfirm(m); break;
+    case "confirmDone": document.querySelector(`.confirmCard[data-id="${CSS.escape(m.id)}"]`)?.remove(); break;
     case "providerModels": providerModels(m); break;
     case "chats": showChatList(m.list); break;
     case "chat": showChat(m); break;

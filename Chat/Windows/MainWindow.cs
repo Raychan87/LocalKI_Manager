@@ -101,6 +101,13 @@ internal sealed class MainWindow : Form, IChatHost
         return Task.FromResult(d.ShowDialog(this) == DialogResult.OK ? d.FileName : null);
     }
 
+    public Task<string?> PickFolderAsync(string title)
+    {
+        if (InvokeRequired) return (Task<string?>)Invoke(() => PickFolderAsync(title));
+        using var d = new FolderBrowserDialog { Description = title, UseDescriptionForTitle = true, ShowNewFolderButton = true };
+        return Task.FromResult(d.ShowDialog(this) == DialogResult.OK ? d.SelectedPath : null);
+    }
+
     public Task CopyTextAsync(string text)
     {
         Clipboard.SetText(text);

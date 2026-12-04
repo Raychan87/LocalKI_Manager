@@ -57,8 +57,23 @@ internal sealed class Conversation
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Modified { get; set; } = DateTime.Now;
     public string? Model { get; set; }
+    public string? AgentId { get; set; }
+    public string? ProjectId { get; set; }
+    /// <summary>Freigegebene Ordner dieses Chats.</summary>
+    public List<FolderGrant> Folders { get; set; } = new();
+    /// <summary>Rückfrage-Modus (<see cref="PermissionModes"/>).</summary>
+    public string Mode { get; set; } = PermissionModes.AskChanges;
+    /// <summary>Befehle ausführen erlaubt.</summary>
+    public bool Commands { get; set; }
+    /// <summary>Gedächtnis war beim letzten Senden an (nur dann pflegt die Gedächtnis-Pflege aus diesem Chat).</summary>
+    public bool Memory { get; set; }
+    /// <summary>So viele Nachrichten hat die Gedächtnis-Pflege schon gelesen.</summary>
+    public int MemoryDone { get; set; }
     public List<Message> Messages { get; set; } = new();
 }
+
+/// <summary>Eintrag der Chatliste.</summary>
+internal sealed record ChatSummary(string Id, string Title, DateTime Modified, string? ProjectId);
 
 /// <summary>Unterhaltungen in %APPDATA%\Local_KI_Chat\chats\&lt;id&gt;.json, Bilder/Anhänge in chats\&lt;id&gt;\.</summary>
 internal static class History
@@ -68,34 +83,37 @@ internal static class History
 
     public static string FilesFolder(string id) => Path.Combine(ChatsFolder, id);
 
-    public static List<(string Id, string Title, DateTime Modified)> List()
+    public static List<ChatSummary> List()
     {
-        var list = new List<(string, string, DateTime)>();
+        var list = new List<ChatSummary>();
         if (!Directory.Exists(ChatsFolder)) return list;
         foreach (string f in Directory.GetFiles(ChatsFolder, "*.json"))
         {
             try
             {
                 using JsonDocument d = JsonDocument.Parse(File.ReadAllText(f));
-                list.Add((Path.GetFileNameWithoutExtension(f),
+                list.Add(new ChatSummary(Path.GetFileNameWithoutExtension(f),
                           d.RootElement.TryGetProperty("Title", out JsonElement t) ? t.GetString() ?? "?" : "?",
-                          d.RootElement.TryGetProperty("Modified", out JsonElement m) && m.TryGetDateTime(out DateTime z) ? z : File.GetLastWriteTime(f)));
+                          d.RootElement.TryGetProperty("Modified", out JsonElement m) && m.TryGetDateTime(out DateTime z) ? z : File.GetLastWriteTime(f),
+                          d.RootElement.TryGetProperty("ProjectId", out JsonElement pr) && pr.ValueKind == JsonValueKind.String ? pr.GetString() : null));
             }
             catch { }
         }
-        return list.OrderByDescending(x => x.Item3).ToList();
+        return list.OrderByDescending(x => x.Modified).ToList();
     }
 
     public static Conversation? Load(string id)
     {
+        if (id.Contains('/') || id.Contains('\\') || id.Contains("..")) return null;
         try { return JsonSerializer.Deserialize<Conversation>(File.ReadAllText(Path.Combine(ChatsFolder, id + ".json"))); }
         catch { return null; }
     }
 
-    public static void Save(Conversation c)
+    /// <param name="touch">Änderungszeit setzen (false: z. B. nur der Stand der Gedächtnis-Pflege, Reihenfolge der Liste bleibt).</param>
+    public static void Save(Conversation c, bool touch = true)
     {
         Directory.CreateDirectory(ChatsFolder);
-        c.Modified = DateTime.Now;
+        if (touch) c.Modified = DateTime.Now;
         string target = Path.Combine(ChatsFolder, c.Id + ".json");
         File.WriteAllText(target + ".tmp", JsonSerializer.Serialize(c, Options));
         File.Move(target + ".tmp", target, true);

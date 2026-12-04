@@ -139,6 +139,12 @@ public partial class MainWindow : Window, IChatHost
         return file?.TryGetLocalPath();
     }
 
+    public async Task<string?> PickFolderAsync(string title)
+    {
+        IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title, AllowMultiple = false });
+        return folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+    }
+
     public async Task CopyTextAsync(string text)
     {
         if (Clipboard != null) await Clipboard.SetTextAsync(text);

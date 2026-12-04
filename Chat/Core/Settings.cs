@@ -53,6 +53,18 @@ internal sealed class Settings
     public string? EncryptedKey { get; set; }
     public string SystemPrompt { get; set; } = DefaultSystemPrompt;
     public string? LastModel { get; set; }
+    /// <summary>Zuletzt gewählter Agent (für neue Chats ohne Projekt-Vorgabe).</summary>
+    public string? LastAgent { get; set; }
+    /// <summary>Ordner, die der Nutzer für Chats freigeben kann (je Chat gewählt).</summary>
+    public List<Location> Locations { get; set; } = new();
+    /// <summary>KI-Gedächtnis an (Hauptschalter); je Chat zusätzlich über den Agenten bzw. den Schalter in der Eingabeleiste.</summary>
+    public bool MemoryEnabled { get; set; } = true;
+    /// <summary>Gedächtnis-Pflege im Hintergrund nach Chat-Ende (Chat wechseln, neuer Chat; Liegengebliebenes beim Start).</summary>
+    public bool MemoryCurate { get; set; } = true;
+    /// <summary>Modell der Gedächtnis-Pflege; leer = wie der Chat.</summary>
+    public string MemoryModel { get; set; } = "";
+    /// <summary>Ausgeschaltete Skills (Ordnernamen).</summary>
+    public List<string> DisabledSkills { get; set; } = new();
     public bool ImageToolsEnabled { get; set; } = true;
     public bool WebToolsEnabled { get; set; } = true;
     /// <summary>Design der Oberfläche: "system" (folgt Hell/Dunkel des Systems), "light" oder "dark".</summary>
