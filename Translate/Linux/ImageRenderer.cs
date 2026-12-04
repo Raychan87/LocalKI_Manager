@@ -10,7 +10,8 @@ namespace Local_KI_Translate;
 /// Übersetzung in die Form der Blase eingepasst. Jede andere Textstelle wird mit ihrer Hintergrundfarbe übermalt und die
 /// Übersetzung in der Schriftfarbe hineingeschrieben – so groß wie möglich, höchstens so groß wie der Originaltext.
 /// Selbst aufgezogene, verschobene oder in der Größe geänderte Kästen (Bearbeiten) und feste Schriftgrößen wie unter Windows.
-/// Schrift ist die Standardschrift des Systems (Japanisch/Chinesisch über die Ersatzschriften von Avalonia).
+/// Größe und Platz außerhalb von Blasen nach <see cref="TextFit"/>. Schrift ist Noto Sans Condensed (schmal, eingebettet),
+/// für Zeichen außerhalb davon die Standardschrift des Systems (Japanisch/Chinesisch über die Ersatzschriften von Avalonia).
 /// </summary>
 internal static class ImageRenderer
 {
@@ -27,6 +28,7 @@ internal static class ImageRenderer
             bubble.Erase(erased);
         using WriteableBitmap background = LinuxImageTools.ToBitmap(erased);
 
+        // Originalgröße mit der Standardschrift schätzen (normal breit wie die meisten Vorlagen)
         var typeface = new Typeface(FontFamily.Default);
         double Width(string t, double px)
         {
@@ -34,6 +36,13 @@ internal static class ImageRenderer
             return l.WidthIncludingTrailingWhitespace;
         }
         double[] sizes = TextRegions.FontSizes(blocks, Width);
+        // Übersetzungen außerhalb von Blasen: Größe und Platz für alle zusammen (gleiche Ebene, gleiche Größe)
+        TextFit.Fit?[] fits = TextFit.Plan(source, blocks, sizes, (block, px, width) =>
+        {
+            string t = TextRegions.Flow(block.Translation!);
+            using var l = new TextLayout(t, TypefaceFor(t), px, null, TextAlignment.Left, TextWrapping.Wrap, maxWidth: width);
+            return l.Height;
+        });
         using (DrawingContext dc = result.CreateDrawingContext())
         {
             dc.DrawImage(background, new Rect(0, 0, size.Width, size.Height));
@@ -48,42 +57,43 @@ internal static class ImageRenderer
                 int layerStart = layer?.Count ?? 0;
                 double fontSize = b.FontSize ?? sizes[i];
                 OcrBox? place = RegionEdits.Place(b);
-                if (b.Vertical) DrawVertical(dc, source, b, fontSize, place, typeface, layer);
-                else if (place is OcrBox p) DrawPlaced(dc, source, b, p, fontSize, typeface, layer);
-                else if (b.Bubble != null) DrawInBubble(dc, source, b, fontSize, typeface, Width, layer);
-                else DrawInRectangle(dc, source, blocks, b, fontSize, typeface, layer);
+                Typeface face = TypefaceFor(TextRegions.Flow(b.Translation));
+                double FaceWidth(string t, double px)
+                {
+                    using var l = new TextLayout(t, face, px, null);
+                    return l.WidthIncludingTrailingWhitespace;
+                }
+                if (b.Vertical) DrawVertical(dc, source, b, fontSize, place, face, layer);
+                else if (place is OcrBox p) DrawPlaced(dc, source, b, p, fontSize, face, layer);
+                else if (b.Bubble != null) DrawInBubble(dc, source, b, fontSize, face, FaceWidth, layer);
+                else if (fits[i] is TextFit.Fit fit) DrawInRectangle(dc, source, b, fit, face, layer);
                 if (layer != null) TextLayers.EndParagraph(layer, layerStart);
             }
         }
         return result;
     }
 
-    /// <summary>Textstelle außerhalb von Blasen: Fläche übermalen, Übersetzung hineinschreiben (wächst nach unten, wenn nötig).</summary>
-    private static void DrawInRectangle(DrawingContext dc, PixelImage source, IReadOnlyList<TextRegion> blocks, TextRegion b,
-        double startSize, Typeface typeface, List<LayerChar>? layer)
+    /// <summary>
+    /// Textstelle außerhalb von Blasen: Fläche übermalen, Übersetzung in Größe und Breite aus <see cref="TextFit"/>
+    /// hineinschreiben (passt sie nicht in die Textstelle, wächst die Fläche nach unten).
+    /// </summary>
+    private static void DrawInRectangle(DrawingContext dc, PixelImage source, TextRegion b, TextFit.Fit fit, Typeface typeface,
+        List<LayerChar>? layer)
     {
         string text = TextRegions.Flow(b.Translation!);
         (uint back, uint fore) = BlockColors.Sample(source.Pixels, source.Stride, source.Width, source.Height, b.Box, b.LineHeight);
         OcrBox area = EraseArea(b, source);
         var rect = new Rect(area.X, area.Y, area.Width, area.Height);
-        double width = Math.Max(rect.Width, TextRegions.AvailableWidth(blocks, b, source.Width));
-        // Die Wortkästen der Erkennung haben keinen Zeilenabstand: die Höhe darf um eine halbe Zeile überstehen
-        double allowed = rect.Height + b.LineHeight * 0.6;
+        double width = fit.Width;
 
         var brush = new SolidColorBrush(Color.FromUInt32(fore));
         TextAlignment align = b.Centered ? TextAlignment.Center : TextAlignment.Left;
-        double fontSize = startSize, minSize = b.FontSize != null ? startSize : TextRegions.MinReadableSize(startSize);
-        TextLayout Layout() => new(text, typeface, fontSize, brush, align, TextWrapping.Wrap, maxWidth: width);
-        TextLayout layout = Layout();
-        while (layout.Height > allowed && fontSize > minSize)
-        {
-            layout.Dispose();
-            fontSize = Math.Max(minSize, fontSize * 0.92);
-            layout = Layout();
-        }
-        // Text senkrecht mittig auf der Textstelle; passt er auch in der kleinsten lesbaren Schrift nicht, beginnt er oben
-        // und die Fläche wächst nach unten. Mittige Blöcke wachsen nach beiden Seiten; übermalt wird Textstelle und Text
-        double y = layout.Height <= allowed ? rect.Y + (rect.Height - layout.Height) / 2 : rect.Y;
+        double fontSize = fit.Size;
+        using var layout = new TextLayout(text, typeface, fontSize, brush, align, TextWrapping.Wrap, maxWidth: width);
+        // Text senkrecht mittig auf der Textstelle, solange er in ihre Höhe passt (die Wortkästen haben keinen
+        // Zeilenabstand: eine halbe Zeile darf überstehen); sonst beginnt er oben und die Fläche wächst nach unten.
+        // Mittige Blöcke wachsen nach beiden Seiten; übermalt wird Textstelle und Text
+        double y = layout.Height <= rect.Height + b.LineHeight * 0.6 ? rect.Y + (rect.Height - layout.Height) / 2 : rect.Y;
         double center = rect.X + rect.Width / 2;
         double needWidth = layout.WidthIncludingTrailingWhitespace;
         Rect textRect = b.Centered
@@ -96,7 +106,6 @@ internal static class ImageRenderer
         if (layer != null) AddChars(layer, text, layout, r => r.Translate(origin), vertical: false);
         b.Drawn = new OcrBox(fill.X, fill.Y, fill.Width, fill.Height);
         b.DrawnSize = fontSize;
-        layout.Dispose();
     }
 
     /// <summary>
@@ -223,8 +232,14 @@ internal static class ImageRenderer
     }
 
     /// <summary>Fläche des Originals, die übermalt wird: selbst aufgezogene Bereiche genau, erkannte Textstellen mit etwas Rand.</summary>
-    private static OcrBox EraseArea(TextRegion b, PixelImage source) =>
-        b.UserArea ? b.Box : b.Box.Inflate(Math.Max(1, b.LineHeight * 0.15), source.Width, source.Height);
+    private static OcrBox EraseArea(TextRegion b, PixelImage source) => TextFit.Area(b, source);
+
+    private static readonly Typeface translationFace =
+        new(new FontFamily("avares://Local_KI_Translate.Linux/Assets/Fonts#" + TranslationFont.Family));
+
+    /// <summary>Schrift der Übersetzung: Noto Sans Condensed (eingebettet), wenn sie alle Zeichen hat, sonst die Standardschrift.</summary>
+    private static Typeface TypefaceFor(string text) =>
+        TranslationFont.Covers(text) ? translationFace : new Typeface(FontFamily.Default);
 
     /// <summary>
     /// Gezeichnete Zeichen in die Textebene (Lage aus dem Textsatz): Leerzeichen und Zeilenumbrüche werden zu „danach“ des

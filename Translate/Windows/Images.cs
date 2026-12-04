@@ -168,7 +168,8 @@ internal sealed class WindowsImageTools : IImageTools
 /// <summary>
 /// Übersetzung ins Bild schreiben: In Sprechblasen wird die Schrift gelöscht (der Umriss bleibt) und die Übersetzung in die
 /// Form der Blase eingepasst. Jede andere Textstelle wird mit ihrer Hintergrundfarbe übermalt und die Übersetzung in der
-/// Schriftfarbe hineingeschrieben – so groß wie möglich, höchstens so groß wie der Originaltext.
+/// Schriftfarbe hineingeschrieben – höchstens so groß wie der Originaltext, Größe und Platz nach <see cref="TextFit"/>.
+/// Schrift ist Noto Sans Condensed (schmal, eingebettet), für Zeichen außerhalb davon Segoe UI bzw. Yu Gothic UI.
 /// </summary>
 internal static class ImageRenderer
 {
@@ -200,8 +201,15 @@ internal static class ImageRenderer
         // Typografisch messen und zeichnen: ohne den Rand, den GDI+ sonst links und rechts zugibt (der ließ kurze Wörter umbrechen)
         double[] sizes = TextRegions.FontSizes(blocks, (t, px) =>
         {
-            using var f = new Font(FamilyFor(t), (float)px, GraphicsUnit.Pixel);
+            using var f = new Font(OriginalFamily(t), (float)px, GraphicsUnit.Pixel);
             return g.MeasureString(t, f, PointF.Empty, StringFormat.GenericTypographic).Width;
+        });
+        // Übersetzungen außerhalb von Blasen: Größe und Platz für alle zusammen (gleiche Ebene, gleiche Größe)
+        TextFit.Fit?[] fits = TextFit.Plan(source, blocks, sizes, (block, px, width) =>
+        {
+            string t = TextRegions.Flow(block.Translation!);
+            using var f = new Font(FamilyFor(t), (float)px, GraphicsUnit.Pixel);
+            return g.MeasureString(t, f, new SizeF((float)width, 100000), StringFormat.GenericTypographic).Height;
         });
         for (int i = 0; i < blocks.Count; i++)
         {
@@ -217,60 +225,47 @@ internal static class ImageRenderer
             if (b.Vertical) DrawVertical(g, source, b, size, place, layer);
             else if (place is OcrBox p) DrawPlaced(g, source, b, p, size, layer);
             else if (b.Bubble != null) DrawInBubble(g, source, b, size, layer);
-            else DrawInRectangle(g, source, blocks, b, size, layer);
+            else if (fits[i] is TextFit.Fit fit) DrawInRectangle(g, source, b, fit, layer);
             if (layer != null) TextLayers.EndParagraph(layer, layerStart);
         }
         return result;
     }
 
-    /// <summary>Textstelle außerhalb von Blasen: Fläche übermalen, Übersetzung hineinschreiben (wächst nach unten, wenn nötig).</summary>
-    private static void DrawInRectangle(Graphics g, PixelImage source, IReadOnlyList<TextRegion> blocks, TextRegion b, double fontSize,
-        List<LayerChar>? layer)
+    /// <summary>
+    /// Textstelle außerhalb von Blasen: Fläche übermalen, Übersetzung in Größe und Breite aus <see cref="TextFit"/>
+    /// hineinschreiben (passt sie nicht in die Textstelle, wächst die Fläche nach unten).
+    /// </summary>
+    private static void DrawInRectangle(Graphics g, PixelImage source, TextRegion b, TextFit.Fit fit, List<LayerChar>? layer)
     {
-        byte[] pixels = source.Pixels;
-        int stride = source.Stride;
-        var original = new { source.Width, source.Height };
-        {
-            string text = TextRegions.Flow(b.Translation!);
-            (uint back, uint fore) = BlockColors.Sample(pixels, stride, original.Width, original.Height, b.Box, b.LineHeight);
-            OcrBox area = b.Box.Inflate(Math.Max(1, b.LineHeight * 0.15), original.Width, original.Height);
-            var rect = new RectangleF((float)area.X, (float)area.Y, (float)area.Width, (float)area.Height);
-            float width = (float)Math.Max(rect.Width, TextRegions.AvailableWidth(blocks, b, original.Width));
-            // Die Wortkästen der Erkennung haben keinen Zeilenabstand: die Höhe darf um eine halbe Zeile überstehen
-            float allowed = rect.Height + (float)b.LineHeight * 0.6f;
+        string text = TextRegions.Flow(b.Translation!);
+        (uint back, uint fore) = BlockColors.Sample(source.Pixels, source.Stride, source.Width, source.Height, b.Box, b.LineHeight);
+        OcrBox area = EraseArea(b, source);
+        var rect = new RectangleF((float)area.X, (float)area.Y, (float)area.Width, (float)area.Height);
+        float width = (float)fit.Width;
 
-            string family = FamilyFor(text);
-            using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
-            format.Alignment = b.Centered ? StringAlignment.Center : StringAlignment.Near;
-            float size = (float)fontSize, minSize = b.FontSize != null ? size : (float)TextRegions.MinReadableSize(fontSize);
-            Font font = new(family, size, GraphicsUnit.Pixel);
-            SizeF need = g.MeasureString(text, font, new SizeF(width, 100000), format);
-            while (need.Height > allowed && size > minSize)
-            {
-                font.Dispose();
-                size = Math.Max(minSize, size * 0.92f);
-                font = new Font(family, size, GraphicsUnit.Pixel);
-                need = g.MeasureString(text, font, new SizeF(width, 100000), format);
-            }
-            // Text senkrecht mittig auf der Textstelle; passt er auch in der kleinsten lesbaren Schrift nicht, beginnt er oben
-            // und die Fläche wächst nach unten. Übermalt wird Textstelle und Text zusammen – das Original ist immer verdeckt.
-            // Mittige Blöcke wachsen nach beiden Seiten um die Mitte des Originals
-            float y = need.Height <= allowed ? rect.Y + (rect.Height - need.Height) / 2 : rect.Y;
-            float center = rect.X + rect.Width / 2;
-            var textRect = b.Centered
-                ? new RectangleF(center - need.Width / 2 - 1, y, need.Width + 2, need.Height)
-                : new RectangleF(rect.X, y, Math.Min(width, need.Width + 2), need.Height);
-            var layout = b.Centered
-                ? new RectangleF(center - width / 2, y, width, need.Height + 2)
-                : new RectangleF(rect.X, y, width, need.Height + 2);
-            RectangleF fill = RectangleF.Union(rect, textRect);
-            using (var brush = new SolidBrush(Color.FromArgb((int)back))) g.FillRectangle(brush, fill);
-            using (var brush = new SolidBrush(Color.FromArgb((int)fore))) g.DrawString(text, font, brush, layout, format);
-            if (layer != null) AddChars(layer, text, CharRects(g, text, font, layout, format), r => r, vertical: false);
-            b.Drawn = new OcrBox(fill.X, fill.Y, fill.Width, fill.Height);
-            b.DrawnSize = size;
-            font.Dispose();
-        }
+        using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
+        format.Alignment = b.Centered ? StringAlignment.Center : StringAlignment.Near;
+        float size = (float)fit.Size;
+        using var font = new Font(FamilyFor(text), size, GraphicsUnit.Pixel);
+        SizeF need = g.MeasureString(text, font, new SizeF(width, 100000), format);
+        // Text senkrecht mittig auf der Textstelle, solange er in ihre Höhe passt (die Wortkästen haben keinen
+        // Zeilenabstand: eine halbe Zeile darf überstehen); sonst beginnt er oben und die Fläche wächst nach unten.
+        // Übermalt wird Textstelle und Text zusammen – das Original ist immer verdeckt. Mittige Blöcke wachsen nach
+        // beiden Seiten um die Mitte des Originals
+        float y = need.Height <= rect.Height + b.LineHeight * 0.6 ? rect.Y + (rect.Height - need.Height) / 2 : rect.Y;
+        float center = rect.X + rect.Width / 2;
+        var textRect = b.Centered
+            ? new RectangleF(center - need.Width / 2 - 1, y, need.Width + 2, need.Height)
+            : new RectangleF(rect.X, y, Math.Min(width, need.Width + 2), need.Height);
+        var layout = b.Centered
+            ? new RectangleF(center - width / 2, y, width, need.Height + 2)
+            : new RectangleF(rect.X, y, width, need.Height + 2);
+        RectangleF fill = RectangleF.Union(rect, textRect);
+        using (var brush = new SolidBrush(Color.FromArgb((int)back))) g.FillRectangle(brush, fill);
+        using (var brush = new SolidBrush(Color.FromArgb((int)fore))) g.DrawString(text, font, brush, layout, format);
+        if (layer != null) AddChars(layer, text, CharRects(g, text, font, layout, format), r => r, vertical: false);
+        b.Drawn = new OcrBox(fill.X, fill.Y, fill.Width, fill.Height);
+        b.DrawnSize = size;
     }
 
     /// <summary>Lage jedes Zeichens, so wie DrawString es mit Rechteck und Format setzt (je Aufruf höchstens 32 Bereiche).</summary>
@@ -361,7 +356,7 @@ internal static class ImageRenderer
             area = moved;
         }
         float length = (float)area.Height, across = (float)area.Width * (place != null ? 1f : 1.15f);
-        string family = FamilyFor(text);
+        FontFamily family = FamilyFor(text);
         using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.Alignment = StringAlignment.Center;
         float size = (float)fontSize, minSize = b.FontSize != null ? size : place != null ? Math.Min(size, 6f) : (float)TextRegions.MinReadableSize(fontSize);
@@ -404,7 +399,7 @@ internal static class ImageRenderer
     private static void DrawInBubble(Graphics g, PixelImage source, TextRegion b, double size, List<LayerChar>? layer)
     {
         string text = TextRegions.Flow(b.Translation!);
-        string family = FamilyFor(text);
+        FontFamily family = FamilyFor(text);
         if (b.Fitted?.Source != text)
         {
             var fonts = new Dictionary<double, Font>();
@@ -459,7 +454,7 @@ internal static class ImageRenderer
             g.FillRectangle(backBrush, (float)area.X, (float)area.Y, (float)area.Width, (float)area.Height);
         }
         var rect = new RectangleF((float)place.X, (float)place.Y, (float)Math.Max(4, place.Width), (float)Math.Max(4, place.Height));
-        string family = FamilyFor(text);
+        FontFamily family = FamilyFor(text);
         using var format = (StringFormat)StringFormat.GenericTypographic.Clone();
         format.Alignment = b.Centered || b.Bubble != null ? StringAlignment.Center : StringAlignment.Near;
         float size = (float)fontSize, minSize = b.FontSize != null ? size : Math.Min(size, 6f);
@@ -484,8 +479,35 @@ internal static class ImageRenderer
     }
 
     /// <summary>Fläche des Originals, die übermalt wird: selbst aufgezogene Bereiche genau, erkannte Textstellen mit etwas Rand.</summary>
-    private static OcrBox EraseArea(TextRegion b, PixelImage source) =>
-        b.UserArea ? b.Box : b.Box.Inflate(Math.Max(1, b.LineHeight * 0.15), source.Width, source.Height);
+    private static OcrBox EraseArea(TextRegion b, PixelImage source) => TextFit.Area(b, source);
 
-    private static string FamilyFor(string text) => text.Any(TextRegions.IsCjk) ? "Yu Gothic UI" : "Segoe UI";
+    private static readonly FontFamily cjkFamily = new("Yu Gothic UI"), uiFamily = new("Segoe UI");
+
+    /// <summary>Schrift der Übersetzung: Noto Sans Condensed, wenn sie alle Zeichen hat, sonst Systemschrift.</summary>
+    private static FontFamily FamilyFor(string text) =>
+        translationFamily.Value is FontFamily f && TranslationFont.Covers(text) ? f : OriginalFamily(text);
+
+    /// <summary>Systemschrift, mit der die Größe des Originaltextes geschätzt wird (normal breit wie die meisten Vorlagen).</summary>
+    private static FontFamily OriginalFamily(string text) => text.Any(TextRegions.IsCjk) ? cjkFamily : uiFamily;
+
+    /// <summary>
+    /// Noto Sans Condensed aus der eingebetteten Schriftdatei, einmal geladen (fehlt sie, null: dann Segoe UI). GDI+ liest
+    /// die Schrift aus dem Speicher, solange sie benutzt wird – der Speicher bleibt deshalb bis zum Programmende.
+    /// </summary>
+    private static readonly Lazy<FontFamily?> translationFamily = new(() =>
+    {
+        try
+        {
+            using Stream? stream = typeof(ImageRenderer).Assembly.GetManifestResourceStream(TranslationFont.FileName);
+            if (stream == null) return null;
+            byte[] data = new byte[stream.Length];
+            stream.ReadExactly(data);
+            IntPtr memory = System.Runtime.InteropServices.Marshal.AllocCoTaskMem(data.Length);
+            System.Runtime.InteropServices.Marshal.Copy(data, 0, memory, data.Length);
+            var fonts = new System.Drawing.Text.PrivateFontCollection();
+            fonts.AddMemoryFont(memory, data.Length);
+            return fonts.Families.FirstOrDefault(f => f.Name == TranslationFont.Family) ?? fonts.Families.FirstOrDefault();
+        }
+        catch { return null; }
+    });
 }

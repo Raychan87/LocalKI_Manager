@@ -28,4 +28,9 @@
     <ProjectReference Include="..\Core\Local_KI_Translate.Core.csproj" />
   </ItemGroup>
 
+  <!-- Schrift für Übersetzungen in Bildern und PDF-Seiten: Noto Sans Condensed (OFL, Lizenz: ..\Core\Fonts\OFL.txt) -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\Core\Fonts\NotoSans-Condensed.ttf" LogicalName="NotoSans-Condensed.ttf" Visible="false" />
+  </ItemGroup>
+
 </Project>

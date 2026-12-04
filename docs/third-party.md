@@ -97,6 +97,13 @@ Für PDFs (Stufe 4: Dokumente übersetzen) außerdem:
 
 PDFsharp bleibt bei 6.2.4: ab Version 6.5 steht PDFsharp unter der AGPL-3.0.
 
+Schrift für Übersetzungen in Bildern und PDF-Seiten (Datei im Repo unter `Translate/Core/Fonts/`, eingebettet in
+`Local_KI_Translate.exe` bzw. `Local_KI_Translate.Linux.dll`):
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **Noto Sans Condensed** (Regular, `NotoSans-Condensed.ttf`) | Schmale, gut lesbare Schrift für Lateinisch, Griechisch, Kyrillisch | SIL Open Font License 1.1, © 2022 The Noto Project Authors (Lizenztext: `Translate/Core/Fonts/OFL.txt`) | https://github.com/notofonts/latin-greek-cyrillic |
+
 ### LGPL-Hinweis zu LibNMeCab
 
 LibNMeCab wird unverändert als eigene Bibliothek genutzt. Der vollständige Quellcode von Local KI Translate liegt im

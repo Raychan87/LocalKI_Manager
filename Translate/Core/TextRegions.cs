@@ -171,7 +171,7 @@ internal static class TextRegions
     private static List<TextRegion> Group(OcrLayout layout, bool inBubble = false)
     {
         var segments = new List<Segment>();
-        foreach (OcrLine line in layout.Lines)
+        foreach (OcrLine line in inBubble ? layout.Lines : JoinRows(layout.Lines))
         {
             var words = line.Words.Where(w => w.Text.Trim().Length > 0).OrderBy(w => w.Box.X).ToList();
             if (words.Count == 0) continue;
@@ -217,8 +217,10 @@ internal static class TextRegions
             OcrBox box = g.Skip(1).Aggregate(g[0].Box, (b, s) => b.Union(s.Box));
             string text = TextLines.Join(string.Join("\n", g.Select(s => s.Line.Text)));
             if (text.Trim().Length == 0) continue;
-            // Mittig: die Zeilenmitten liegen enger beieinander als die linken Kanten
-            bool centered = g.Count > 1 && Spread(g.Select(s => s.Box.CenterX)) < Spread(g.Select(s => s.Box.X)) * 0.5;
+            // Mittig: die Zeilenmitten liegen enger beieinander als die linken Kanten – und die linken Kanten liegen mehr als
+            // eine Zeichenhöhe auseinander (sonst ist es Blocksatz mit eingerückten Folgezeilen, z. B. ein Aufzählungspunkt)
+            double spreadX = Spread(g.Select(s => s.Box.X));
+            bool centered = g.Count > 1 && Spread(g.Select(s => s.Box.CenterX)) < spreadX * 0.5 && spreadX > g.Average(s => s.Height);
             blocks.Add(new TextRegion(box, text, g.Average(s => s.Height), g.Count, centered) { Lines = g.Select(s => s.Line).ToList() });
         }
         return blocks;
@@ -265,9 +267,10 @@ internal static class TextRegions
     }
 
     /// <summary>
-    /// Schriftgröße (Pixel) des Originaltextes je Block, Anhalt für die Übersetzung. Einzeilig: so groß, dass der
-    /// Originaltext in der Programmschrift genau die erkannte Breite hätte (die Höhe der Wortkästen schwankt mit Ober- und
-    /// Unterlängen); mehrzeilig: aus dem Zeilenabstand. Danach werden ähnliche Größen (±15 %) angeglichen, damit z. B. alle
+    /// Schriftgröße (Pixel) des Originaltextes je Block, Anhalt für die Übersetzung: so groß, dass der Originaltext in der
+    /// Programmschrift genau die erkannte Breite hätte (die Höhe der Wortkästen schwankt mit Ober- und Unterlängen);
+    /// mehrzeilig je Zeile, davon das Mittel (der Zeilenabstand taugt nicht: japanischer Fließtext hat oft fast eine
+    /// Zeichenhöhe Abstand). Danach werden ähnliche Größen (±15 %) angeglichen, damit z. B. alle
     /// Zellen einer Tabelle gleich groß erscheinen.
     /// </summary>
     /// <param name="widthAt">Breite eines Textes bei einer Schriftgröße, gemessen mit der Schrift des Systems.</param>
@@ -278,15 +281,35 @@ internal static class TextRegions
         {
             TextRegion b = blocks[i];
             if (b.Vertical) { raw[i] = Math.Max(7, b.LineHeight * 0.85); continue; }
-            if (b.LineCount > 1) { raw[i] = Math.Max(7, b.Box.Height / b.LineCount / 1.25); continue; }
-            double w100 = widthAt(b.Text, 100);
-            double size = w100 > 0 ? 100 * b.Box.Width / w100 : b.Box.Height;
-            raw[i] = Math.Clamp(size, Math.Max(7, b.Box.Height * 0.8), Math.Max(7, b.Box.Height * 1.6));
+            if (b.LineCount > 1)
+            {
+                // Mehrzeilig: wie einzeilig, je Zeile aus ihrer Breite (Mittel der Zeilen); ohne Zeilen aus dem Zeilenabstand
+                double[] perLine = (b.Lines ?? []).Where(l => l.Words.Count > 0)
+                    .Select(l => FitWidth(l.Text, l.Box.Width, Median(l.Words.Select(w => w.Box.Height)), widthAt)).ToArray();
+                raw[i] = perLine.Length > 0 ? Median(perLine) : Math.Max(7, b.Box.Height / b.LineCount / 1.25);
+                continue;
+            }
+            raw[i] = FitWidth(b.Text, b.Box.Width, b.Box.Height, widthAt);
         }
         var result = new double[blocks.Count];
         for (int i = 0; i < raw.Length; i++)
             result[i] = Median(raw.Where(s => Math.Abs(s / raw[i] - 1) <= 0.15));
         return result;
+    }
+
+    /// <summary>
+    /// Schriftgröße, bei der der Text genau die Breite hätte (zwischen 0,8- und 1,6-mal der Höhe der Wortkästen). Mit
+    /// japanischen/chinesischen Zeichen gerechnet statt gemessen: Sie sind im Druck eine Zeichenhöhe breit, andere Zeichen
+    /// etwa halb so breit (die Systemschriften setzen Kana schmaler und schätzten die Größe deshalb zu groß).
+    /// </summary>
+    private static double FitWidth(string text, double width, double height, Func<string, double, double> widthAt)
+    {
+        int cjk = text.Count(IsCjk);
+        double w100 = cjk > 0
+            ? 100 * (cjk + 0.55 * text.Count(c => !IsCjk(c) && !char.IsWhiteSpace(c)) + 0.3 * text.Count(char.IsWhiteSpace))
+            : widthAt(text, 100);
+        double size = w100 > 0 ? 100 * width / w100 : height;
+        return Math.Clamp(size, Math.Max(7, height * 0.8), Math.Max(7, height * 1.6));
     }
 
     /// <summary>
@@ -348,11 +371,55 @@ internal static class TextRegions
     public static string JoinTranslations(IEnumerable<TextRegion> blocks) => string.Join("\n\n", blocks.Select(b => b.Translation ?? b.Text));
 
     /// <summary>
+    /// Teile derselben Zeile, die die Erkennung als eigene Zeilen liefert, wieder verbinden: gleich hoch, auf gleicher Höhe
+    /// und höchstens 1,2 Zeichenhöhen auseinander (Spaltenzwischenräume sind breiter).
+    /// </summary>
+    private static List<OcrLine> JoinRows(IReadOnlyList<OcrLine> lines)
+    {
+        var result = lines.Where(l => l.Words.Count > 0).OrderBy(l => l.Box.X).ToList();
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            for (int i = 0; i < result.Count && !changed; i++)
+                for (int j = 0; j < result.Count && !changed; j++)
+                {
+                    OcrLine a = result[i], b = result[j];
+                    if (i == j) continue;
+                    double ha = Median(a.Words.Select(w => w.Box.Height)), hb = Median(b.Words.Select(w => w.Box.Height));
+                    double gap = b.Box.X - a.Box.Right;
+                    double overlap = Math.Min(a.Box.Bottom, b.Box.Bottom) - Math.Max(a.Box.Y, b.Box.Y);
+                    if (gap < -0.2 * Math.Min(ha, hb) || gap > 1.2 * Math.Min(ha, hb)) continue;
+                    if (overlap < 0.6 * Math.Min(a.Box.Height, b.Box.Height) || ha / hb is < 0.75 or > 1.33) continue;
+                    result[i] = new OcrLine(a.Words.Concat(b.Words).ToList());
+                    result.RemoveAt(j);
+                    changed = true;
+                }
+        }
+        return result;
+    }
+
+    /// <summary>
     /// Japanischen Fließtext in Absätze bzw. Aufzählungspunkte teilen, nach dem häufigsten linken Rand der Zeilen: Steht
     /// eine Zeile weiter rechts (Einzug) oder weiter links (herausgerückter Punkt wie „1 …“ mit eingerückten Folgezeilen),
-    /// beginnt mit ihr ein neuer Block. Nur bei mindestens drei Zeilen und einem eindeutigen Rand.
+    /// beginnt mit ihr ein neuer Block. Nur bei mindestens drei Zeilen und einem eindeutigen Rand. Unabhängig davon beginnt
+    /// jede Zeile mit einem Aufzählungszeichen einen neuen Block (in jeder Sprache).
     /// </summary>
     private static IEnumerable<List<Segment>> SplitParagraphs(List<Segment> g)
+    {
+        // Aufzählungspunkte (・ • ■ …) am Zeilenanfang beginnen immer einen neuen Block
+        var items = new List<List<Segment>> { new() { g[0] } };
+        foreach (Segment x in g.Skip(1))
+        {
+            if (Bullets.Contains(x.Line.Text.TrimStart().FirstOrDefault())) items.Add(new List<Segment>());
+            items[^1].Add(x);
+        }
+        return items.SelectMany(SplitByMargin);
+    }
+
+    private const string Bullets = "・•●■◆◇□○▪‣◎※";
+
+    /// <summary>Fließtext nach dem häufigsten linken Rand teilen (siehe <see cref="SplitParagraphs"/>).</summary>
+    private static IEnumerable<List<Segment>> SplitByMargin(List<Segment> g)
     {
         double h = Median(g.Select(x => x.Height));
         if (g.Count < 3 || g.Count(x => IsProse(x, h)) * 2 < g.Count) return new[] { g };

@@ -35,4 +35,9 @@
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 
+  <!-- Schrift für Übersetzungen in Bildern und PDF-Seiten: Noto Sans Condensed (OFL, Lizenz: ..\Core\Fonts\OFL.txt) -->
+  <ItemGroup>
+    <AvaloniaResource Include="..\Core\Fonts\NotoSans-Condensed.ttf" Link="Assets\Fonts\NotoSans-Condensed.ttf" />
+  </ItemGroup>
+
 </Project>
