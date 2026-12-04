@@ -113,7 +113,7 @@ Nur in der Linux-Fassung (`Translate/Linux`, Paket `local-ki-translate`) eingebu
 | Komponente | Zweck | Lizenz | Quelle |
 |---|---|---|---|
 | **Avalonia** 12.2.1 (mit Avalonia.Desktop, .Themes.Fluent, .X11, .FreeDesktop, .Skia, .HarfBuzz u. a.) | Fenster, Bedienelemente, Tray | MIT, © The AvaloniaUI Project | https://github.com/AvaloniaUI/Avalonia |
-| **SkiaSharp** 3.119 mit **Skia** | Zeichnen | MIT, © Microsoft (SkiaSharp); BSD-3-Clause, © Google (Skia) | https://github.com/mono/SkiaSharp |
+| **SkiaSharp** 3.119 mit **Skia** | Zeichnen; JPEG für die Seiten übersetzter PDFs (Translate) | MIT, © Microsoft (SkiaSharp); BSD-3-Clause, © Google (Skia) | https://github.com/mono/SkiaSharp |
 | **HarfBuzzSharp** 8.3 mit **HarfBuzz** | Textsatz (z. B. Japanisch) | MIT, © Microsoft (HarfBuzzSharp); „Old MIT“, © HarfBuzz-Autoren (HarfBuzz) | https://github.com/mono/SkiaSharp |
 | **Tmds.DBus.Protocol** 0.94 | D-Bus (Tray-Symbol) | MIT, © Tom Deseyn | https://github.com/tmds/Tmds.DBus |
 | **MicroCom.Runtime** 0.11 | Hilfsbibliothek von Avalonia | MIT | https://github.com/kekekeks/MicroCom |

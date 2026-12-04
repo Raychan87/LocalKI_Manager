@@ -4,15 +4,16 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input.Platform;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform;
+using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
 
 namespace Local_KI_Translate;
 
 /// <summary>
-/// Programm unter Linux: hält Hauptfenster, Einstellungen und das Tray-Symbol.
-/// Kann der Desktop ein Tray-Symbol zeigen, versteckt Schließen das Hauptfenster (beendet wird über das Tray-Menü);
-/// sonst beendet Schließen das Programm.
+/// Programm unter Linux: hält Hauptfenster, Einstellungen, die Hintergrund-Übersetzung von Dokumenten mit ihrem
+/// Statusfenster und das Tray-Symbol. Kann der Desktop ein Tray-Symbol zeigen, versteckt Schließen das Hauptfenster
+/// (beendet wird über das Tray-Menü); sonst beendet Schließen das Programm.
 /// </summary>
 public partial class App : Application
 {
@@ -22,7 +23,11 @@ public partial class App : Application
     private IClassicDesktopStyleApplicationLifetime? desktop;
     private MainWindow? window;
     private SettingsWindow? settingsWindow;
+    private BackgroundDocuments background = null!;
+    private BackgroundWindow? backgroundWindow;
     private TrayIcon? tray;
+    private NativeMenuItem? showBackground, cancelBackground;
+    private WindowIcon? icon;
     private bool exiting;
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
@@ -35,7 +40,10 @@ public partial class App : Application
             d.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             ApplyTheme();
             llm.Configure(settings.SwapBase, settings.Key);
+            FileManagerMenu.UpdatePath();
             bool hasTray = TraySupport.IsAvailable();
+            using (Stream png = AssetLoader.Open(new Uri("avares://Local_KI_Translate.Linux/Assets/local-ki-translate.png")))
+                icon = new WindowIcon(png);
 
             recognizer = new TextRecognizer(new TesseractOcr(), new LinuxImageTools(), llm);
             window = new MainWindow(settings, llm, recognizer, OpenSettings);
@@ -50,6 +58,15 @@ public partial class App : Application
                 }
                 else Exit();
             };
+
+            background = new BackgroundDocuments(settings, llm, new TesseractOcr(), new LinuxImageTools());
+            background.Progress += text => Dispatcher.UIThread.Post(() =>
+            {
+                if (tray != null) tray.ToolTipText = text.Length == 0 ? "Local KI Translate" : "Local KI Translate – " + text;
+                UpdateMenu();
+            });
+            background.Changed += () => Dispatcher.UIThread.Post(UpdateMenu);
+            background.Finished += (message, output) => Notifications.Show("Local KI Translate", message.Replace(" Klicken zum Öffnen.", ""), output);
             if (hasTray) CreateTray();
 
             settings.Changed += () =>
@@ -59,15 +76,27 @@ public partial class App : Application
             };
             _ = ModelList.LoadAsync(llm, settings);
 
-            // --tray: nur das Tray-Symbol (Autostart); ohne Tray wäre das Programm unsichtbar, dann doch das Fenster zeigen
-            bool trayOnly = hasTray && (d.Args ?? []).Contains("--tray", StringComparer.OrdinalIgnoreCase);
+            // --tray: nur das Tray-Symbol (Autostart); ohne Tray wäre das Programm unsichtbar, dann doch das Fenster zeigen.
+            // --translate: Dateien im Hintergrund übersetzen, das Statusfenster zeigt den Fortschritt
+            bool trayOnly = hasTray && (Program.StartFiles.Count > 0 || (d.Args ?? []).Contains("--tray", StringComparer.OrdinalIgnoreCase));
             if (!trayOnly) window.ShowAndFocus();
+            if (Program.StartFiles.Count > 0) TranslateInBackground(Program.StartFiles);
         }
         base.OnFrameworkInitializationCompleted();
     }
 
     /// <summary>Zweiter Programmstart (z. B. Startmenü): Fenster nach vorn holen. Aus einem Fremd-Thread.</summary>
     internal void ShowFromOutside() => Dispatcher.UIThread.Post(() => window?.ShowAndFocus());
+
+    /// <summary>PDFs im Hintergrund übersetzen (Dateimanager, weiterer Programmstart, Tray). Aus jedem Thread.</summary>
+    /// <remarks>Statt einer Startmeldung erscheint das Statusfenster (es zeigt Datei, Fortschritt und Restzeit).</remarks>
+    internal void TranslateInBackground(IReadOnlyList<string> files) => Dispatcher.UIThread.Post(() =>
+    {
+        List<string> pdfs = files.Where(f => File.Exists(f) && Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (pdfs.Count == 0) { Notifications.Show("Local KI Translate", "Keine PDF-Datei zum Übersetzen gefunden."); return; }
+        foreach (string file in pdfs) background.Add(file);
+        ShowBackground();
+    });
 
     private void ApplyTheme() => RequestedThemeVariant = settings.Theme switch
     {
@@ -81,14 +110,26 @@ public partial class App : Application
         var menu = new NativeMenu();
         menu.Add(MenuItem("Öffnen", () => window?.ShowAndFocus()));
         menu.Add(MenuItem("Zwischenablage übersetzen", () => _ = TranslateClipboardAsync()));
+        menu.Add(MenuItem("Dokument übersetzen …", () => _ = ChooseDocumentsAsync()));
+        showBackground = MenuItem("Hintergrund-Übersetzung anzeigen …", ShowBackground);
+        cancelBackground = MenuItem("Hintergrund-Übersetzung abbrechen", () => background.Cancel());
+        menu.Add(showBackground);
+        menu.Add(cancelBackground);
         menu.Add(MenuItem("Einstellungen …", OpenSettings));
         menu.Add(new NativeMenuItemSeparator());
         menu.Add(MenuItem("Beenden", Exit));
+        UpdateMenu();
 
-        using Stream png = AssetLoader.Open(new Uri("avares://Local_KI_Translate.Linux/Assets/local-ki-translate.png"));
-        tray = new TrayIcon { Icon = new WindowIcon(png), ToolTipText = "Local KI Translate", Menu = menu, IsVisible = true };
+        tray = new TrayIcon { Icon = icon, ToolTipText = "Local KI Translate", Menu = menu, IsVisible = true };
         tray.Clicked += (_, _) => window?.ShowAndFocus();
         TrayIcon.SetIcons(this, new TrayIcons { tray });
+    }
+
+    /// <summary>Einträge der Hintergrund-Übersetzung nur zeigen, wenn es etwas zu sehen bzw. abzubrechen gibt.</summary>
+    private void UpdateMenu()
+    {
+        if (showBackground != null) showBackground.IsVisible = background.Running || background.Results.Count > 0;
+        if (cancelBackground != null) cancelBackground.IsVisible = background.Running;
     }
 
     private static NativeMenuItem MenuItem(string text, Action action)
@@ -96,6 +137,30 @@ public partial class App : Application
         var item = new NativeMenuItem(text);
         item.Click += (_, _) => action();
         return item;
+    }
+
+    private void ShowBackground()
+    {
+        backgroundWindow ??= new BackgroundWindow(background, icon);
+        backgroundWindow.ShowAndFocus();
+    }
+
+    /// <summary>Tray → „Dokument übersetzen …“: PDFs wählen und im Hintergrund übersetzen.</summary>
+    private async Task ChooseDocumentsAsync()
+    {
+        if (window == null) return;
+        try
+        {
+            IReadOnlyList<IStorageFile> files = await window.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "Dokumente im Hintergrund übersetzen",
+                AllowMultiple = true,
+                FileTypeFilter = [new FilePickerFileType("PDF") { Patterns = ["*.pdf", "*.PDF"], MimeTypes = ["application/pdf"] }],
+            });
+            List<string> paths = files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
+            if (paths.Count > 0) TranslateInBackground(paths);
+        }
+        catch { }
     }
 
     private void OpenSettings()
@@ -125,8 +190,14 @@ public partial class App : Application
     {
         if (exiting) return;
         exiting = true;
+        background.Cancel();
         if (tray != null) tray.IsVisible = false;
         settingsWindow?.Close();
+        if (backgroundWindow != null)
+        {
+            backgroundWindow.AllowClose = true;
+            backgroundWindow.Close();
+        }
         window?.Close();
         tray?.Dispose();
         llm.Dispose();

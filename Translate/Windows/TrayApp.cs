@@ -71,7 +71,7 @@ internal sealed class TrayApp : ApplicationContext
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) window.ShowAndFocus(); };
         tray.BalloonTipClicked += (_, _) => balloonClick?.Invoke();
 
-        background = new BackgroundDocuments(settings, llm);
+        background = new BackgroundDocuments(settings, llm, new WindowsOcr(), new WindowsImageTools());
         background.Progress += text =>
         {
             // Tooltip höchstens 127 Zeichen

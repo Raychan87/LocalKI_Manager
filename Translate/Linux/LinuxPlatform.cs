@@ -13,6 +13,126 @@ internal sealed class FileKeyProtector : IKeyProtector
     public string Unprotect(string stored) => stored;
 }
 
+/// <summary>Dateien und Ordner mit dem Standardprogramm des Desktops öffnen (xdg-open).</summary>
+internal static class Desktop
+{
+    public static void Open(string path)
+    {
+        try { Process.Start(new ProcessStartInfo("xdg-open") { ArgumentList = { path }, UseShellExecute = false }); }
+        catch { }
+    }
+}
+
+/// <summary>
+/// Systemmeldungen über notify-send (libnotify). Mit Datei bekommt die Meldung einen Knopf „Öffnen“, wo der Desktop
+/// das kann (notify-send ab 0.7.9: -A … --wait); sonst bleibt es eine einfache Meldung.
+/// </summary>
+internal static class Notifications
+{
+    public static void Show(string title, string message, string? openFile = null) => _ = Task.Run(() =>
+    {
+        try
+        {
+            if (openFile != null)
+            {
+                // Wartet, bis die Meldung geschlossen oder der Knopf gedrückt wird; gibt dann den Namen der Aktion aus
+                var info = Info(title, message);
+                info.ArgumentList.Insert(0, "--wait");
+                info.ArgumentList.Insert(0, "open=Öffnen");
+                info.ArgumentList.Insert(0, "-A");
+                using Process? p = Process.Start(info);
+                if (p != null)
+                {
+                    string output = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit();
+                    if (p.ExitCode == 0)
+                    {
+                        if (output.Trim() == "open") Desktop.Open(openFile);
+                        return;
+                    }
+                }
+            }
+            using Process? plain = Process.Start(Info(title, message));
+            plain?.WaitForExit(5000);
+        }
+        catch { }   // ohne notify-send: keine Meldung (das Statusfenster zeigt das Ergebnis)
+    });
+
+    private static ProcessStartInfo Info(string title, string message)
+    {
+        var info = new ProcessStartInfo("notify-send") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (string a in new[] { "--app-name=Local KI Translate", "--icon=local-ki-translate", title, message }) info.ArgumentList.Add(a);
+        return info;
+    }
+}
+
+/// <summary>
+/// Eintrag „Mit Local KI übersetzen“ für PDFs unter „Öffnen mit“ in allen Dateimanagern (Nautilus, Dolphin, Thunar, Nemo):
+/// eine .desktop-Datei im Benutzerordner (~/.local/share/applications), nicht im Startmenü sichtbar. Startet das Programm
+/// mit „--translate Datei …“; läuft es schon, übernimmt die laufende Instanz die Dateien.
+/// </summary>
+internal static class FileManagerMenu
+{
+    private const string FileName = "local-ki-translate-background.desktop";
+
+    private static string Folder => Path.Combine(
+        Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } data ? data
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share"),
+        "applications");
+
+    private static string FilePath => Path.Combine(Folder, FileName);
+
+    /// <summary>Befehl des Pakets (/usr/bin/local-ki-translate), sonst die laufende Programmdatei.</summary>
+    private static string Command => File.Exists("/usr/bin/local-ki-translate") ? "/usr/bin/local-ki-translate" : Environment.ProcessPath ?? "local-ki-translate";
+
+    private static string Content =>
+        "[Desktop Entry]\n" +
+        "Type=Application\n" +
+        "Name=Mit Local KI übersetzen\n" +
+        "Comment=PDF im Hintergrund übersetzen (Local KI Translate)\n" +
+        $"Exec=\"{Command.Replace("\"", "\\\"")}\" --translate %F\n" +
+        "Icon=local-ki-translate\n" +
+        "MimeType=application/pdf;\n" +
+        "NoDisplay=true\n" +
+        "Terminal=false\n";
+
+    public static bool IsEnabled => File.Exists(FilePath);
+
+    public static void Set(bool on)
+    {
+        if (on)
+        {
+            Directory.CreateDirectory(Folder);
+            File.WriteAllText(FilePath, Content);
+        }
+        else if (File.Exists(FilePath)) File.Delete(FilePath);
+        Refresh();
+    }
+
+    /// <summary>Programm verschoben: vorhandenen Eintrag auf den aktuellen Befehl setzen.</summary>
+    public static void UpdatePath()
+    {
+        try
+        {
+            if (File.Exists(FilePath) && File.ReadAllText(FilePath) != Content) File.WriteAllText(FilePath, Content);
+        }
+        catch { }
+    }
+
+    /// <summary>Zuordnung der Dateitypen neu einlesen lassen (update-desktop-database, falls vorhanden).</summary>
+    private static void Refresh()
+    {
+        try
+        {
+            var info = new ProcessStartInfo("update-desktop-database") { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = true };
+            info.ArgumentList.Add(Folder);
+            using Process? p = Process.Start(info);
+            p?.WaitForExit(5000);
+        }
+        catch { }
+    }
+}
+
 /// <summary>Kann der Desktop ein Tray-Symbol zeigen? (StatusNotifier über D-Bus, wie es Avalonia unter Linux nutzt)</summary>
 internal static class TraySupport
 {
@@ -50,7 +170,8 @@ internal static class TraySupport
 
 /// <summary>
 /// Nur eine Instanz: Die erste lauscht auf einem Unix-Socket im Laufzeitordner des Benutzers ($XDG_RUNTIME_DIR);
-/// ein zweiter Start meldet sich dort und beendet sich, die erste holt ihr Fenster nach vorn.
+/// ein zweiter Start meldet sich dort und beendet sich. Nachricht „show“: die erste holt ihr Fenster nach vorn;
+/// „translate“ mit einem Pfad je Zeile: die Dateien im Hintergrund übersetzen (Dateimanager → „Öffnen mit“).
 /// </summary>
 internal sealed class SingleInstance : IDisposable
 {
@@ -60,21 +181,23 @@ internal sealed class SingleInstance : IDisposable
         Path.Combine(Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is { Length: > 0 } dir ? dir : Path.GetTempPath(),
             $"local-ki-translate-{Environment.UserName}.sock");
 
-    /// <summary>true: eine Instanz läuft schon und wurde benachrichtigt.</summary>
-    public static bool NotifyRunning()
+    /// <summary>true: eine Instanz läuft schon und hat die Nachricht bekommen (Fenster zeigen bzw. Dateien übersetzen).</summary>
+    public static bool NotifyRunning(IReadOnlyList<string> files)
     {
         try
         {
             using var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             s.Connect(new UnixDomainSocketEndPoint(SocketPath));
-            s.Send("show"u8);
+            string message = files.Count == 0 ? "show" : "translate\n" + string.Join("\n", files);
+            s.Send(System.Text.Encoding.UTF8.GetBytes(message));
+            s.Shutdown(SocketShutdown.Send);
             return true;
         }
         catch { return false; }
     }
 
-    /// <summary>Auf weitere Starts lauschen; <paramref name="onShow"/> läuft in einem Fremd-Thread.</summary>
-    public void Listen(Action onShow)
+    /// <summary>Auf weitere Starts lauschen; die Rückrufe laufen in einem Fremd-Thread.</summary>
+    public void Listen(Action onShow, Action<IReadOnlyList<string>> onTranslate)
     {
         try
         {
@@ -93,7 +216,15 @@ internal sealed class SingleInstance : IDisposable
                 try
                 {
                     using Socket client = await l.AcceptAsync();
-                    onShow();
+                    // Nachricht bis zum Ende lesen (der Absender schließt die Sendeseite); höchstens 3 s warten
+                    using var stream = new NetworkStream(client, ownsSocket: false);
+                    using var timeout = new CancellationTokenSource(3000);
+                    using var reader = new StreamReader(stream, System.Text.Encoding.UTF8);
+                    string message = "";
+                    try { message = await reader.ReadToEndAsync(timeout.Token); } catch { }
+                    string[] lines = message.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    if (lines.Length > 1 && lines[0] == "translate") onTranslate(lines.Skip(1).ToList());
+                    else onShow();
                 }
                 catch (ObjectDisposedException) { return; }
                 catch { }

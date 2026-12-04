@@ -7,23 +7,26 @@ internal sealed record BackgroundResult(string Message, string? Output, DateTime
 /// Dokumente im Hintergrund übersetzen (Tray-Menü „Dokument übersetzen …“, Explorer-Kontextmenü): eine Datei nach der
 /// anderen, ohne Ansicht. Ergebnis neben dem Original („Name.de.pdf“, Zielsprache aus den Einstellungen, Quellsprache je
 /// Seite erkannt). Eigene Texterkennung, damit sich Hauptfenster und Hintergrund nicht in die Quere kommen.
-/// Läuft im UI-Thread (async); die Ereignisse kommen dort an. Den Stand zeigt das Fenster <see cref="BackgroundWindow"/>.
+/// Läuft im UI-Thread (async); die Ereignisse kommen dort an (Schritt-Meldungen evtl. aus anderen Threads). Den Stand
+/// zeigt das Statusfenster des jeweiligen Systems (BackgroundWindow).
 /// </summary>
 internal sealed class BackgroundDocuments
 {
     private const int KeptResults = 5;
 
     private readonly Settings settings;
-    private readonly WindowsImageTools tools = new();
+    private readonly IImageTools tools;
     private readonly DocumentTranslator translator;
     private readonly Queue<string> queue = new();
     private readonly List<BackgroundResult> results = new();
     private CancellationTokenSource? cts;
 
-    public BackgroundDocuments(Settings settings, LlmClient llm)
+    /// <param name="ocr">Eigene Texterkennung des Systems (nicht die des Hauptfensters).</param>
+    public BackgroundDocuments(Settings settings, LlmClient llm, ISystemOcr ocr, IImageTools tools)
     {
         this.settings = settings;
-        var recognizer = new TextRecognizer(new WindowsOcr(), tools, llm);
+        this.tools = tools;
+        var recognizer = new TextRecognizer(ocr, tools, llm);
         translator = new DocumentTranslator(recognizer, new BlockTranslator(llm), tools);
     }
 

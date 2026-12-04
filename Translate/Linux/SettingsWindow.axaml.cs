@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Platform;
 using Avalonia.Threading;
 
 namespace Local_KI_Translate;
@@ -51,7 +53,28 @@ public partial class SettingsWindow : Window
         Closed += (_, _) => ModelList.Changed -= OnModelListChanged;
 
         Fill();
+        Opened += (_, _) => FitToContent();
         Opened += async (_, _) => await TestConnectionAsync();
+    }
+
+    /// <summary>Fensterhöhe an den höchsten Reiter anpassen, damit keiner eine Bildlaufleiste braucht (höchstens Bildschirmhöhe).</summary>
+    private void FitToContent()
+    {
+        if (tabs.SelectedContent is not ScrollViewer current || current.Viewport.Width <= 0) return;
+        double width = current.Viewport.Width, tallest = 0;
+        foreach (TabItem tab in tabs.Items.OfType<TabItem>())
+        {
+            if (tab.Content is not ScrollViewer { Content: Control page }) continue;
+            page.Measure(new Size(width, double.PositiveInfinity));
+            tallest = Math.Max(tallest, page.DesiredSize.Height);
+        }
+        double needed = Math.Ceiling(Bounds.Height - current.Viewport.Height + tallest);
+        Screen? screen = Screens.ScreenFromWindow(this);
+        double height = screen == null ? needed : Math.Min(needed, screen.WorkingArea.Height / screen.Scaling - 40);
+        if (height <= Height) return;
+        Height = height;
+        if (screen != null)   // wieder mittig
+            Position = new PixelPoint(Position.X, screen.WorkingArea.Y + Math.Max(0, (screen.WorkingArea.Height - (int)(height * screen.Scaling)) / 2));
     }
 
     // ================================================================ Werte
@@ -69,6 +92,8 @@ public partial class SettingsWindow : Window
         themeBox.SelectedIndex = (int)settings.Theme;
         ocrMethodBox.SelectedIndex = (int)settings.ImageOcr;
         framesBox.IsChecked = settings.ShowRegionFrames;
+        documentTextBox.IsChecked = settings.DocumentTextFile;
+        fileManagerBox.IsChecked = FileManagerMenu.IsEnabled;
         ocrLanguageBox.SelectedItem = ocrLanguageBox.Items.OfType<OcrLanguage>().FirstOrDefault(l => l.Code == settings.OcrLanguage)
                                       ?? ocrLanguageBox.Items[0];
         UpdateFormatHint();
@@ -146,12 +171,15 @@ public partial class SettingsWindow : Window
         settings.Theme = (AppTheme)Math.Max(0, themeBox.SelectedIndex);
         settings.ImageOcr = (OcrMethod)Math.Max(0, ocrMethodBox.SelectedIndex);
         settings.ShowRegionFrames = framesBox.IsChecked == true;
+        settings.DocumentTextFile = documentTextBox.IsChecked == true;
         settings.OcrLanguage = (ocrLanguageBox.SelectedItem as OcrLanguage)?.Code ?? "";
         settings.OcrModel = SelectedVisionModel();
         settings.Save();
         settings.NotifyChanged();   // App übernimmt Verbindung und Design, Hauptfenster das Modell
 
         var problems = new List<string>();
+        try { if ((fileManagerBox.IsChecked == true) != FileManagerMenu.IsEnabled) FileManagerMenu.Set(fileManagerBox.IsChecked == true); }
+        catch (Exception ex) { problems.Add("Dateimanager-Eintrag: " + ex.Message); }
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
         if (settings.ImageOcr != OcrMethod.System && TextRecognizer.VisionModel(settings) == null) problems.Add("Kein bildfähiges Modell gefunden.");
         SetLabel(statusLabel, problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems), problems.Count == 0 ? "green" : "yellow");

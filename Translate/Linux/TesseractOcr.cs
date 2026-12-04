@@ -237,13 +237,24 @@ internal sealed class LinuxImageTools : IImageTools
     public byte[] RenderTranslation(byte[] png, IReadOnlyList<TextRegion> blocks, out TextLayer layer)
     {
         using var original = new Bitmap(new MemoryStream(png));
-        using Bitmap result = ImageRenderer.Render(original, blocks);
-        layer = TextLayers.Approximate(blocks);   // Linux: Lage geschätzt (noch ohne markierbare Ansicht)
+        var chars = new List<LayerChar>();
+        using Bitmap result = ImageRenderer.Render(original, blocks, chars);
+        layer = new TextLayer(chars);
         return LinuxImages.ToPng(result);
     }
 
-    // Avalonia hat keinen JPEG-Kodierer: Seiten bleiben PNG
-    public byte[] ForDocument(byte[] png) => png;
+    /// <summary>Seitenbild für die PDF als JPEG (Qualität 90) über SkiaSharp, das Avalonia mitbringt; geht das nicht, bleibt es PNG.</summary>
+    public byte[] ForDocument(byte[] png)
+    {
+        try
+        {
+            using SkiaSharp.SKBitmap? bitmap = SkiaSharp.SKBitmap.Decode(png);
+            if (bitmap == null) return png;
+            using SkiaSharp.SKData? data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 90);
+            return data?.ToArray() ?? png;
+        }
+        catch { return png; }
+    }
 
     /// <summary>Alle Bildpunkte als BGRA (CopyPixels wandelt das Format um).</summary>
     public static PixelImage Pixels(Bitmap bitmap)

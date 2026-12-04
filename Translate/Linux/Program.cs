@@ -4,17 +4,36 @@ namespace Local_KI_Translate;
 
 internal static class Program
 {
-    /// <summary>--tray: nur das Tray-Symbol, kein Fenster (Autostart).</summary>
+    /// <summary>Beim Start übergebene PDFs (--translate), die die App im Hintergrund übersetzt.</summary>
+    internal static IReadOnlyList<string> StartFiles { get; private set; } = Array.Empty<string>();
+
+    /// <summary>
+    /// --tray: nur das Tray-Symbol, kein Fenster (Autostart).
+    /// --translate Datei …: die PDFs im Hintergrund übersetzen (Dateimanager → „Öffnen mit“ → „Mit Local KI übersetzen“);
+    /// läuft das Programm schon, bekommt die laufende Instanz die Dateien.
+    /// </summary>
     [STAThread]
     public static int Main(string[] args)
     {
+        StartFiles = TranslateArguments(args);
         // Nur eine Instanz: ein zweiter Start (z. B. aus dem Startmenü) holt das Fenster der laufenden nach vorn
-        if (SingleInstance.NotifyRunning()) return 0;
+        if (SingleInstance.NotifyRunning(StartFiles)) return 0;
 
         Settings.KeyProtector = new FileKeyProtector();
         using var instance = new SingleInstance();
-        instance.Listen(() => (Application.Current as App)?.ShowFromOutside());
+        instance.Listen(() => (Application.Current as App)?.ShowFromOutside(),
+            files => (Application.Current as App)?.TranslateInBackground(files));
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    /// <summary>Alle Dateien nach „--translate“ (bis zur nächsten Option), als volle Pfade.</summary>
+    private static IReadOnlyList<string> TranslateArguments(string[] args)
+    {
+        int i = Array.FindIndex(args, a => a.Equals("--translate", StringComparison.OrdinalIgnoreCase));
+        if (i < 0) return Array.Empty<string>();
+        return args.Skip(i + 1).TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal))
+            .Select(a => a.StartsWith("file://", StringComparison.OrdinalIgnoreCase) ? new Uri(a).LocalPath : a)
+            .Select(Path.GetFullPath).ToList();
     }
 
     /// <summary>Auch vom Avalonia-Designer benutzt.</summary>

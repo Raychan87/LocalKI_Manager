@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Local KI Translate für Linux (Ubuntu/Debian, X11 und Wayland): Avalonia-Oberfläche auf dem gemeinsamen Kern ..\Core.
-       Stufe 1: Hauptfenster, Einstellungen, Tray, Übersetzen, Rōmaji, Hell/Dunkel (siehe docs\todo\linux.md).
+       Hauptfenster, Einstellungen, Tray, Übersetzen, Rōmaji, Hell/Dunkel, Texterkennung (Tesseract), Dokumente (PDF)
+       mit Hintergrund-Übersetzung (siehe docs\todo\linux.md).
        Bauen und Paket (.deb): ..\build.sh auf einem Linux-Rechner. -->
 
   <PropertyGroup>

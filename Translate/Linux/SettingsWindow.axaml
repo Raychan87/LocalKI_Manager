@@ -1,5 +1,6 @@
 <!-- Einstellungen als eigenes Fenster mit Reitern: je Reiter links Beschriftungen, rechts Eingaben; Hinweise brechen um.
-     Ein „Speichern“ unten gilt für alle Reiter. Der Reiter „Markierter Text“ und Autostart folgen unter Linux in
+     Ein „Speichern“ unten gilt für alle Reiter. Die Höhe passt sich dem höchsten Reiter an (keine Bildlaufleiste,
+     solange der Bildschirm reicht). Der Reiter „Markierter Text“ und Autostart folgen unter Linux in
      späteren Stufen (docs\todo\linux.md). -->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
@@ -28,7 +29,7 @@
       </DockPanel>
     </Border>
 
-    <TabControl Margin="12,8,12,0">
+    <TabControl x:Name="tabs" Margin="12,8,12,0">
 
       <!-- Verbindung -->
       <TabItem Header="Verbindung">
@@ -108,6 +109,26 @@
             <CheckBox x:Name="framesBox" Grid.Row="7" Grid.Column="1" Content="Gefundene Textstellen im Original umranden" Margin="0,6,0,0" />
             <TextBlock Grid.Row="8" Grid.ColumnSpan="2" Classes="hint"
                        Text="Im linken Bild: grün = übersetzt, grau = unverändert gelassen (Lautmalerei, nur Zahlen, schon in der Zielsprache), rot = Übersetzung fehlgeschlagen. Was nicht umrandet ist, wurde nicht gefunden." />
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Dokumente -->
+      <TabItem Header="Dokumente">
+        <ScrollViewer>
+          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="hint"
+                       Text="PDF ins Hauptfenster ziehen oder mit Strg+O öffnen: links das Original, rechts die Übersetzung. „Seite übersetzen“ nimmt die sichtbare Seite, „Alle Seiten übersetzen“ das ganze Dokument. Jede Seite wird wie ein Bild übersetzt (Verfahren wie unter „Texterkennung“), das Layout bleibt erhalten." />
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Gespeichert wird neben dem Original als „Name.de.pdf“ (Kürzel der Zielsprache), mit markierbarem Text. Nicht übersetzte Seiten bleiben wie im Original." />
+            <CheckBox x:Name="documentTextBox" Grid.Row="2" Grid.Column="1" Content="Zusätzlich den übersetzten Text als TXT speichern" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="hint" Text="„Name.de.txt“ mit dem übersetzten Text aller Seiten, Seite für Seite." />
+            <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Classes="section" Text="Im Hintergrund" Margin="0,18,0,0" />
+            <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Ohne Fenster übersetzen: Tray-Menü → „Dokument übersetzen …“ oder im Dateimanager. Den Fortschritt zeigt ein Statusfenster (Tray → „Hintergrund-Übersetzung anzeigen …“), am Ende kommt eine Systemmeldung mit „Öffnen“. Zielsprache wie im Hauptfenster gewählt, die Quellsprache wird je Seite erkannt." />
+            <CheckBox x:Name="fileManagerBox" Grid.Row="6" Grid.Column="1">
+              <TextBlock TextWrapping="Wrap" Text="Im Dateimanager: Rechtsklick auf eine PDF → „Öffnen mit“ → „Mit Local KI übersetzen“" />
+            </CheckBox>
           </Grid>
         </ScrollViewer>
       </TabItem>
