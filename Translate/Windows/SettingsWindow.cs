@@ -94,7 +94,7 @@ internal sealed class SettingsWindow : Form
         translateWhileTyping = Ui.NewCheckBox("Im Fenster beim Tippen automatisch übersetzen");
         autostart = Ui.NewCheckBox("Mit Windows starten (nur im Tray)");
         documentText = Ui.NewCheckBox("Zusätzlich den übersetzten Text als TXT speichern");
-        explorerMenu = Ui.NewCheckBox("Im Explorer: Rechtsklick auf eine PDF → „Mit Local KI übersetzen“");
+        explorerMenu = Ui.NewCheckBox("Im Explorer: Rechtsklick auf eine PDF oder ein Textdokument → „Mit Local KI übersetzen“");
 
         foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, snipHotkey, snipMethod, imageMethod, ocrLanguage, ocrModel })
             c.Margin = new Padding(0, S(3), S(8), S(3));
@@ -180,14 +180,17 @@ internal sealed class SettingsWindow : Form
         Hint("PDF ins Hauptfenster ziehen oder mit Strg+O öffnen: links das Original, rechts die Übersetzung. „Seite übersetzen“ " +
              "nimmt die sichtbare Seite, „Alle Seiten übersetzen“ das ganze Dokument. Jede Seite wird wie ein Bild übersetzt " +
              "(Verfahren wie unter „Texterkennung → Bild im Hauptfenster“), das Layout bleibt erhalten.");
-        Hint("Gespeichert wird neben dem Original als „Name.de.pdf“ (Kürzel der Zielsprache). Nicht übersetzte Seiten bleiben " +
-             "wie im Original.");
+        Hint("Textdokumente (DOCX, DOC, ODT, TXT, Markdown, AsciiDoc) genauso öffnen: links der Text, rechts erscheint die " +
+             "Übersetzung Absatz für Absatz. Gespeichert wird im selben Format als „Name.de.docx“ (DOC wird DOCX) – mit " +
+             "Formatierung, Tabellen, Bildern, Kopf- und Fußzeilen; in Markdown und AsciiDoc bleiben Code und Links unverändert.");
+        Hint("PDFs werden neben dem Original als „Name.de.pdf“ gespeichert (Kürzel der Zielsprache). Nicht übersetzte Seiten " +
+             "bleiben wie im Original.");
         Field("", documentText);
         Hint("„Name.de.txt“ mit dem übersetzten Text aller Seiten, Seite für Seite.");
         Section("Im Hintergrund");
         Hint("Ohne Fenster übersetzen: Tray-Menü → „Dokument übersetzen …“ oder über das Kontextmenü des Explorers. Der " +
-             "Fortschritt steht im Tooltip des Tray-Symbols, am Ende kommt eine Benachrichtigung (anklicken öffnet die PDF). " +
-             "Zielsprache wie oben im Hauptfenster gewählt, die Quellsprache wird je Seite erkannt.");
+             "Fortschritt steht im Tooltip des Tray-Symbols, am Ende kommt eine Benachrichtigung (anklicken öffnet die Datei). " +
+             "Zielsprache wie oben im Hauptfenster gewählt, die Quellsprache wird je Seite bzw. Dokument erkannt.");
         Field("", explorerMenu);
         Hint("Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“.");
 

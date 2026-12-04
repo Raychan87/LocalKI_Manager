@@ -116,18 +116,20 @@
       <!-- Dokumente -->
       <TabItem Header="Dokumente">
         <ScrollViewer>
-          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
             <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="hint"
                        Text="PDF ins Hauptfenster ziehen oder mit Strg+O öffnen: links das Original, rechts die Übersetzung. „Seite übersetzen“ nimmt die sichtbare Seite, „Alle Seiten übersetzen“ das ganze Dokument. Jede Seite wird wie ein Bild übersetzt (Verfahren wie unter „Texterkennung“), das Layout bleibt erhalten." />
             <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="hint"
-                       Text="Gespeichert wird neben dem Original als „Name.de.pdf“ (Kürzel der Zielsprache), mit markierbarem Text. Nicht übersetzte Seiten bleiben wie im Original." />
-            <CheckBox x:Name="documentTextBox" Grid.Row="2" Grid.Column="1" Content="Zusätzlich den übersetzten Text als TXT speichern" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Classes="hint" Text="„Name.de.txt“ mit dem übersetzten Text aller Seiten, Seite für Seite." />
-            <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Classes="section" Text="Im Hintergrund" Margin="0,18,0,0" />
-            <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Classes="hint"
-                       Text="Ohne Fenster übersetzen: Tray-Menü → „Dokument übersetzen …“ oder im Dateimanager. Den Fortschritt zeigt ein Statusfenster (Tray → „Hintergrund-Übersetzung anzeigen …“), am Ende kommt eine Systemmeldung mit „Öffnen“. Zielsprache wie im Hauptfenster gewählt, die Quellsprache wird je Seite erkannt." />
-            <CheckBox x:Name="fileManagerBox" Grid.Row="6" Grid.Column="1">
-              <TextBlock TextWrapping="Wrap" Text="Im Dateimanager: Rechtsklick auf eine PDF → „Öffnen mit“ → „Mit Local KI übersetzen“" />
+                       Text="Textdokumente (DOCX, DOC, ODT, TXT, Markdown, AsciiDoc) genauso öffnen: links der Text, rechts erscheint die Übersetzung Absatz für Absatz. Gespeichert wird im selben Format als „Name.de.docx“ (DOC wird DOCX) – mit Formatierung, Tabellen, Bildern, Kopf- und Fußzeilen; in Markdown und AsciiDoc bleiben Code und Links unverändert." />
+            <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Classes="hint"
+                       Text="PDFs werden neben dem Original als „Name.de.pdf“ gespeichert (Kürzel der Zielsprache), mit markierbarem Text. Nicht übersetzte Seiten bleiben wie im Original." />
+            <CheckBox x:Name="documentTextBox" Grid.Row="3" Grid.Column="1" Content="Zusätzlich den übersetzten Text als TXT speichern" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Classes="hint" Text="„Name.de.txt“ mit dem übersetzten Text aller Seiten, Seite für Seite." />
+            <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Classes="section" Text="Im Hintergrund" Margin="0,18,0,0" />
+            <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Ohne Fenster übersetzen: Tray-Menü → „Dokument übersetzen …“ oder im Dateimanager. Den Fortschritt zeigt ein Statusfenster (Tray → „Hintergrund-Übersetzung anzeigen …“), am Ende kommt eine Systemmeldung mit „Öffnen“. Zielsprache wie im Hauptfenster gewählt, die Quellsprache wird je Seite bzw. Dokument erkannt." />
+            <CheckBox x:Name="fileManagerBox" Grid.Row="7" Grid.Column="1">
+              <TextBlock TextWrapping="Wrap" Text="Im Dateimanager: Rechtsklick auf eine PDF oder ein Textdokument → „Öffnen mit“ → „Mit Local KI übersetzen“" />
             </CheckBox>
           </Grid>
         </ScrollViewer>

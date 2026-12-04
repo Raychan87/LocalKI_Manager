@@ -270,15 +270,15 @@ internal sealed class BackgroundWindow : Form
         string step = background.Step.Trim();
         pageLine.Text = total == 0
             ? step
-            : $"Seite {Math.Min(done + 1, total)} von {total}" + (step.Length > 0 ? " · " + step : "");
+            : $"{background.Unit} {Math.Min(done + 1, total)} von {total}" + (step.Length > 0 ? " · " + step : "");
         bar.Value = total == 0 ? 0 : (double)done / total;
         if (background.Halted)
         {
-            pageLine.Text = total == 0 ? "Pausiert" : $"Pausiert vor Seite {Math.Min(done + 1, total)} von {total}";
+            pageLine.Text = total == 0 ? "Pausiert" : $"Pausiert vor {background.Unit} {Math.Min(done + 1, total)} von {total}";
             timeLine.Text = "Die Zeit läuft während der Pause nicht mit.";
             return;
         }
-        if (background.Paused) pageLine.Text += " · hält nach dieser Seite an";
+        if (background.Paused) pageLine.Text += (background.Unit == "Seite" ? " · hält nach dieser Seite an" : " · hält nach diesem Absatz an");
         TimeSpan elapsed = DateTime.Now - background.FileStarted;
         TimeSpan? left = background.Remaining;
         string rest = left switch

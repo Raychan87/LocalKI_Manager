@@ -6,7 +6,8 @@ internal sealed record BackgroundResult(string Message, string? Output, DateTime
 /// <summary>
 /// Dokumente im Hintergrund übersetzen (Tray-Menü „Dokument übersetzen …“, Explorer-Kontextmenü): eine Datei nach der
 /// anderen, ohne Ansicht. Ergebnis neben dem Original („Name.de.pdf“, Zielsprache aus den Einstellungen, Quellsprache je
-/// Seite erkannt). Eigene Texterkennung, damit sich Hauptfenster und Hintergrund nicht in die Quere kommen.
+/// Seite erkannt); Textdokumente (DOCX, DOC, ODT, TXT, Markdown, AsciiDoc) Absatz für Absatz, im selben Format.
+/// Eigene Texterkennung, damit sich Hauptfenster und Hintergrund nicht in die Quere kommen.
 /// Läuft im UI-Thread (async); die Ereignisse kommen dort an (Schritt-Meldungen evtl. aus anderen Threads). Den Stand
 /// zeigt das Statusfenster des jeweiligen Systems (BackgroundWindow).
 /// </summary>
@@ -17,6 +18,7 @@ internal sealed class BackgroundDocuments
     private readonly Settings settings;
     private readonly IImageTools tools;
     private readonly DocumentTranslator translator;
+    private readonly TextDocumentTranslator textTranslator;
     private readonly Queue<string> queue = new();
     private readonly List<BackgroundResult> results = new();
     private CancellationTokenSource? cts;
@@ -27,7 +29,9 @@ internal sealed class BackgroundDocuments
         this.settings = settings;
         this.tools = tools;
         var recognizer = new TextRecognizer(ocr, tools, llm);
-        translator = new DocumentTranslator(recognizer, new BlockTranslator(llm), tools);
+        var blocks = new BlockTranslator(llm);
+        translator = new DocumentTranslator(recognizer, blocks, tools);
+        textTranslator = new TextDocumentTranslator(blocks);
     }
 
     public bool Running { get; private set; }
@@ -36,7 +40,9 @@ internal sealed class BackgroundDocuments
 
     /// <summary>Datei, die gerade übersetzt wird; null = keine.</summary>
     public string? CurrentFile { get; private set; }
-    /// <summary>Seiten der Datei (0 = noch nicht geöffnet).</summary>
+    /// <summary>Einheit des Fortschritts: „Seite“ bei PDFs, „Absatz“ bei Textdokumenten.</summary>
+    public string Unit { get; private set; } = "Seite";
+    /// <summary>Seiten (bzw. Absätze) der Datei (0 = noch nicht geöffnet).</summary>
     public int PageCount { get; private set; }
     /// <summary>Fertige Seiten der Datei.</summary>
     public int PagesDone { get; private set; }
@@ -104,7 +110,7 @@ internal sealed class BackgroundDocuments
 
     // ---------------------------------------------------------------- Pause, einzeln abbrechen
 
-    /// <summary>Pause gewünscht: Die laufende Seite wird noch fertig, danach hält alles an (auch vor der nächsten Datei).</summary>
+    /// <summary>Pause gewünscht: Die laufende Seite (bzw. der laufende Absatz) wird noch fertig, danach hält alles an (auch vor der nächsten Datei).</summary>
     public bool Paused { get; private set; }
     /// <summary>Steht tatsächlich still (wartet auf „Fortsetzen“); false, solange die letzte Seite vor der Pause noch läuft.</summary>
     public bool Halted { get; private set; }
@@ -186,8 +192,10 @@ internal sealed class BackgroundDocuments
             FileStarted = lastPageDone = DateTime.Now;
             SetStep("öffne die Datei …");
             using var token = cts = new CancellationTokenSource();
+            Unit = TextDocument.IsSupported(path) ? "Absatz" : "Seite";
             try
             {
+                if (TextDocument.IsSupported(path)) { await RunTextDocumentAsync(path, name, token.Token); continue; }
                 using var job = new DocumentJob(PdfFile.Open(path));
                 PageCount = job.Pages.Count;
                 Language target = Languages.Target(settings.TargetLanguage);
@@ -232,6 +240,38 @@ internal sealed class BackgroundDocuments
         Step = "";
         Progress?.Invoke("");
         Changed?.Invoke();
+    }
+
+    /// <summary>
+    /// Textdokument (DOCX, DOC, ODT, TXT, Markdown, AsciiDoc): Absatz für Absatz übersetzen, gespeichert im selben Format
+    /// neben dem Original („Name.de.docx“; DOC wird DOCX). Fehler und Abbruch meldet <see cref="RunAsync"/>.
+    /// </summary>
+    private async Task RunTextDocumentAsync(string path, string name, CancellationToken ct)
+    {
+        TextDocument doc = await Task.Run(() => TextDocument.Open(path), ct);
+        PageCount = doc.Visible.Count();
+        Language target = Languages.Target(settings.TargetLanguage);
+        string Waiting() => queue.Count > 0 ? $" (+{queue.Count} wartend)" : "";
+        Progress?.Invoke($"{name}: Absatz 1/{PageCount}{Waiting()}");
+        await textTranslator.TranslateAsync(doc, null, target, settings,
+            s =>
+            {
+                if (s.Hidden) return;
+                PagesDone++;
+                lastPageDone = DateTime.Now;
+                Progress?.Invoke($"{name}: Absatz {Math.Min(PagesDone + 1, PageCount)}/{PageCount}{Waiting()}");
+                Changed?.Invoke();
+            },
+            m => SetStep(m.Contains("geladen") ? m : ""), ct, WaitWhilePausedAsync);
+        Progress?.Invoke($"{name}: speichere …");
+        SetStep("speichere …");
+        string output = doc.OutputPath(target);
+        await Task.Run(() => doc.Save(output), CancellationToken.None);
+        int failed = doc.Visible.Count(s => s.State == SegmentState.Failed);
+        Finish(failed == 0
+            ? $"{name} ist übersetzt: {Path.GetFileName(output)}."
+            : $"{name} ist übersetzt, {(failed == 1 ? "1 Absatz blieb" : $"{failed} Absätze blieben")} wie im Original: " +
+              $"{Path.GetFileName(output)}.", output);
     }
 
     /// <summary>Schritt merken (Meldungen der Erkennung und Übersetzung); kann aus einem anderen Thread kommen.</summary>

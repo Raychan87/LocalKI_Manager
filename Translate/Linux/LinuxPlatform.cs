@@ -67,7 +67,7 @@ internal static class Notifications
 }
 
 /// <summary>
-/// Eintrag „Mit Local KI übersetzen“ für PDFs unter „Öffnen mit“ in allen Dateimanagern (Nautilus, Dolphin, Thunar, Nemo):
+/// Eintrag „Mit Local KI übersetzen“ für PDFs und Textdokumente (DOCX, DOC, ODT, TXT, Markdown, AsciiDoc) unter „Öffnen mit“ in allen Dateimanagern (Nautilus, Dolphin, Thunar, Nemo):
 /// eine .desktop-Datei im Benutzerordner (~/.local/share/applications), nicht im Startmenü sichtbar. Startet das Programm
 /// mit „--translate Datei …“; läuft es schon, übernimmt die laufende Instanz die Dateien.
 /// </summary>
@@ -89,10 +89,11 @@ internal static class FileManagerMenu
         "[Desktop Entry]\n" +
         "Type=Application\n" +
         "Name=Mit Local KI übersetzen\n" +
-        "Comment=PDF im Hintergrund übersetzen (Local KI Translate)\n" +
+        "Comment=PDF oder Textdokument im Hintergrund übersetzen (Local KI Translate)\n" +
         $"Exec=\"{Command.Replace("\"", "\\\"")}\" --translate %F\n" +
         "Icon=local-ki-translate\n" +
-        "MimeType=application/pdf;\n" +
+        "MimeType=application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;" +
+        "application/vnd.oasis.opendocument.text;text/plain;text/markdown;text/x-markdown;text/asciidoc;text/x-asciidoc;\n" +
         "NoDisplay=true\n" +
         "Terminal=false\n";
 
@@ -114,7 +115,11 @@ internal static class FileManagerMenu
     {
         try
         {
-            if (File.Exists(FilePath) && File.ReadAllText(FilePath) != Content) File.WriteAllText(FilePath, Content);
+            if (File.Exists(FilePath) && File.ReadAllText(FilePath) != Content)
+            {
+                File.WriteAllText(FilePath, Content);
+                Refresh();
+            }
         }
         catch { }
     }

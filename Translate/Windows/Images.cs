@@ -63,13 +63,13 @@ internal static class Images
         return null;
     }
 
-    /// <summary>Erste PDF-Datei in einem Ziehen &amp; Ablegen; null = keine.</summary>
-    public static string? PdfFile(IDataObject? data)
+    /// <summary>Erste PDF-Datei oder erstes Textdokument (DOCX, ODT, TXT …) in einem Ziehen &amp; Ablegen; null = keins.</summary>
+    public static string? DocumentFile(IDataObject? data)
     {
         try
         {
             if (data != null && data.GetDataPresent(DataFormats.FileDrop) && data.GetData(DataFormats.FileDrop) is string[] files)
-                return files.FirstOrDefault(f => Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase));
+                return files.FirstOrDefault(f => Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase) || TextDocument.IsSupported(f));
         }
         catch { }
         return null;

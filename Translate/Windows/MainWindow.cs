@@ -9,6 +9,9 @@ namespace Local_KI_Translate;
 /// PDFs (hineinziehen oder Strg+O): Dokumentmodus – links alle Seiten des Originals, rechts die übersetzten, beide scrollen
 /// gemeinsam; „Seite übersetzen“ nimmt die Seite, die gerade am meisten zu sehen ist, „Alle Seiten übersetzen“ das ganze
 /// Dokument (danach gespeichert neben dem Original als „Name.de.pdf“).
+/// Textdokumente (DOCX, DOC, ODT, TXT, Markdown, AsciiDoc; hineinziehen oder Strg+O): links der Text Absatz für Absatz,
+/// rechts die Übersetzung, die Absatz für Absatz erscheint; danach gespeichert neben dem Original im selben Format
+/// („Name.de.docx“, DOC wird DOCX) – mit Formatierung, Tabellen, Bildern, Kopf- und Fußzeilen.
 /// „Bearbeiten“ (Bild- und Dokumentmodus): Rechteck ziehen = eigener Bereich (gelesen und übersetzt, ersetzt die überdeckten
 /// Textstellen), rechts Übersetzungen verschieben und in der Größe ändern, Doppelklick = Text korrigieren, Entf = löschen.
 /// </summary>
@@ -46,6 +49,11 @@ internal sealed class MainWindow : Form
     private readonly Dictionary<int, TextLayer> pdfText = new();   // Text, den die PDF selbst enthält (je Seite, bei Bedarf gelesen)
     private bool documentMode;
 
+    // Textdokument (DOCX, ODT, TXT, Markdown …)
+    private readonly TextDocumentTranslator textTranslator;
+    private TextDocument? textDocument;
+    private Language? textDocumentTarget;   // Zielsprache der bisherigen Übersetzung (andere Sprache: neu übersetzen)
+
     // Bearbeiten (Bild- und Dokumentmodus)
     private readonly RegionChoice choice = new();
     private bool editMode;
@@ -60,6 +68,7 @@ internal sealed class MainWindow : Form
         translator = new Translator(llm);
         blockTranslator = new BlockTranslator(llm);
         documentTranslator = new DocumentTranslator(recognizer, blockTranslator, imageTools);
+        textTranslator = new TextDocumentTranslator(blockTranslator);
 
         Text = "Local KI Translate";
         Icon = icon;
@@ -91,7 +100,7 @@ internal sealed class MainWindow : Form
         left = new TextFrame(false);
         Input.PlaceholderText = "Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)\r\n\r\n" +
                                 "Oder ein Bild mit Text: mit Strg+V einfügen oder hineinziehen.\r\n" +
-                                "Oder eine PDF: hineinziehen oder mit Strg+O öffnen.";
+                                "Oder eine PDF oder ein Textdokument (Word, ODT, TXT, Markdown, AsciiDoc): hineinziehen oder mit Strg+O öffnen.";
         right = new TextFrame(true);
         kanjiTitle = Ui.RowLabel("Japanisch (Kanji)", Palette.Dimmed);
         kanjiFrame = new TextFrame(true);
@@ -205,7 +214,12 @@ internal sealed class MainWindow : Form
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:regionlanguage") { UseShellExecute = true }); }
             catch { SetStatus("Windows-Einstellungen ließen sich nicht öffnen.", Palette.Red); }
         };
-        saveButton.Click += (_, _) => { if (documentMode) SaveDocumentAs(); else SaveImage(); };
+        saveButton.Click += (_, _) =>
+        {
+            if (documentMode) SaveDocumentAs();
+            else if (textDocument != null) SaveTextDocumentAs();
+            else SaveImage();
+        };
         typingTimer.Tick += (_, _) => Start();
         KeyDown += (_, e) =>
         {
@@ -217,7 +231,7 @@ internal sealed class MainWindow : Form
             {
                 // Bild in der Zwischenablage (und kein Text): Text darin erkennen statt einzufügen
                 if (ClipboardImage() is byte[] png) { e.SuppressKeyPress = true; TranslateImage(png); }
-                else if (imageMode || documentMode)
+                else if (imageMode || documentMode || textDocument != null)
                 {
                     // Text einfügen beendet den Bild- bzw. Dokumentmodus
                     e.SuppressKeyPress = true;
@@ -230,11 +244,11 @@ internal sealed class MainWindow : Form
         foreach (Control c in new Control[] { this, left, Input, right, Output, originalView, translatedView, originalPages, translatedPages })
         {
             c.AllowDrop = true;
-            c.DragEnter += (_, e) => e.Effect = Images.HasImage(e.Data) || Images.PdfFile(e.Data) != null ? DragDropEffects.Copy : DragDropEffects.None;
+            c.DragEnter += (_, e) => e.Effect = Images.HasImage(e.Data) || Images.DocumentFile(e.Data) != null ? DragDropEffects.Copy : DragDropEffects.None;
             c.DragDrop += (_, e) =>
             {
                 // Quelle (z. B. Explorer) nicht warten lassen
-                if (Images.PdfFile(e.Data) is string pdf) BeginInvoke(() => OpenDocument(pdf));
+                if (Images.DocumentFile(e.Data) is string file) BeginInvoke(() => OpenDocument(file));
                 else if (Images.FromData(e.Data) is byte[] png) BeginInvoke(() => TranslateImage(png));
                 else SetStatus("Bild lässt sich nicht lesen (unterstützt: PNG, JPG, BMP, GIF, TIFF).", Palette.Yellow);
             };
@@ -291,6 +305,7 @@ internal sealed class MainWindow : Form
         int x = r;
         Button[] leftButtons = documentMode ? new[] { translateButton, allButton, cancelButton, clearButton, viewButton, editButton }
             : imageMode ? new[] { translateButton, cancelButton, clearButton, viewButton, editButton }
+            : textDocument != null ? new[] { translateButton, cancelButton, clearButton }
             : new[] { translateButton, cancelButton, clearButton };
         foreach (Button b in leftButtons.Where(b => b != editButton || !imageText))
         {
@@ -298,7 +313,7 @@ internal sealed class MainWindow : Form
             x = b.Right + g;
         }
         int xr = w - r;
-        foreach (Button b in imageMode || documentMode ? new[] { copyButton, saveButton } : new[] { copyButton })
+        foreach (Button b in imageMode || documentMode || textDocument != null ? new[] { copyButton, saveButton } : new[] { copyButton })
         {
             int bw = Ui.ButtonWidth(b);
             b.SetBounds(xr - bw, yBottom, bw, h);
@@ -497,23 +512,30 @@ internal sealed class MainWindow : Form
 
     // ================================================================ Dokumente (PDF)
 
-    /// <summary>Strg+O: PDF oder Bild wählen.</summary>
+    /// <summary>Strg+O: PDF, Textdokument oder Bild wählen.</summary>
     private void OpenFileDialog()
     {
+        string texts = string.Join(";", TextDocument.Extensions.Select(e => "*" + e));
         using var dialog = new OpenFileDialog
         {
             Title = "Dokument oder Bild öffnen",
-            Filter = "PDF und Bilder|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|PDF (*.pdf)|*.pdf|Alle Dateien (*.*)|*.*",
+            Filter = $"Dokumente und Bilder|*.pdf;{texts};*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|PDF (*.pdf)|*.pdf|" +
+                     $"Textdokumente (Word, ODT, TXT, Markdown, AsciiDoc)|{texts}|Bilder|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|Alle Dateien (*.*)|*.*",
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        if (Path.GetExtension(dialog.FileName).Equals(".pdf", StringComparison.OrdinalIgnoreCase)) OpenDocument(dialog.FileName);
+        if (Path.GetExtension(dialog.FileName).Equals(".pdf", StringComparison.OrdinalIgnoreCase) || TextDocument.IsSupported(dialog.FileName))
+            OpenDocument(dialog.FileName);
         else if (Images.FromFile(dialog.FileName) is byte[] png) TranslateImage(png);
-        else SetStatus("Die Datei lässt sich nicht lesen (unterstützt: PDF, PNG, JPG, BMP, GIF, TIFF).", Palette.Yellow);
+        else SetStatus("Die Datei lässt sich nicht lesen (unterstützt: PDF, DOCX, DOC, ODT, TXT, MD, ADOC, PNG, JPG, BMP, GIF, TIFF).", Palette.Yellow);
     }
 
-    /// <summary>Dokumentmodus: PDF öffnen, links das Original, rechts (nach dem Übersetzen) die übersetzten Seiten.</summary>
+    /// <summary>
+    /// Dokument öffnen: Textdokumente im Textdokument-Modus, PDFs im Dokumentmodus (links das Original, rechts nach dem
+    /// Übersetzen die übersetzten Seiten).
+    /// </summary>
     public void OpenDocument(string path)
     {
+        if (TextDocument.IsSupported(path)) { OpenTextDocument(path); return; }
         PdfFile file;
         try { file = PdfFile.Open(path); }
         catch (DocumentException ex) { SetStatus(ex.Message, Palette.Yellow); return; }
@@ -577,6 +599,7 @@ internal sealed class MainWindow : Form
 
     private void ExitDocumentMode()
     {
+        ExitTextDocument();
         if (!documentMode) return;
         documentMode = imageText = false;
         SetEditMode(false);
@@ -693,6 +716,135 @@ internal sealed class MainWindow : Form
         if (await SaveDocumentAsync(job, dialog.FileName) is string saved)
             SetStatus("Gespeichert: " + Path.GetFileName(saved) + (job.Pages.All(p => p.Translated != null) ? "" : " (nicht übersetzte Seiten wie im Original)"),
                 Palette.Green);
+    }
+
+    // ================================================================ Textdokumente (DOCX, ODT, TXT, Markdown …)
+
+    /// <summary>Textdokument öffnen: links der Text Absatz für Absatz; „Übersetzen“ übersetzt das ganze Dokument.</summary>
+    private async void OpenTextDocument(string path)
+    {
+        SetStatus($"Öffne {Path.GetFileName(path)} …", Palette.Dimmed);
+        TextDocument doc;
+        try { doc = await Task.Run(() => TextDocument.Open(path)); }
+        catch (DocumentException ex) { SetStatus(ex.Message, Palette.Yellow); return; }
+
+        run?.Cancel();
+        RunFinished();
+        ExitImageMode();
+        ExitDocumentMode();
+        typingTimer.Stop();
+        kanjiFrame.Box.Clear();
+        textDocument = doc;
+        textDocumentTarget = null;
+        hintBar.Visible = false;
+        skipAuto = true;
+        Input.Text = NormalizeLineBreaks(string.Join("\n\n", doc.Visible.Select(s => s.Plain)));
+        Output.Clear();
+        UpdateMode();
+        int count = doc.Visible.Count();
+        SetStatus($"{doc.Name}: {count} Absätze. „Übersetzen“ übersetzt das ganze Dokument und speichert es als " +
+                  $"{Path.GetFileName(doc.OutputPath(target.SelectedItem as Language ?? Languages.German))}.", Palette.Dimmed);
+    }
+
+    private void ExitTextDocument()
+    {
+        if (textDocument == null) return;
+        textDocument = null;
+        textDocumentTarget = null;
+        if (Input.TextLength > 0) { skipAuto = true; Input.Clear(); }
+        Output.Clear();
+        UpdateMode();
+    }
+
+    /// <summary>
+    /// Ganzes Textdokument übersetzen; rechts erscheint Absatz für Absatz die Übersetzung. Danach gespeichert neben dem
+    /// Original. Nach „Abbrechen“ geht es beim nächsten Mal mit dem nächsten Absatz weiter; ist alles übersetzt (oder die
+    /// Zielsprache eine andere), wird neu übersetzt.
+    /// </summary>
+    private async void TranslateTextDocument()
+    {
+        if (textDocument is not TextDocument doc) return;
+        var cts = BeginWork();
+        bool active() => ReferenceEquals(run, cts) && !cts.IsCancellationRequested && ReferenceEquals(textDocument, doc);
+        Language? src = source.SelectedIndex > 0 ? source.SelectedItem as Language : null;   // automatisch: am Dokument erkennen
+        Language chosen = target.SelectedItem as Language ?? Languages.German;
+        if (doc.AllDone || textDocumentTarget?.Code != chosen.Code) doc.Reset();
+        foreach (TextSegment s in doc.Segments.Where(s => s.State == SegmentState.Failed)) s.State = SegmentState.Open;
+        textDocumentTarget = chosen;
+
+        // Rechts: fertige Absätze der Reihe nach, neue werden angehängt
+        List<TextSegment> visible = doc.Visible.ToList();
+        int shown = 0;
+        Output.Clear();
+        void ShowDone()
+        {
+            var sb = new System.Text.StringBuilder();
+            while (shown < visible.Count && visible[shown].State != SegmentState.Open)
+            {
+                if (shown > 0) sb.Append("\n\n");
+                sb.Append(visible[shown].PlainResult);
+                shown++;
+            }
+            if (sb.Length > 0) TextFields.Append(Output, sb.ToString());
+        }
+        ShowDone();
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await textTranslator.TranslateAsync(doc, src, chosen, settings,
+                _ => { if (active()) ShowDone(); },
+                m => { if (active()) SetStatus(m, Palette.Dimmed); },
+                cts.Token);
+            if (!active()) return;
+            int translated = visible.Count(s => s.State == SegmentState.Translated);
+            int failed = visible.Count(s => s.State == SegmentState.Failed);
+            string done = $"Fertig in {clock.Elapsed.TotalSeconds:0} s · {translated} von {visible.Count} Absätzen übersetzt" +
+                          (failed > 0 ? $" · {failed} ohne brauchbare Übersetzung (wie im Original)" : "");
+            if (await SaveTextDocumentAsync(doc, doc.OutputPath(chosen)) is not string saved) return;
+            SetStatus(done + " · gespeichert: " + Path.GetFileName(saved), failed > 0 ? Palette.Yellow : Palette.Green);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(run, cts)) SetStatus("Fehler: " + Errors.Describe(ex), Palette.Red);
+        }
+        finally
+        {
+            if (ReferenceEquals(run, cts)) RunFinished();
+        }
+    }
+
+    /// <summary>Übersetztes Textdokument schreiben; null = fehlgeschlagen (Meldung steht in der Statuszeile).</summary>
+    private async Task<string?> SaveTextDocumentAsync(TextDocument doc, string path)
+    {
+        SetStatus("Speichere …", Palette.Dimmed);
+        try
+        {
+            await Task.Run(() => doc.Save(path));
+            return path;
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"Speichern hat nicht geklappt ({ex.Message}). „Speichern unter …“ wählt einen anderen Ort.", Palette.Red);
+            return null;
+        }
+    }
+
+    private async void SaveTextDocumentAs()
+    {
+        if (textDocument is not TextDocument doc) return;
+        if (!doc.AnyTranslated) { SetStatus("Noch nichts übersetzt.", Palette.Yellow); return; }
+        string suggested = doc.OutputPath(textDocumentTarget ?? target.SelectedItem as Language ?? Languages.German);
+        string ext = doc.OutputExtension;
+        using var dialog = new SaveFileDialog
+        {
+            Filter = $"{ext.TrimStart('.').ToUpperInvariant()} (*{ext})|*{ext}", Title = "Übersetztes Dokument speichern",
+            FileName = Path.GetFileName(suggested), InitialDirectory = Path.GetDirectoryName(suggested),
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (await SaveTextDocumentAsync(doc, dialog.FileName) is string saved)
+            SetStatus("Gespeichert: " + Path.GetFileName(saved) + (doc.AllDone ? "" : " (nicht übersetzte Absätze wie im Original)"), Palette.Green);
     }
 
     /// <summary>Textansicht im Dokumentmodus: erkannter Text und Übersetzung aller bisher übersetzten Seiten.</summary>
@@ -994,11 +1146,12 @@ internal sealed class MainWindow : Form
         allButton.Visible = documentMode;
         viewButton.Text = imageText ? (documentMode ? "Seiten anzeigen" : "Bild anzeigen") : "Text anzeigen";
         translateButton.Text = documentMode ? "Seite übersetzen" : "Übersetzen";
-        saveButton.Text = documentMode ? "PDF speichern unter …" : "Bild speichern";
-        swapButton.Enabled = !imageMode && !documentMode;
-        Input.ReadOnly = imageMode || documentMode;
+        saveButton.Text = documentMode ? "PDF speichern unter …" : textDocument != null ? "Speichern unter …" : "Bild speichern";
+        if (textDocument != null) { saveButton.Visible = true; translateButton.Text = "Dokument übersetzen"; }
+        swapButton.Enabled = !imageMode && !documentMode && textDocument == null;
+        Input.ReadOnly = imageMode || documentMode || textDocument != null;
         Input.BackColor = Palette.Surface;   // ReadOnly würde sonst den grauen Systemhintergrund nehmen
-        if (imageMode || documentMode) ShowKanji(false);
+        if (imageMode || documentMode || textDocument != null) ShowKanji(false);
         Arrange();
     }
 
@@ -1072,6 +1225,7 @@ internal sealed class MainWindow : Form
     /// <summary>Nach Wechsel von Quelle/Ziel: neu übersetzen, wenn schon Text da ist.</summary>
     private void Restart()
     {
+        if (textDocument != null) return;   // ganzes Dokument nur auf Knopfdruck neu übersetzen
         OnInputChanged();
         if (Input.TextLength > 0) Start();
     }
@@ -1082,6 +1236,7 @@ internal sealed class MainWindow : Form
     {
         if (documentMode) { TranslatePages(all: false); return; }
         if (imageMode) { StartImage(); return; }
+        if (textDocument != null) { TranslateTextDocument(); return; }
         typingTimer.Stop();
         skipAuto = false;
         run?.Cancel();

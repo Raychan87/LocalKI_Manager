@@ -138,7 +138,7 @@ internal sealed class TrayApp : ApplicationContext
 
     // ================================================================ Dokumente im Hintergrund
 
-    /// <summary>PDF im Hintergrund übersetzen (Explorer-Kontextmenü, weiterer Programmstart). Aus jedem Thread.</summary>
+    /// <summary>PDF oder Textdokument im Hintergrund übersetzen (Explorer-Kontextmenü, weiterer Programmstart). Aus jedem Thread.</summary>
     public void TranslateInBackground(string file)
     {
         if (window.IsDisposed) return;
@@ -170,7 +170,9 @@ internal sealed class TrayApp : ApplicationContext
     {
         using var dialog = new OpenFileDialog
         {
-            Title = "Dokumente im Hintergrund übersetzen", Filter = "PDF (*.pdf)|*.pdf", Multiselect = true,
+            Title = "Dokumente im Hintergrund übersetzen", Multiselect = true,
+            Filter = $"PDF und Textdokumente|*.pdf;{string.Join(";", TextDocument.Extensions.Select(e => "*" + e))}|PDF (*.pdf)|*.pdf|" +
+                     $"Textdokumente (Word, ODT, TXT, Markdown, AsciiDoc)|{string.Join(";", TextDocument.Extensions.Select(e => "*" + e))}",
         };
         if (dialog.ShowDialog() != DialogResult.OK) return;
         foreach (string file in dialog.FileNames) TranslateInBackground(file);

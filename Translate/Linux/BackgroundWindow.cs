@@ -186,13 +186,13 @@ internal sealed class BackgroundWindow : Window
         bar.Value = total == 0 ? 0 : (double)done / total;
         if (background.Halted)
         {
-            pageLine.Text = total == 0 ? "Pausiert" : $"Pausiert vor Seite {Math.Min(done + 1, total)} von {total}";
+            pageLine.Text = total == 0 ? "Pausiert" : $"Pausiert vor {background.Unit} {Math.Min(done + 1, total)} von {total}";
             timeLine.Text = "Die Zeit läuft während der Pause nicht mit.";
             return;
         }
         string step = background.Step.Trim();
-        pageLine.Text = (total == 0 ? step : $"Seite {Math.Min(done + 1, total)} von {total}" + (step.Length > 0 ? " · " + step : ""))
-                        + (background.Paused ? " · hält nach dieser Seite an" : "");
+        pageLine.Text = (total == 0 ? step : $"{background.Unit} {Math.Min(done + 1, total)} von {total}" + (step.Length > 0 ? " · " + step : ""))
+                        + (background.Paused ? (background.Unit == "Seite" ? " · hält nach dieser Seite an" : " · hält nach diesem Absatz an") : "");
         TimeSpan elapsed = DateTime.Now - background.FileStarted;
         string rest = background.Remaining switch
         {

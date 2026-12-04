@@ -39,7 +39,7 @@
 
     <!-- Textfelder -->
     <TextBox x:Name="inputBox" Grid.Row="3" Classes="text"
-             PlaceholderText="Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)&#10;&#10;Oder ein Bild mit Text: mit Strg+V einfügen oder hineinziehen.&#10;Oder eine PDF: hineinziehen oder mit Strg+O öffnen." />
+             PlaceholderText="Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)&#10;&#10;Oder ein Bild mit Text: mit Strg+V einfügen oder hineinziehen.&#10;Oder eine PDF oder ein Textdokument (Word, ODT, TXT, Markdown, AsciiDoc): hineinziehen oder mit Strg+O öffnen." />
     <Grid x:Name="outputPanel" Grid.Row="3" Grid.Column="2" RowDefinitions="*,Auto,Auto">
       <TextBox x:Name="outputBox" Classes="text" IsReadOnly="True" />
       <TextBlock x:Name="kanjiTitle" Grid.Row="1" Classes="dimmed" Text="Japanisch (Kanji)" Margin="0,6,0,4" />

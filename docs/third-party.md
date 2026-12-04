@@ -97,6 +97,13 @@ Für PDFs (Stufe 4: Dokumente übersetzen) außerdem:
 
 PDFsharp bleibt bei 6.2.4: ab Version 6.5 steht PDFsharp unter der AGPL-3.0.
 
+Für Textdokumente (altes Word-Format .doc; DOCX, ODT, TXT, Markdown und AsciiDoc liest und schreibt das Programm ohne
+Fremdbibliothek):
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **DocSharp.Binary.Doc** 0.21.0 (mit **DocSharp.Binary.Common** 0.21.0) | .doc (Word 97–2003) in DOCX umwandeln | MIT, © Manfredi Marceca; Weiterentwicklung von b2xtranslator (BSD-3-Clause, © DIaLOGIKa) | https://github.com/manfromarce/DocSharp |
+
 Schrift für Übersetzungen in Bildern und PDF-Seiten (Datei im Repo unter `Translate/Core/Fonts/`, eingebettet in
 `Local_KI_Translate.exe` bzw. `Local_KI_Translate.Linux.dll`):
 

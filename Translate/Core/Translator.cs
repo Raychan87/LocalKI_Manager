@@ -124,6 +124,10 @@ internal sealed class Translator
     {
         string instruction = $"You are a translation engine. Translate the user's text {(source != null ? $"from {source.EnglishName} " : "")}into {target.EnglishName}. " +
               "Output only the translation – no explanations, notes, quotes or preamble. Keep the formatting, line breaks, names, numbers and code unchanged.";
+        // Absätze aus Textdokumenten: Marker für Formatierung (<t1>…</t1>) und Platzhalter (<x1/>) müssen bleiben
+        if (Tags.HasTags(text))
+            instruction += " The text contains markup tags such as <t1>…</t1> and placeholders such as <x1/>: keep every tag and placeholder " +
+                           "exactly as written, put each tag pair around the words that correspond to the enclosed words, and do not add new tags.";
         return new JsonArray(
             new JsonObject { ["role"] = "system", ["content"] = instruction },
             new JsonObject { ["role"] = "user", ["content"] = text });

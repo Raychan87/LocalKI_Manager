@@ -88,13 +88,18 @@ public partial class App : Application
     /// <summary>Zweiter Programmstart (z. B. Startmenü): Fenster nach vorn holen. Aus einem Fremd-Thread.</summary>
     internal void ShowFromOutside() => Dispatcher.UIThread.Post(() => window?.ShowAndFocus());
 
-    /// <summary>PDFs im Hintergrund übersetzen (Dateimanager, weiterer Programmstart, Tray). Aus jedem Thread.</summary>
+    /// <summary>PDFs und Textdokumente im Hintergrund übersetzen (Dateimanager, weiterer Programmstart, Tray). Aus jedem Thread.</summary>
     /// <remarks>Statt einer Startmeldung erscheint das Statusfenster (es zeigt Datei, Fortschritt und Restzeit).</remarks>
     internal void TranslateInBackground(IReadOnlyList<string> files) => Dispatcher.UIThread.Post(() =>
     {
-        List<string> pdfs = files.Where(f => File.Exists(f) && Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (pdfs.Count == 0) { Notifications.Show("Local KI Translate", "Keine PDF-Datei zum Übersetzen gefunden."); return; }
-        foreach (string file in pdfs) background.Add(file);
+        List<string> documents = files.Where(f => File.Exists(f)
+            && (Path.GetExtension(f).Equals(".pdf", StringComparison.OrdinalIgnoreCase) || TextDocument.IsSupported(f))).ToList();
+        if (documents.Count == 0)
+        {
+            Notifications.Show("Local KI Translate", "Keine Datei zum Übersetzen gefunden (unterstützt: PDF, DOCX, DOC, ODT, TXT, Markdown, AsciiDoc).");
+            return;
+        }
+        foreach (string file in documents) background.Add(file);
         ShowBackground();
     });
 
@@ -145,7 +150,7 @@ public partial class App : Application
         backgroundWindow.ShowAndFocus();
     }
 
-    /// <summary>Tray → „Dokument übersetzen …“: PDFs wählen und im Hintergrund übersetzen.</summary>
+    /// <summary>Tray → „Dokument übersetzen …“: PDFs und Textdokumente wählen und im Hintergrund übersetzen.</summary>
     private async Task ChooseDocumentsAsync()
     {
         if (window == null) return;
@@ -155,13 +160,22 @@ public partial class App : Application
             {
                 Title = "Dokumente im Hintergrund übersetzen",
                 AllowMultiple = true,
-                FileTypeFilter = [new FilePickerFileType("PDF") { Patterns = ["*.pdf", "*.PDF"], MimeTypes = ["application/pdf"] }],
+                FileTypeFilter =
+                [
+                    new FilePickerFileType("PDF und Textdokumente") { Patterns = ["*.pdf", "*.PDF", .. DocumentPatterns] },
+                    new FilePickerFileType("PDF") { Patterns = ["*.pdf", "*.PDF"], MimeTypes = ["application/pdf"] },
+                    new FilePickerFileType("Textdokumente (Word, ODT, TXT, Markdown, AsciiDoc)") { Patterns = DocumentPatterns },
+                ],
             });
             List<string> paths = files.Select(f => f.TryGetLocalPath()).OfType<string>().ToList();
             if (paths.Count > 0) TranslateInBackground(paths);
         }
         catch { }
     }
+
+    /// <summary>Dateimuster der Textdokumente für Dateiauswahl-Dialoge (klein und groß geschrieben).</summary>
+    internal static string[] DocumentPatterns =>
+        TextDocument.Extensions.SelectMany(e => new[] { "*" + e, "*" + e.ToUpperInvariant() }).ToArray();
 
     private void OpenSettings()
     {
