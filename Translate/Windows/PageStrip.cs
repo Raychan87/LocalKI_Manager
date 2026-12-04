@@ -97,7 +97,7 @@ internal sealed class PageStrip : Control, IRegionView
         }
     }
 
-    /// <summary>Zoom und Verschiebung einer anderen Leiste übernehmen (gekoppelte Leisten), ohne <see cref="Scrolled"/>.</summary>
+    /// <summary>Zoom und Stelle im Dokument einer anderen Leiste übernehmen (gekoppelte Leisten), ohne <see cref="Scrolled"/>.</summary>
     public void CopyView(PageStrip other)
     {
         if (zoom != other.zoom)
@@ -105,9 +105,27 @@ internal sealed class PageStrip : Control, IRegionView
             zoom = other.zoom;
             UpdateBar();
         }
-        Offset = other.Offset;
-        HOffset = other.HOffset;
+        (int page, double fraction) = other.TopPosition();
+        Offset = page < pages.Count ? PageTop(page) + (int)Math.Round(fraction * PageHeight(page)) : other.Offset;
+        HOffset = (int)Math.Round((double)other.HOffset * PageWidth / Math.Max(1, other.PageWidth));
         Invalidate();
+    }
+
+    /// <summary>
+    /// Stelle im Dokument am oberen Rand der Ansicht: Seite und Anteil ihrer Höhe. Gekoppelt wird über diese Stelle, nicht
+    /// über Pixel: Die beiden Leisten sind oft um ein Pixel verschieden breit, die Seiten damit verschieden hoch – Pixel
+    /// übernommen liefen sie über viele Seiten auseinander.
+    /// </summary>
+    private (int Page, double Fraction) TopPosition()
+    {
+        int top = Gap;
+        for (int i = 0; i < pages.Count; i++)
+        {
+            int h = PageHeight(i);
+            if (bar.Value < top + h + Gap || i == pages.Count - 1) return (i, (double)(bar.Value - top) / Math.Max(1, h));
+            top += h + Gap;
+        }
+        return (0, 0);
     }
 
     /// <summary>Zoom ändern; der Punkt <paramref name="anchor"/> (Bildschirm) bleibt an seiner Stelle im Dokument.</summary>

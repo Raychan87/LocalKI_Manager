@@ -13,7 +13,7 @@ namespace Local_KI_Translate;
 /// Seiten eines Dokuments untereinander, auf die Breite eingepasst, mit eigenen Bildlaufleisten (Mausrad, Bild auf/ab,
 /// Pos1/Ende). Die Bilder liefert <see cref="ImageFor"/> (darf null liefern, solange eine Seite noch gerendert wird –
 /// dann steht dort ein Platzhalter). Zwei Leisten lassen sich koppeln: <see cref="Scrolled"/> meldet jede Bewegung,
-/// <see cref="CopyView"/> setzt die andere gleich (beide haben dieselben Seiten, also dieselbe Höhe).
+/// <see cref="CopyView"/> setzt die andere auf dieselbe Stelle im Dokument (Seite und Anteil der Seite).
 /// Text auf den Seiten ist markierbar (<see cref="LayerFor"/>): Ziehen markiert Zeichen für Zeichen innerhalb einer Seite,
 /// Doppelklick ein Wort, Strg+A die ganze Seite, Strg+C oder Rechtsklick → „Kopieren“.
 /// Zoom: Strg+Mausrad (um die Maus), Strg+Plus/Minus, Strg+0 = auf die Breite eingepasst; ist die Seite breiter als die
@@ -114,10 +114,28 @@ internal sealed class PageStrip : Grid, IRegionView
     public void CopyView(PageStrip other)
     {
         zoom = other.zoom;
-        offset = other.offset;
-        hoffset = other.hoffset;
+        (int page, double fraction) = other.TopPosition();
+        offset = page < pages.Count ? PageTop(page) + fraction * PageHeight(page) : other.offset;
+        hoffset = other.hoffset * PageWidth / Math.Max(1, other.PageWidth);
         UpdateBars();
         Redraw();
+    }
+
+    /// <summary>
+    /// Stelle im Dokument am oberen Rand der Ansicht: Seite und Anteil ihrer Höhe. Gekoppelt wird über diese Stelle, nicht
+    /// über Pixel: Die beiden Leisten sind oft um ein Pixel verschieden breit, die Seiten damit verschieden hoch – Pixel
+    /// übernommen liefen sie über viele Seiten auseinander.
+    /// </summary>
+    private (int Page, double Fraction) TopPosition()
+    {
+        double top = Gap;
+        for (int i = 0; i < pages.Count; i++)
+        {
+            double h = PageHeight(i);
+            if (offset < top + h + Gap || i == pages.Count - 1) return (i, (offset - top) / Math.Max(1, h));
+            top += h + Gap;
+        }
+        return (0, 0);
     }
 
     /// <summary>Zoom ändern; der Punkt <paramref name="anchor"/> (in der Ansicht) bleibt an seiner Stelle im Dokument.</summary>

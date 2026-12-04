@@ -118,7 +118,7 @@ internal sealed class MainWindow : Form
         };
         foreach (PageStrip strip in new[] { originalPages, translatedPages }) strip.Copied += () => SetStatus("Text kopiert.", Palette.Green);
         foreach (ImageView view in new[] { originalView, translatedView }) view.Copied += () => SetStatus("Text kopiert.", Palette.Green);
-        // Gemeinsam scrollen und zoomen: beide Leisten haben dieselben Seiten, also dieselbe Höhe
+        // Gemeinsam scrollen und zoomen: beide Leisten zeigen dieselbe Stelle im Dokument (Seite und Anteil der Seite)
         originalPages.Scrolled += () => translatedPages.CopyView(originalPages);
         translatedPages.Scrolled += () => originalPages.CopyView(translatedPages);
 
