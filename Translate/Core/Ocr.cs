@@ -232,12 +232,21 @@ internal sealed class TextRecognizer
         bool few = layout.Letters < 30 && DarkShare(pixels) > 0.03;
         double[] heights = layout.Lines.SelectMany(l => l.Words).Select(w => w.Box.Height).OrderBy(h => h).ToArray();
         double textHeight = heights.Length > 0 ? heights[heights.Length / 2] : Math.Max(8, pixels.Height / 80.0);
-        (List<TextRegion> blocks, SpeechBubbles bubbles, List<VerticalColumn> columns) = await Task.Run(() =>
+        (SpeechBubbles bubbles, List<VerticalColumn> columns, List<MisreadParagraph> misread) = await Task.Run(() =>
         {
             var bubbles = new SpeechBubbles(pixels, textHeight);
             // Senkrechte Spalten außerhalb von Blasen (in Blasen liest das Bildmodell nach): ihre Bruchstücke kommen nicht
             // in die Blöcke, die Spalte wird unten als Ganzes gelesen
             List<VerticalColumn> columns = VerticalText.FindColumns(layout, pixels).Where(c => bubbles.Find(c.Box) == null).ToList();
+            // Waagerechte Absätze, die die OCR spaltenweise gelesen hat (außerhalb von Blasen): werden zeilenweise neu gelesen
+            List<MisreadParagraph> misread = VerticalText.FindMisreadParagraphs(layout, pixels, columns)
+                .Where(p => bubbles.Find(p.Box) == null).ToList();
+            return (bubbles, columns, misread);
+        }, ct);
+        if (misread.Count > 0) layout = await RereadRowsAsync(layout, pixels, misread, settings, onStatus, ct);
+
+        List<TextRegion> blocks = await Task.Run(() =>
+        {
             OcrLayout rest = columns.Count == 0 ? layout : layout with
             {
                 Lines = layout.Lines
@@ -251,7 +260,7 @@ internal sealed class TextRecognizer
                 b.Vertical = true;
                 b.LineHeight = b.Box.Width;
             }
-            return (found, bubbles, columns);
+            return found;
         }, ct);
 
         if (columns.Count > 0)
@@ -322,6 +331,34 @@ internal sealed class TextRecognizer
     }
 
     /// <summary>
+    /// Waagerechte Absätze, die die OCR spaltenweise gelesen hat, zeilenweise neu lesen: Die Bruchstücke darin fallen weg,
+    /// jede Zeile wird einzeln (auf weißem Rand) erkannt und als eine Zeile mit Wortkästen im ganzen Bild eingesetzt.
+    /// </summary>
+    private async Task<OcrLayout> RereadRowsAsync(OcrLayout layout, PixelImage pixels, List<MisreadParagraph> paragraphs,
+        Settings settings, Action<string> onStatus, CancellationToken ct)
+    {
+        bool Inside(OcrBox b) => paragraphs.Any(p =>
+            b.X + b.Width / 2 >= p.Box.X && b.X + b.Width / 2 <= p.Box.Right && b.Y + b.Height / 2 >= p.Box.Y && b.Y + b.Height / 2 <= p.Box.Bottom);
+        var lines = layout.Lines
+            .Select(l => new OcrLine(l.Words.Where(w => !Inside(w.Box)).ToList()))
+            .Where(l => l.Words.Count > 0).ToList();
+        int total = paragraphs.Sum(p => p.Rows.Count), done = 0;
+        foreach (MisreadParagraph paragraph in paragraphs)
+            foreach (OcrBox row in paragraph.Rows)
+            {
+                ct.ThrowIfCancellationRequested();
+                onStatus($"Lese waagerechten Absatz neu, Zeile {++done}/{total} …");
+                int pad = Math.Max(8, (int)(paragraph.CharSize / 2));
+                OcrLayout read = await system.RecognizeAsync(tools.Encode(VerticalText.Row(pixels, row, pad)), settings.OcrLanguage, ct);
+                var words = read.Lines.SelectMany(l => l.Words)
+                    .Select(w => w with { Box = new OcrBox(row.X + w.Box.X - pad, row.Y + w.Box.Y - pad, w.Box.Width, w.Box.Height) })
+                    .OrderBy(w => w.Box.X).ToList();
+                if (words.Count > 0) lines.Add(new OcrLine(words));
+            }
+        return layout with { Lines = lines };
+    }
+
+    /// <summary>
     /// Vom Nutzer aufgezogenen Bereich lesen (Bearbeiten im Hauptfenster): als eine Textstelle. Hohe, schmale Bereiche
     /// gelten als senkrechte Schrift (Spalte in Zeichen zerlegt wie bei der Erkennung). Liest die System-Texterkennung
     /// nichts oder ist „Bildmodell“ eingestellt, liest das Bildmodell (falls vorhanden). Null = kein Text gefunden.
@@ -362,6 +399,17 @@ internal sealed class TextRecognizer
                 {
                     Box = new OcrBox(box.X + w.Box.X / scale, box.Y + w.Box.Y / scale, w.Box.Width / scale, w.Box.Height / scale),
                 }).ToList())).Where(l => l.Words.Count > 0).ToList();
+                // Waagerechter Absatz spaltenweise gelesen: zeilenweise neu lesen, nur was im gezogenen Bereich liegt
+                var whole = new OcrLayout(pixels.Width, pixels.Height, mapped);
+                List<MisreadParagraph> misread = VerticalText.FindMisreadParagraphs(whole, pixels, Array.Empty<VerticalColumn>());
+                if (misread.Count > 0)
+                {
+                    bool InBox(OcrBox w) => w.X + w.Width / 2 >= box.X && w.X + w.Width / 2 <= box.Right
+                                            && w.Y + w.Height / 2 >= box.Y && w.Y + w.Height / 2 <= box.Bottom;
+                    mapped = (await RereadRowsAsync(whole, pixels, misread, settings, onStatus, ct)).Lines
+                        .Select(l => new OcrLine(l.Words.Where(w => InBox(w.Box)).ToList()))
+                        .Where(l => l.Words.Count > 0).OrderBy(l => l.Box.Y).ToList();
+                }
                 text = TextLines.Join(RemoveCjkSpaces(string.Join("\n", mapped.Select(l => l.Text))));
                 if (mapped.Count > 0)
                 {

@@ -200,11 +200,16 @@ internal static class TextRegions
                 double overlap = Math.Min(s.Box.Right, last.Box.Right) - Math.Max(s.Box.X, last.Box.X);
                 bool sameColumn = overlap > 0.3 * Math.Min(s.Box.Width, last.Box.Width) || Math.Abs(s.Box.X - last.Box.X) < h;
                 bool close = inBubble ? gap < 2.0 * h && ratio is > 0.6 and < 1.6 : gap < 0.9 * h && ratio is > 0.7 and < 1.4;
+                // Japanischer Fließtext hat oft weiten Zeilenabstand (Lücke fast eine Zeichenhöhe): lange Zeilen gehören
+                // trotzdem zusammen, wenn sie gleich hoch sind (Überschriften sind größer; Absätze und Aufzählungspunkte trennt danach SplitParagraphs)
+                if (!inBubble && IsProse(last, h) && IsProse(s, h) && ratio is > 0.85 and < 1.18) close = gap < 1.4 * h;
                 if (gap > -0.5 * h && close && sameColumn) { target = g; break; }
             }
             if (target != null) target.Add(s);
             else groups.Add(new List<Segment> { s });
         }
+
+        if (!inBubble) groups = groups.SelectMany(SplitParagraphs).ToList();
 
         var blocks = new List<TextRegion>();
         foreach (List<Segment> g in groups)
@@ -341,6 +346,42 @@ internal static class TextRegions
 
     /// <summary>Übersetzung aller Blöcke als Text (unübersetzte Blöcke im Original).</summary>
     public static string JoinTranslations(IEnumerable<TextRegion> blocks) => string.Join("\n\n", blocks.Select(b => b.Translation ?? b.Text));
+
+    /// <summary>
+    /// Japanischen Fließtext in Absätze bzw. Aufzählungspunkte teilen, nach dem häufigsten linken Rand der Zeilen: Steht
+    /// eine Zeile weiter rechts (Einzug) oder weiter links (herausgerückter Punkt wie „1 …“ mit eingerückten Folgezeilen),
+    /// beginnt mit ihr ein neuer Block. Nur bei mindestens drei Zeilen und einem eindeutigen Rand.
+    /// </summary>
+    private static IEnumerable<List<Segment>> SplitParagraphs(List<Segment> g)
+    {
+        double h = Median(g.Select(x => x.Height));
+        if (g.Count < 3 || g.Count(x => IsProse(x, h)) * 2 < g.Count) return new[] { g };
+        // Ränder: linke Kanten, die höchstens 0,3 Zeichenhöhen auseinanderliegen, zählen als einer
+        var margins = new List<(double X, int Count)>();
+        foreach (double x in g.Select(x => x.Box.X).OrderBy(x => x))
+        {
+            if (margins.Count > 0 && x - margins[^1].X <= 0.3 * h) margins[^1] = (margins[^1].X, margins[^1].Count + 1);
+            else margins.Add((x, 1));
+        }
+        var main = margins.OrderByDescending(m => m.Count).ToList();
+        if (main[0].Count < 2 || main.Count > 1 && main[1].Count >= main[0].Count) return new[] { g };
+        double margin = main[0].X;
+        var parts = new List<List<Segment>> { new() { g[0] } };
+        foreach (Segment x in g.Skip(1))
+        {
+            if (Math.Abs(x.Box.X - margin) > 0.6 * h) parts.Add(new List<Segment>());
+            parts[^1].Add(x);
+        }
+        return parts;
+    }
+
+    /// <summary>Zeile Fließtext in Japanisch/Chinesisch: überwiegend solche Zeichen und mindestens zwölf Zeichenhöhen lang.</summary>
+    private static bool IsProse(Segment s, double h)
+    {
+        string text = s.Line.Text;
+        int cjk = text.Count(IsCjk);
+        return s.Box.Width > 12 * h && cjk >= 8 && cjk * 2 >= text.Count(char.IsLetterOrDigit);
+    }
 
     private sealed record Segment(OcrLine Line, bool Split)
     {

@@ -4,9 +4,17 @@ namespace Local_KI_Translate;
 internal sealed record VerticalColumn(OcrBox Box, double CharSize, List<OcrBox> Cells);
 
 /// <summary>
+/// Waagerechter Absatz, den die OCR spaltenweise gelesen hat: seine Fläche, die Zeichengröße und die Zeilen (von oben nach
+/// unten, auf die Schrift beschnitten). Jede Zeile wird einzeln neu gelesen.
+/// </summary>
+internal sealed record MisreadParagraph(OcrBox Box, double CharSize, List<OcrBox> Rows);
+
+/// <summary>
 /// Senkrechter Text. Windows-OCR liest senkrechtes Japanisch nicht: es liefert nur Bruchstücke aus ein bis drei Zeichen,
 /// die untereinanderstehen. Aus diesen Bruchstücken wird die Spalte bestimmt (über die Bildpunkte bis zu ihrem Ende
 /// verlängert), in einzelne Zeichen zerschnitten und waagerecht neu zusammengesetzt – diesen Streifen liest die OCR dann.
+/// Umgekehrt liest die OCR manche waagerechten japanischen Absätze spaltenweise (dichtes Zeichenraster): Sie liefert hohe,
+/// schmale Bruchstücke nebeneinander („イ塗設“, „定ラる“ …). Solche Absätze werden in Zeilen zerlegt und zeilenweise neu gelesen.
 /// Außerdem: gedrehte lateinische Schrift (z. B. „Chapter.01“ am Seitenrand) erkennt die OCR, liefert aber einen hohen,
 /// schmalen Kasten – solche Stellen werden ebenfalls senkrecht ins Bild geschrieben.
 /// </summary>
@@ -54,6 +62,193 @@ internal static class VerticalText
                 columns.Add(column);
         }
         return columns;
+    }
+
+    /// <summary>
+    /// Waagerechte Absätze, die die OCR spaltenweise gelesen hat: mindestens drei hohe, schmale Bruchstücke (zwei oder mehr
+    /// Zeichen Japanisch/Chinesisch untereinander) dicht nebeneinander, deren Abstand voneinander kleiner ist als der Abstand
+    /// der Zeichen in einem Bruchstück – bei echter senkrechter Schrift ist es umgekehrt (Spalten weiter auseinander als die
+    /// Zeichen). Bruchstücke in <paramref name="columns"/> (erkannte senkrechte Spalten) zählen nicht.
+    /// </summary>
+    public static List<MisreadParagraph> FindMisreadParagraphs(OcrLayout layout, PixelImage pixels, IReadOnlyCollection<VerticalColumn> columns)
+    {
+        var fragments = new List<(OcrBox Box, int Chars)>();
+        foreach (OcrLine line in layout.Lines)
+        {
+            string text = string.Concat(line.Words.Select(w => w.Text));
+            int cjk = text.Count(TextRegions.IsCjk), letters = text.Count(char.IsLetter);
+            OcrBox box = line.Box;
+            if (cjk < 2 || cjk < letters || box.Height < 1.8 * box.Width) continue;
+            if (columns.Any(c => c.Box.Overlaps(box))) continue;
+            fragments.Add((box, Math.Max(cjk, text.Replace(" ", "").Length)));
+        }
+        if (fragments.Count < 3) return new();
+
+        // Nebeneinanderstehende Bruchstücke verbinden: senkrecht überwiegend gleiche Höhe, waagerecht kaum Abstand
+        int[] group = Enumerable.Range(0, fragments.Count).ToArray();
+        int Root(int i) => group[i] == i ? i : group[i] = Root(group[i]);
+        for (int i = 0; i < fragments.Count; i++)
+            for (int j = i + 1; j < fragments.Count; j++)
+            {
+                OcrBox a = fragments[i].Box, b = fragments[j].Box;
+                double overlap = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Y, b.Y);
+                double gap = Math.Max(a.X, b.X) - Math.Min(a.Right, b.Right);
+                if (overlap >= 0.5 * Math.Min(a.Height, b.Height) && gap <= Math.Max(a.Width, b.Width)) group[Root(i)] = Root(j);
+            }
+
+        // Gruppen, die als spaltenweise gelesener Absatz gelten; überlappende werden zusammengelegt
+        var accepted = new List<List<(OcrBox Box, int Chars)>>();
+        foreach (var members in Enumerable.Range(0, fragments.Count).GroupBy(Root).Select(g => g.Select(i => fragments[i]).ToList()))
+        {
+            if (members.Count < 3) continue;
+            // Abstand der Zeichen in einem Bruchstück (senkrecht) gegen Abstand der Bruchstücke (waagerecht)
+            double yPitch = Median(members.Select(m => m.Box.Height / m.Chars));
+            var centers = members.Select(m => m.Box.X + m.Box.Width / 2).OrderBy(x => x).ToList();
+            double size = Median(members.Select(m => m.Box.Width));
+            var steps = centers.Zip(centers.Skip(1), (a, b) => b - a).Where(d => d > 0.3 * size).ToList();
+            if (steps.Count < 2 || Median(steps) >= 0.85 * yPitch) continue;
+            accepted.Add(members);
+        }
+        // Flächen: die Bruchstücke und alles, was die Erkennung sonst darin gelesen hat (z. B. Ziffern)
+        var areas = new List<(OcrBox Box, double Size)>();
+        foreach (var members in accepted)
+        {
+            OcrBox area = Union(members.Select(m => m.Box));
+            foreach (OcrLine line in layout.Lines)
+            {
+                OcrBox b = line.Box;
+                double cx = b.X + b.Width / 2, cy = b.Y + b.Height / 2;
+                if (cx >= area.X && cx <= area.Right && cy >= area.Y && cy <= area.Bottom) area = area.Union(b);
+            }
+            areas.Add((area, Median(members.Select(m => m.Box.Width))));
+        }
+        // Teile desselben Absatzes zusammenlegen: überlappend oder auf gleicher Höhe dicht nebeneinander
+        for (bool merged = true; merged;)
+        {
+            merged = false;
+            for (int i = 0; i < areas.Count && !merged; i++)
+                for (int j = i + 1; j < areas.Count && !merged; j++)
+                {
+                    OcrBox a = areas[i].Box, b = areas[j].Box;
+                    double overlap = Math.Min(a.Bottom, b.Bottom) - Math.Max(a.Y, b.Y);
+                    double gap = Math.Max(a.X, b.X) - Math.Min(a.Right, b.Right);
+                    if (a.Overlaps(b) || overlap >= 0.5 * Math.Min(a.Height, b.Height) && gap <= 1.5 * Math.Max(areas[i].Size, areas[j].Size))
+                    {
+                        areas[i] = (a.Union(b), Math.Max(areas[i].Size, areas[j].Size));
+                        areas.RemoveAt(j);
+                        merged = true;
+                    }
+                }
+        }
+
+        // Zeilen bestimmen; wachsen zwei Absätze dabei ineinander, werden sie einer (Zeilen dann aus beiden Flächen)
+        var result = new List<(OcrBox Area, MisreadParagraph Paragraph)>();
+        foreach ((OcrBox start, double charSize) in areas)
+        {
+            OcrBox area = start;
+            double size = charSize;
+            List<OcrBox> rows = Rows(pixels, area, size);
+            if (rows.Count == 0) continue;
+            for (int i = result.Count - 1; i >= 0; i--)
+            {
+                if (!result[i].Paragraph.Box.Overlaps(Union(rows).Union(area))) continue;
+                area = area.Union(result[i].Area);
+                size = Math.Max(size, result[i].Paragraph.CharSize);
+                rows = Rows(pixels, area, size);
+                result.RemoveAt(i);
+            }
+            if (rows.Count > 0) result.Add((area, new MisreadParagraph(Union(rows).Union(area), size, rows)));
+        }
+        return result.Select(r => r.Paragraph).ToList();
+    }
+
+    /// <summary>
+    /// Zeilen eines Absatzes: Folgen von Bildzeilen mit Schrift (bis etwa zur Höhe eines Zeichens zusammengefasst), jede
+    /// nach links und rechts über die Schrift bis zum Zeilenende verlängert (Lücke höchstens anderthalb Zeichen). Verlängert
+    /// wird nur über Spalten, die knapp über und unter der Zeile frei sind: Schrift endet dort, Bilder und Rahmen nicht.
+    /// </summary>
+    private static List<OcrBox> Rows(PixelImage pixels, OcrBox area, double size)
+    {
+        int x0 = Math.Max(0, (int)area.X), x1 = Math.Min(pixels.Width - 1, (int)Math.Ceiling(area.Right));
+        int y0 = Math.Max(0, (int)area.Y), y1 = Math.Min(pixels.Height - 1, (int)Math.Ceiling(area.Bottom));
+        bool InkRow(int y)
+        {
+            for (int x = x0; x <= x1; x++) if (Dark(pixels, x, y)) return true;
+            return false;
+        }
+        var runs = new List<(int Start, int End)>();
+        for (int y = y0, start = -1; y <= y1 + 1; y++)
+        {
+            bool ink = y <= y1 && InkRow(y);
+            if (ink && start < 0) start = y;
+            if (!ink && start >= 0) { runs.Add((start, y - 1)); start = -1; }
+        }
+        var rows = new List<OcrBox>();
+        for (int i = 0; i < runs.Count;)
+        {
+            int start = runs[i].Start, end = runs[i].End;
+            i++;
+            while (i < runs.Count && runs[i].End - start + 1 <= size * 1.3) { end = runs[i].End; i++; }
+            if (end - start + 1 < size * 0.3) continue;   // Krümel (Unterstrich, Punkt zwischen den Zeilen)
+            int margin = Math.Max(2, (int)(size * 0.25));
+            // 1 = Schrift, 0 = frei, -1 = Bild oder Rahmen (reicht über die Zeile hinaus): dort endet die Zeile
+            int Column(int x)
+            {
+                bool ink = false;
+                for (int y = start; y <= end && !ink; y++) ink = Dark(pixels, x, y);
+                if (!ink) return 0;
+                for (int d = 2; d <= margin + 1; d++)   // ein Bildpunkt Spiel: Zeichen ragen manchmal knapp über die Zeile
+                    if (start - d >= 0 && Dark(pixels, x, start - d) || end + d < pixels.Height && Dark(pixels, x, end + d)) return -1;
+                return 1;
+            }
+            int maxGap = (int)Math.Ceiling(size * 1.5);
+            // Schrift, die ohne Lücke an ein Bild stößt, gehört zum Bild (z. B. dessen Ecke): dann gilt das Ende davor
+            int Extend(int from, int step, int edge)
+            {
+                int end = edge, beforeRun = edge;
+                bool inRun = false;
+                for (int x = from, gap = 0; x >= 0 && x < pixels.Width && gap <= maxGap; x += step)
+                {
+                    int c = Column(x);
+                    if (c < 0) return inRun ? beforeRun : end;
+                    if (c > 0)
+                    {
+                        if (!inRun) { beforeRun = end; inRun = true; }
+                        end = x;
+                        gap = 0;
+                    }
+                    else { inRun = false; gap++; }
+                }
+                return end;
+            }
+            int left = Extend(x0 - 1, -1, x0), right = Extend(x1 + 1, 1, x1);
+            rows.Add(OcrBox.FromEdges(left, start, right + 1, end + 1));
+        }
+        return rows;
+    }
+
+    /// <summary>Eine Zeile auf weißem Rand – so liest die OCR sie waagerecht. <paramref name="pad"/>: Rand in Bildpunkten.</summary>
+    public static PixelImage Row(PixelImage pixels, OcrBox row, int pad)
+    {
+        int rx = (int)row.X, ry = (int)row.Y, rw = (int)Math.Ceiling(row.Width), rh = (int)Math.Ceiling(row.Height);
+        int width = rw + 2 * pad, height = rh + 2 * pad;
+        var image = new PixelImage(new byte[width * 4 * height], width * 4, width, height, pixels.Rgba);
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int sx = rx + x - pad, sy = ry + y - pad;
+                bool inside = x >= pad && y >= pad && x < pad + rw && y < pad + rh && sx < pixels.Width && sy < pixels.Height;
+                if (!inside) { image.Set(x, y, 0xFFFFFFFF); continue; }
+                (byte r, byte g, byte b) = pixels.At(sx, sy);
+                image.Set(x, y, 0xFF000000u | (uint)r << 16 | (uint)g << 8 | b);
+            }
+        return image;
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        double[] v = values.OrderBy(x => x).ToArray();
+        return v.Length == 0 ? 0 : v[v.Length / 2];
     }
 
     /// <summary>
