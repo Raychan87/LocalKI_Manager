@@ -9,11 +9,21 @@ internal static class Native
     // ---------------------------------------------------------------- Hooks
     public const int WH_KEYBOARD_LL = 13, WH_MOUSE_LL = 14;
     public const int WM_KEYDOWN = 0x0100, WM_KEYUP = 0x0101, WM_SYSKEYDOWN = 0x0104, WM_SYSKEYUP = 0x0105;
+    public const int WM_LBUTTONDOWN = 0x0201, WM_LBUTTONUP = 0x0202;
     public const int WM_RBUTTONDOWN = 0x0204, WM_RBUTTONUP = 0x0205, WM_MBUTTONDOWN = 0x0207, WM_MBUTTONUP = 0x0208;
     public const int WM_HOTKEY = 0x0312;
     public const uint LLKHF_INJECTED = 0x10, LLMHF_INJECTED = 0x01;
 
     public delegate IntPtr HookProc(int code, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>Höchster Abstand zweier Klicks in ms, damit sie als Doppelklick gelten.</summary>
+    [DllImport("user32.dll")]
+    public static extern uint GetDoubleClickTime();
+
+    public const int SM_CXDOUBLECLK = 36, SM_CYDOUBLECLK = 37, SM_CXDRAG = 68, SM_CYDRAG = 69;
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int index);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr dwExtraInfo; }

@@ -96,6 +96,8 @@ internal sealed class TrayApp : ApplicationContext
         triggers = new Triggers();
         triggers.Fired += async (kind, point, source) => await OnTriggeredAsync(kind, point, source);
         triggers.SnipFired += () => _ = SnipAsync(fromMenu: false);
+        triggers.SelectionMade += async (_, source) => await OnNextSelectionAsync(source);
+        popup.WatchChanged += mode => triggers.WatchSelections(mode != SelectionWatch.Off, once: mode == SelectionWatch.Once);
         triggers.Configure(settings);
         settings.Changed += () =>
         {
@@ -201,6 +203,25 @@ internal sealed class TrayApp : ApplicationContext
         }
         string text = settings.JoinLines ? TextLines.Join(result.Text) : result.Text.Trim();
         popup.ShowAt(point, text, source);
+    }
+
+    /// <summary>Popup → „Nächste Markierung“ oder „Live“: der eben mit der Maus markierte Text kommt ins offene Popup.</summary>
+    private async Task OnNextSelectionAsync(IntPtr source)
+    {
+        if (!popup.Visible) return;
+        if (fetchingText) { popup.Rearm(); return; }   // holt gerade schon Text: diese Markierung auslassen, weiter warten
+        fetchingText = true;
+        Selection.Result result;
+        try
+        {
+            await Task.Delay(80);   // das Programm die Markierung erst fertig setzen lassen (Doppelklick, Ziehen)
+            result = await Selection.CopyAsync(source);
+        }
+        finally { fetchingText = false; }
+
+        if (!popup.Visible) return;   // inzwischen geschlossen
+        if (result.Text == null) { popup.SelectionFailed(result.Hint ?? "Kein markierter Text gefunden."); return; }
+        popup.TakeSelection(settings.JoinLines ? TextLines.Join(result.Text) : result.Text.Trim(), source);
     }
 
     /// <summary>Bildschirmausschnitt wählen; der Text darin wird im Popup am Ausschnitt erkannt und übersetzt.</summary>

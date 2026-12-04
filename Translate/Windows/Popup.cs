@@ -1,11 +1,16 @@
 namespace Local_KI_Translate;
 
 /// <summary>
-/// Kleines Übersetzungsfenster am Mauszeiger: erkannte Sprache → Zielsprache (Auswahl wird gespeichert), Übersetzung
-/// live, Knöpfe Kopieren / Ersetzen / Im Fenster öffnen. Bleibt offen, bis es mit ✕ oder Esc geschlossen wird (auch wenn
-/// man woanders weiterarbeitet); verschieben durch Ziehen am freien Rand.
+/// Kleines Übersetzungsfenster am Mauszeiger: Eingangssprache (automatisch erkannt oder von Hand gewählt, gilt bis zum
+/// Schließen) → Zielsprache (Auswahl wird gespeichert), Übersetzung live, Knöpfe Kopieren / Ersetzen / Im Fenster öffnen /
+/// Nächste Markierung (der nächste mit der Maus markierte Text wird übernommen, das Popup bleibt stehen) / Live (jeder
+/// markierte Text, bis Live ausgeschaltet oder das Popup geschlossen wird). Bleibt offen,
+/// bis es mit ✕ oder Esc geschlossen wird (auch wenn man woanders weiterarbeitet); verschieben durch Ziehen am freien Rand.
 /// Für einen Bildschirmausschnitt erkennt es zuerst den Text im Bild (dann ohne „Ersetzen“).
 /// </summary>
+/// <summary>Worauf das Popup wartet: nichts, die nächste Markierung oder jede Markierung („Live“).</summary>
+internal enum SelectionWatch { Off, Once, Live }
+
 internal sealed class Popup : Form
 {
     private readonly Settings settings;
@@ -13,9 +18,10 @@ internal sealed class Popup : Form
     private readonly TextRecognizer recognizer;
     private readonly Action<string, string, string> openInWindow;
 
-    private readonly Label sourceLabel, status;
-    private readonly ComboBox target;
-    private readonly Button closeButton, copyButton, replaceButton, openButton;
+    private readonly Label arrow, status;
+    private readonly ComboBox source, target;
+    private readonly AutoSource auto = new();
+    private readonly Button closeButton, copyButton, replaceButton, openButton, nextButton, liveButton;
     private readonly TextFrame output, kanji;
     private readonly Label kanjiTitle;
 
@@ -23,6 +29,17 @@ internal sealed class Popup : Form
     private string original = "";
     private IntPtr sourceWindow;
     private bool kanjiVisible, filling, canReplace = true;
+    private SelectionWatch watch;
+
+    /// <summary>„Nächste Markierung“ / „Live“ geändert: der Tray schaltet das Warten auf Markierungen.</summary>
+    public event Action<SelectionWatch>? WatchChanged;
+
+    /// <summary>Erster Eintrag der Eingangssprache: automatisch, mit der erkannten Sprache in Klammern.</summary>
+    private sealed class AutoSource
+    {
+        public string Text { get; set; } = "Automatisch";
+        public override string ToString() => Text;
+    }
 
     public Popup(Settings settings, LlmClient llm, TextRecognizer recognizer, Action<string, string, string> openInWindow)
     {
@@ -43,7 +60,8 @@ internal sealed class Popup : Form
         DoubleBuffered = true;
         Padding = new Padding(1);
 
-        sourceLabel = Ui.RowLabel("", Palette.Dimmed);
+        source = Ui.NewCombo(new object[] { auto }.Concat(Languages.Sources).ToArray());
+        arrow = Ui.RowLabel("→", Palette.Dimmed, ContentAlignment.MiddleCenter);
         target = Ui.NewCombo(Languages.Targets.Cast<object>().ToArray());
         closeButton = Ui.NewButton("✕");
         closeButton.FlatAppearance.BorderSize = 0;
@@ -54,9 +72,11 @@ internal sealed class Popup : Form
         copyButton = Ui.NewButton("Kopieren", primary: true);
         replaceButton = Ui.NewButton("Ersetzen");
         openButton = Ui.NewButton("Im Fenster öffnen");
+        nextButton = Ui.NewButton("Nächste Markierung");
+        liveButton = Ui.NewButton("Live");
         status = Ui.RowLabel("", Palette.Dimmed);
 
-        Controls.AddRange(new Control[] { sourceLabel, target, closeButton, output, kanjiTitle, kanji, copyButton, replaceButton, openButton, status });
+        Controls.AddRange(new Control[] { source, arrow, target, closeButton, output, kanjiTitle, kanji, copyButton, replaceButton, openButton, nextButton, liveButton, status });
 
         closeButton.Click += (_, _) => HidePopup();
         copyButton.Click += (_, _) =>
@@ -72,6 +92,20 @@ internal sealed class Popup : Form
             openInWindow(original, output.Box.Text, kanjiVisible ? kanji.Box.Text : "");
             HidePopup();
         };
+        nextButton.Click += (_, _) =>
+        {
+            SetWatch(watch == SelectionWatch.Once ? SelectionWatch.Off : SelectionWatch.Once);
+            SetStatus(watch == SelectionWatch.Once ? "Jetzt Text markieren (ziehen oder Doppelklick) – noch mal klicken bricht ab." : "",
+                Palette.Dimmed);
+        };
+        liveButton.Click += (_, _) =>
+        {
+            SetWatch(watch == SelectionWatch.Live ? SelectionWatch.Off : SelectionWatch.Live);
+            SetStatus(watch == SelectionWatch.Live ? "Live: jeder markierte Text wird sofort übersetzt – „Live“ noch mal klicken beendet." : "",
+                Palette.Dimmed);
+        };
+        source.SelectedIndexChanged += (_, _) => { if (!filling) Start(); };   // falsch erkannt: von Hand wählen, neu übersetzen
+        VisibleChanged += (_, _) => { if (!Visible) SetWatch(SelectionWatch.Off); };   // Schließen beendet auch Live
         target.SelectedIndexChanged += (_, _) =>
         {
             if (filling || target.SelectedItem is not Language t) return;
@@ -119,10 +153,12 @@ internal sealed class Popup : Form
     private int S(int px) => Ui.S(this, px);
 
     /// <summary>Popup am Punkt zeigen und den Text übersetzen.</summary>
-    public void ShowAt(Point point, string text, IntPtr source)
+    public void ShowAt(Point point, string text, IntPtr window)
     {
+        if (!Visible) ResetSource();
+        if (watch == SelectionWatch.Once) SetWatch(SelectionWatch.Off);   // Live läuft weiter
         original = text;
-        sourceWindow = source;
+        sourceWindow = window;
         Open(new Rectangle(point, Size.Empty), S(12), S(18), canReplaceText: true);
         Start();
     }
@@ -130,13 +166,14 @@ internal sealed class Popup : Form
     /// <summary>Popup unter dem Bildschirmausschnitt zeigen, den Text im Bild (PNG) erkennen und übersetzen.</summary>
     public async void ShowImageAt(Rectangle area, byte[] png)
     {
+        if (!Visible) ResetSource();
+        if (watch == SelectionWatch.Once) SetWatch(SelectionWatch.Off);   // Live läuft weiter
         run?.Cancel();
         original = "";
         sourceWindow = IntPtr.Zero;
         output.Box.Clear();
         kanji.Box.Clear();
         ShowKanji(false);
-        sourceLabel.Text = "Text im Bild  →";
         Open(area, 0, S(8), canReplaceText: false);
 
         var cts = new CancellationTokenSource();
@@ -174,7 +211,7 @@ internal sealed class Popup : Form
         target.SelectedItem = Languages.Target(settings.TargetLanguage);
         filling = false;
 
-        Size = new Size(S(500), S(300));
+        Size = new Size(Math.Max(S(500), MinimumWidth()), S(320));
         Rectangle work = Screen.FromRectangle(anchor).WorkingArea;
         int x = Math.Clamp(anchor.Left + dx, work.Left + S(8), Math.Max(work.Left + S(8), work.Right - Width - S(8)));
         int y = anchor.Bottom + dy;
@@ -189,19 +226,83 @@ internal sealed class Popup : Form
     /// <summary>Kurze Meldung im Popup (z. B. „Kein markierter Text gefunden“).</summary>
     public void ShowMessage(Point point, string text)
     {
+        if (!Visible) ResetSource();
+        if (watch == SelectionWatch.Once) SetWatch(SelectionWatch.Off);   // Live läuft weiter
         run?.Cancel();
         original = "";
         sourceWindow = IntPtr.Zero;
-        sourceLabel.Text = "";
         output.Box.Text = text;
         ShowKanji(false);
         SetStatus("", Palette.Dimmed);
-        Size = new Size(S(420), S(150));
+        Size = new Size(Math.Max(S(420), MinimumWidth()), S(190));
         Rectangle area = Screen.FromPoint(point).WorkingArea;
         Location = new Point(Math.Clamp(point.X + S(12), area.Left, area.Right - Width), Math.Clamp(point.Y + S(18), area.Top, area.Bottom - Height));
         Show();
         Activate();
     }
+
+    /// <summary>
+    /// „Nächste Markierung“ / „Live“: der markierte Text aus <paramref name="window"/> ersetzt den bisherigen. Das Popup bleibt, wo es
+    /// ist, und nimmt dem Programm den Fokus nicht weg.
+    /// </summary>
+    public void TakeSelection(string text, IntPtr window)
+    {
+        if (watch == SelectionWatch.Once) SetWatch(SelectionWatch.Off);   // Live läuft weiter
+        original = text;
+        sourceWindow = window;
+        canReplace = true;
+        replaceButton.Visible = true;
+        if (Width < MinimumWidth()) Width = MinimumWidth();
+        Arrange();
+        Start();
+    }
+
+    /// <summary>Markierung hat keinen Text geliefert: Hinweis zeigen und weiter warten (bisherige Übersetzung bleibt stehen).</summary>
+    public void SelectionFailed(string hint)
+    {
+        if (!Visible) return;
+        if (watch == SelectionWatch.Off) SetWatch(SelectionWatch.Once);
+        else Rearm();
+        SetStatus(hint + (watch == SelectionWatch.Live ? " Live läuft weiter." : " Bitte noch einmal markieren."), Palette.Yellow);
+    }
+
+    /// <summary>Warten erneut einschalten (bei „Nächste Markierung“ hat sich der Hook nach der Markierung schon abgeschaltet).</summary>
+    public void Rearm()
+    {
+        if (watch != SelectionWatch.Off) WatchChanged?.Invoke(watch);
+    }
+
+    /// <summary>Warten auf Markierungen umschalten; der Knopf der gewählten Art ist solange hervorgehoben.</summary>
+    private void SetWatch(SelectionWatch mode)
+    {
+        if (watch == mode) return;
+        watch = mode;
+        Highlight(nextButton, mode == SelectionWatch.Once);
+        Highlight(liveButton, mode == SelectionWatch.Live);
+        WatchChanged?.Invoke(mode);
+    }
+
+    private static void Highlight(Button b, bool on)
+    {
+        b.BackColor = on ? Palette.AccentDark : Palette.Surface;
+        b.FlatAppearance.BorderColor = on ? Palette.Accent : Palette.Border;
+        b.FlatAppearance.MouseOverBackColor = on ? Palette.AccentHover : Palette.Border;
+    }
+
+    /// <summary>Eingangssprache wieder automatisch (beim Öffnen eines geschlossenen Popups).</summary>
+    private void ResetSource()
+    {
+        filling = true;
+        source.SelectedIndex = 0;
+        filling = false;
+    }
+
+    /// <summary>Sichtbare Knöpfe der unteren Reihe.</summary>
+    private Button[] BottomButtons() =>
+        canReplace ? new[] { copyButton, replaceButton, openButton, nextButton, liveButton } : new[] { copyButton, openButton, nextButton, liveButton };
+
+    /// <summary>Breite, die die Knopfreihe samt Rändern braucht.</summary>
+    private int MinimumWidth() => BottomButtons().Sum(Ui.ButtonWidth) + (BottomButtons().Length - 1) * S(8) + 2 * S(12);
 
     protected override void OnLayout(LayoutEventArgs levent)
     {
@@ -215,21 +316,23 @@ internal sealed class Popup : Form
         int r = S(12), g = S(8), h = Ui.RowHeight(this), w = ClientSize.Width, height = ClientSize.Height;
         int sb = h;
         closeButton.SetBounds(w - r - sb, r, sb, h);
-        // „Englisch →“ links, gleich daneben die Zielsprache, ganz rechts ✕
-        int tw = S(190);
-        int lw = Math.Min(TextRenderer.MeasureText(sourceLabel.Text, sourceLabel.Font).Width + S(6), closeButton.Left - 2 * g - tw - r);
-        sourceLabel.SetBounds(r, r, Math.Max(0, lw), h);
-        target.SetBounds(sourceLabel.Right + g, r, tw, h);
+        // Eingangssprache → Zielsprache, ganz rechts ✕
+        int cw = Math.Max(S(120), Math.Min(S(210), (closeButton.Left - g - r - S(24)) / 2));
+        source.SetBounds(r, r, cw, h);
+        arrow.SetBounds(source.Right, r, S(24), h);
+        target.SetBounds(arrow.Right, r, cw, h);
 
         int yBottom = height - r - h, x = r;
-        foreach (Button b in canReplace ? new[] { copyButton, replaceButton, openButton } : new[] { copyButton, openButton })
+        foreach (Button b in BottomButtons())
         {
             b.SetBounds(x, yBottom, Ui.ButtonWidth(b), h);
             x = b.Right + g;
         }
-        status.SetBounds(x, yBottom, Math.Max(0, w - r - x), h);
+        // Statuszeile über den Knöpfen (in der Knopfreihe ist kein Platz mehr)
+        int sh = S(24);
+        status.SetBounds(r, yBottom - S(4) - sh, w - 2 * r, sh);
 
-        int y2 = r + h + g, fh = Math.Max(S(40), yBottom - g - y2);
+        int y2 = r + h + g, fh = Math.Max(S(40), status.Top - S(4) - y2);
         if (kanjiVisible)
         {
             int kh = Math.Min(S(70), fh / 3), th = S(22);
@@ -257,20 +360,24 @@ internal sealed class Popup : Form
         run = cts;
         bool active() => ReferenceEquals(run, cts) && !cts.IsCancellationRequested;
 
-        Language? source = Languages.Detect(original);
+        // Eingangssprache: von Hand gewählt (gilt bis zum Schließen), sonst am Text erkannt
+        Language? detected = Languages.Detect(original);
+        auto.Text = detected != null ? $"Automatisch ({detected.Name})" : "Automatisch";
+        source.Invalidate();
+        Language? src = source.SelectedIndex > 0 ? source.SelectedItem as Language : detected;
         Language chosen = Languages.Target(settings.TargetLanguage);
-        Language effective = Languages.EffectiveTarget(source, chosen, Languages.Target(settings.PrimaryLanguage), Languages.Target(settings.SecondaryLanguage));
-        sourceLabel.Text = (source?.Name ?? "Sprache automatisch") + "  →" + (effective != chosen ? $"  {effective.Display} (schon {source!.Name})" : "");
-        ShowKanji(effective.Code == Languages.RomajiCode && source?.Code != "ja");
-        SetStatus("Übersetze …", Palette.Dimmed);
+        Language effective = Languages.EffectiveTarget(src, chosen, Languages.Target(settings.PrimaryLanguage), Languages.Target(settings.SecondaryLanguage));
+        string note = effective != chosen ? $"Schon {src!.Name} → {effective.Display}. " : "";
+        ShowKanji(effective.Code == Languages.RomajiCode && src?.Code != "ja");
+        SetStatus(note + "Übersetze …", Palette.Dimmed);
         try
         {
-            await translator.TranslateAsync(new TranslationJob(original, source, effective, settings.Model, settings.Format),
+            await translator.TranslateAsync(new TranslationJob(original, src, effective, settings.Model, settings.Format),
                 s => { if (active()) TextFields.Append(output.Box, s); },
                 s => { if (active()) TextFields.Append(kanji.Box, s); },
-                m => { if (active()) SetStatus(m, Palette.Dimmed); },
+                m => { if (active()) SetStatus(note + m, Palette.Dimmed); },
                 cts.Token);
-            if (active()) SetStatus("", Palette.Dimmed);
+            if (active()) SetStatus(note.Trim(), Palette.Dimmed);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -296,7 +403,7 @@ internal sealed class Popup : Form
     private void HidePopup()
     {
         run?.Cancel();
-        Hide();
+        Hide();   // beendet auch das Warten auf Markierungen samt Live (VisibleChanged)
     }
 
     private void SetStatus(string text, Color color)

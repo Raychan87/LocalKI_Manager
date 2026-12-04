@@ -10,6 +10,7 @@ internal enum TriggerKind { CtrlCC, Hotkey, Click }
 /// <item>Strg+C+C – Tastatur-Hook: Strg halten, C zweimal innerhalb des Zeitfensters (das Programm kopiert selbst).</item>
 /// <item>Tastenkürzel – RegisterHotKey.</item>
 /// <item>Taste + Rechts-/Mittelklick – Maus-Hook: der Klick wird geschluckt, das Kontextmenü des Programms erscheint nicht.</item>
+/// <item>Nächste Markierung / Live (Knöpfe im Popup) – Maus-Hook, nur solange gewartet wird: Loslassen nach Ziehen oder Doppelklick.</item>
 /// </list>
 /// Die Hooks laufen in einem eigenen Thread mit eigener Nachrichtenschleife: So entscheiden sie jeden Tastendruck und
 /// Klick sofort, auch wenn die Oberfläche gerade beschäftigt ist (z. B. mit der Zwischenablage). Liefe der Hook im
@@ -32,6 +33,12 @@ internal sealed class Triggers : NativeWindow, IDisposable
     /// <summary>Kürzel „Ausschnitt übersetzen“ gedrückt. Wird im UI-Thread ausgelöst.</summary>
     public event Action? SnipFired;
 
+    /// <summary>
+    /// „Nächste Markierung“ / „Live“: in einem anderen Programm wurde mit der Maus markiert (gezogen oder doppelgeklickt).
+    /// Mausposition und Vordergrundfenster; wird im UI-Thread ausgelöst. Bei „einmal“ endet das Warten damit.
+    /// </summary>
+    public event Action<Point, IntPtr>? SelectionMade;
+
     /// <summary>Auslöser, Mausposition, Vordergrundfenster beim Auslösen. Wird im UI-Thread ausgelöst.</summary>
     public event Action<TriggerKind, Point, IntPtr>? Fired;
 
@@ -41,6 +48,8 @@ internal sealed class Triggers : NativeWindow, IDisposable
     private readonly SynchronizationContext ui;
     private volatile HookConfig config = new(false, 400, false, ClickButton.Right, ModifierKey.Alt, new());
     private bool hotkeyActive, snipHotkeyActive;
+    private volatile bool watchSelection;   // auf Markierungen mit der Maus warten …
+    private volatile bool watchOnce;        // … nur auf die nächste („Nächste Markierung“), sonst auf alle („Live“)
 
     // Hook-Thread
     private readonly Thread hookThread;
@@ -53,6 +62,9 @@ internal sealed class Triggers : NativeWindow, IDisposable
     private long lastC;                 // Strg+C+C: Zeitpunkt des ersten C
     private bool cReleased = true;
     private int swallowUp;              // Taste + Klick: der zugehörige „Loslassen“-Klick wird auch geschluckt
+    private Point leftDown, lastLeftDown;  // Nächste Markierung: wo die linke Taste gedrückt wurde (jetzt und davor)
+    private uint lastLeftDownTime;
+    private bool doubleClick;
 
     public Triggers()
     {
@@ -78,6 +90,18 @@ internal sealed class Triggers : NativeWindow, IDisposable
         HotkeyOk = !s.HotkeyEnabled || hotkeyActive;
         snipHotkeyActive = Register(SnipHotkeyId, s.SnipHotkeyEnabled, s.SnipHotkeyKeys);
         SnipHotkeyOk = !s.SnipHotkeyEnabled || snipHotkeyActive;
+    }
+
+    /// <summary>
+    /// Auf Markierungen mit der Maus warten (an) oder nicht mehr (aus); <paramref name="once"/>: nur auf die nächste.
+    /// Aufruf im UI-Thread.
+    /// </summary>
+    public void WatchSelections(bool on, bool once)
+    {
+        watchOnce = once;
+        if (watchSelection == on) return;
+        watchSelection = on;
+        Native.PostThreadMessage(hookThreadId, WM_RECONFIGURE, IntPtr.Zero, IntPtr.Zero);
     }
 
     /// <summary>Tastenkürzel anmelden; false = aus, leer oder schon belegt.</summary>
@@ -137,8 +161,9 @@ internal sealed class Triggers : NativeWindow, IDisposable
         if (c.CtrlCC && keyboardHook == IntPtr.Zero) keyboardHook = Native.SetWindowsHookEx(Native.WH_KEYBOARD_LL, keyboardProc, module, 0);
         if (!c.CtrlCC && keyboardHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(keyboardHook); keyboardHook = IntPtr.Zero; }
 
-        if (c.Click && mouseHook == IntPtr.Zero) mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mouseProc, module, 0);
-        if (!c.Click && mouseHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
+        bool mouse = c.Click || watchSelection;   // der Maus-Hook läuft nur, solange er gebraucht wird
+        if (mouse && mouseHook == IntPtr.Zero) mouseHook = Native.SetWindowsHookEx(Native.WH_MOUSE_LL, mouseProc, module, 0);
+        if (!mouse && mouseHook != IntPtr.Zero) { Native.UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
     }
 
     private void RemoveHooks()
@@ -208,6 +233,7 @@ internal sealed class Triggers : NativeWindow, IDisposable
                 swallowUp = 0;
                 return 1;
             }
+            if (watchSelection && !injected) WatchLeftButton(msg, m);
             HookConfig c = config;
             int down = c.Button == ClickButton.Middle ? Native.WM_MBUTTONDOWN : Native.WM_RBUTTONDOWN;
             if (!injected && msg == down && ModifierDown(c.Modifier))
@@ -223,6 +249,38 @@ internal sealed class Triggers : NativeWindow, IDisposable
             }
         }
         return Native.CallNextHookEx(mouseHook, code, wParam, lParam);
+    }
+
+    /// <summary>
+    /// Nächste Markierung / Live (Hook-Thread): Linke Taste losgelassen nach Ziehen oder nach einem Doppelklick = markiert.
+    /// Das Fenster im Vordergrund ist dann das Programm, in dem markiert wurde (Klicks ins eigene Popup zählen nicht).
+    /// </summary>
+    private void WatchLeftButton(int msg, Native.MSLLHOOKSTRUCT m)
+    {
+        if (msg == Native.WM_LBUTTONDOWN)
+        {
+            doubleClick = m.time - lastLeftDownTime <= Native.GetDoubleClickTime()
+                          && Math.Abs(m.pt.X - lastLeftDown.X) <= Native.GetSystemMetrics(Native.SM_CXDOUBLECLK)
+                          && Math.Abs(m.pt.Y - lastLeftDown.Y) <= Native.GetSystemMetrics(Native.SM_CYDOUBLECLK);
+            lastLeftDownTime = m.time;
+            lastLeftDown = leftDown = m.pt;
+        }
+        else if (msg == Native.WM_LBUTTONUP)
+        {
+            bool dragged = Math.Abs(m.pt.X - leftDown.X) > Native.GetSystemMetrics(Native.SM_CXDRAG)
+                           || Math.Abs(m.pt.Y - leftDown.Y) > Native.GetSystemMetrics(Native.SM_CYDRAG);
+            if (!dragged && !doubleClick) return;
+            doubleClick = false;
+            IntPtr window = Native.GetForegroundWindow();
+            if (!Allowed(window)) return;
+            if (watchOnce)
+            {
+                watchSelection = false;   // nur einmal; der Hook wird beim nächsten Einrichten entfernt
+                Native.PostThreadMessage(hookThreadId, WM_RECONFIGURE, IntPtr.Zero, IntPtr.Zero);
+            }
+            Point point = m.pt;
+            ui.Post(_ => SelectionMade?.Invoke(point, window), null);
+        }
     }
 
     private static bool ModifierDown(ModifierKey modifier)
