@@ -7,7 +7,7 @@ namespace Local_KI_Translate;
 /// </summary>
 internal sealed class SettingsWindow : Form
 {
-    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Markierter Text", "Texterkennung", "Allgemein" };
+    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Markierter Text", "Texterkennung", "Dokumente", "Allgemein" };
 
     /// <summary>Erster Eintrag der Bildmodell-Auswahl: kein festes Modell.</summary>
     private const string AutoVisionModel = "Automatisch (erstes bildfähiges Modell)";
@@ -27,7 +27,8 @@ internal sealed class SettingsWindow : Form
     private readonly TextBox server, key;
     private readonly NumericUpDown port, ccTime;
     private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme, snipMethod, imageMethod, ocrLanguage, ocrModel;
-    private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey, snipEnabled, showFrames;
+    private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey, snipEnabled, showFrames,
+        documentText, explorerMenu;
     private readonly HotkeyBox hotkey, snipHotkey;
     private readonly TextBox exclusions;
     private readonly Label connection, formatHint, status;
@@ -92,6 +93,8 @@ internal sealed class SettingsWindow : Form
         joinLines = Ui.NewCheckBox("Zeilenumbrüche aus PDFs zu Absätzen zusammenfügen");
         translateWhileTyping = Ui.NewCheckBox("Im Fenster beim Tippen automatisch übersetzen");
         autostart = Ui.NewCheckBox("Mit Windows starten (nur im Tray)");
+        documentText = Ui.NewCheckBox("Zusätzlich den übersetzten Text als TXT speichern");
+        explorerMenu = Ui.NewCheckBox("Im Explorer: Rechtsklick auf eine PDF → „Mit Local KI übersetzen“");
 
         foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, snipHotkey, snipMethod, imageMethod, ocrLanguage, ocrModel })
             c.Margin = new Padding(0, S(3), S(8), S(3));
@@ -173,6 +176,21 @@ internal sealed class SettingsWindow : Form
         Hint("Bildfähige Modelle tragen im Manager (config.yaml) „metadata: vision: true“ und brauchen eine mmproj-Datei. " +
              "Langsamer als " + systemOcr.Name + ", liest aber auch schwierige Schrift und Sprachen ohne Sprachpaket.");
 
+        NewPage();   // Dokumente
+        Hint("PDF ins Hauptfenster ziehen oder mit Strg+O öffnen: links das Original, rechts die Übersetzung. „Seite übersetzen“ " +
+             "nimmt die sichtbare Seite, „Alle Seiten übersetzen“ das ganze Dokument. Jede Seite wird wie ein Bild übersetzt " +
+             "(Verfahren wie unter „Texterkennung → Bild im Hauptfenster“), das Layout bleibt erhalten.");
+        Hint("Gespeichert wird neben dem Original als „Name.de.pdf“ (Kürzel der Zielsprache). Nicht übersetzte Seiten bleiben " +
+             "wie im Original.");
+        Field("", documentText);
+        Hint("„Name.de.txt“ mit dem übersetzten Text aller Seiten, Seite für Seite.");
+        Section("Im Hintergrund");
+        Hint("Ohne Fenster übersetzen: Tray-Menü → „Dokument übersetzen …“ oder über das Kontextmenü des Explorers. Der " +
+             "Fortschritt steht im Tooltip des Tray-Symbols, am Ende kommt eine Benachrichtigung (anklicken öffnet die PDF). " +
+             "Zielsprache wie oben im Hauptfenster gewählt, die Quellsprache wird je Seite erkannt.");
+        Field("", explorerMenu);
+        Hint("Unter Windows 11 steht der Eintrag unter „Weitere Optionen anzeigen“.");
+
         NewPage();   // Allgemein
         Field("", translateWhileTyping);
         Field("", autostart);
@@ -189,8 +207,9 @@ internal sealed class SettingsWindow : Form
         for (int i = 0; i < TabNames.Length; i++)
         {
             // Breite je Reiter nach Textlänge, damit auch „Modell & Sprachen“ ganz hineinpasst
-            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, TextRenderer.MeasureText(TabNames[i], Ui.BaseFont).Width + S(36)));
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, TabWidth(i)));
             var b = Ui.NewButton(TabNames[i]);
+            b.UseMnemonic = false;   // „&“ als Zeichen zeigen, nicht als Tastenkürzel-Markierung
             b.Dock = DockStyle.Fill;
             b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == TabNames.Length - 1 ? 0 : S(3), 0);
             int index = i;
@@ -236,6 +255,7 @@ internal sealed class SettingsWindow : Form
         FormClosed += (_, _) => ModelList.Changed -= OnModelListChanged;
 
         Fill();
+        Load += (_, _) => FitToContent();
         Shown += (_, _) =>
         {
             WrapHints();
@@ -245,6 +265,30 @@ internal sealed class SettingsWindow : Form
     }
 
     private int S(int px) => Ui.S(this, px);
+
+    /// <summary>Platz, den ein Reiter braucht (Text ungekürzt, „&amp;“ als Zeichen).</summary>
+    private int TabWidth(int i) => TextRenderer.MeasureText(TabNames[i], Ui.BaseFont, Size.Empty, TextFormatFlags.NoPrefix).Width + S(36);
+
+    /// <summary>
+    /// Fenster so groß machen, dass alle Reiter ungekürzt in die Leiste passen und die längste Seite ohne Bildlaufleiste
+    /// Platz hat – höchstens so groß wie der Bildschirm (passt es dann nicht, bleibt die Bildlaufleiste).
+    /// </summary>
+    private void FitToContent()
+    {
+        Rectangle screen = Screen.FromControl(this).WorkingArea;
+        int frameW = Width - ClientSize.Width;
+        int tabsW = Enumerable.Range(0, TabNames.Length).Sum(TabWidth) + S(40) + S(6) * (TabNames.Length - 1);
+        int width = Math.Min(screen.Width, Math.Max(Width, tabsW + frameW));
+        if (width != Width) Width = width;
+
+        WrapHints();
+        int pageH = tables.Max(t => t.GetPreferredSize(new Size(content.ClientSize.Width, 0)).Height);
+        int height = Math.Min(screen.Height, Math.Max(Height, Height - content.ClientSize.Height + pageH + S(4)));
+        if (height != Height) Height = height;
+        MinimumSize = new Size(Math.Min(screen.Width, Math.Max(MinimumSize.Width, tabsW + frameW)), MinimumSize.Height);
+        Location = new Point(screen.X + (screen.Width - Width) / 2, screen.Y + (screen.Height - Height) / 2);
+        WrapHints();
+    }
 
     // ================================================================ Aufbau
 
@@ -391,6 +435,8 @@ internal sealed class SettingsWindow : Form
         translateWhileTyping.Checked = settings.TranslateWhileTyping;
         theme.SelectedIndex = (int)settings.Theme;
         autostart.Checked = Autostart.IsEnabled;
+        documentText.Checked = settings.DocumentTextFile;
+        explorerMenu.Checked = ExplorerMenu.IsEnabled;
         snipEnabled.Checked = settings.SnipHotkeyEnabled;
         snipHotkey.Value = settings.SnipHotkeyKeys;
         snipMethod.SelectedIndex = (int)settings.SnipOcr;
@@ -507,6 +553,7 @@ internal sealed class SettingsWindow : Form
         settings.SnipOcr = (OcrMethod)Math.Max(0, snipMethod.SelectedIndex);
         settings.ImageOcr = (OcrMethod)Math.Max(0, imageMethod.SelectedIndex);
         settings.ShowRegionFrames = showFrames.Checked;
+        settings.DocumentTextFile = documentText.Checked;
         settings.OcrLanguage = (ocrLanguage.SelectedItem as OcrLanguage)?.Code ?? "";
         settings.OcrModel = SelectedVisionModel();
         settings.Save();
@@ -514,6 +561,8 @@ internal sealed class SettingsWindow : Form
         var problems = new List<string>();
         try { if (autostart.Checked != Autostart.IsEnabled) Autostart.Set(autostart.Checked); }
         catch (Exception ex) { problems.Add("Autostart: " + ex.Message); }
+        try { if (explorerMenu.Checked != ExplorerMenu.IsEnabled) ExplorerMenu.Set(explorerMenu.Checked); }
+        catch (Exception ex) { problems.Add("Kontextmenü: " + ex.Message); }
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
         settings.NotifyChanged();   // Tray richtet die Auslöser neu ein, wechselt ggf. das Design und meldet ein belegtes Kürzel
         if (settings.HotkeyEnabled && !Triggers.HotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.HotkeyKeys)} ist schon belegt.");

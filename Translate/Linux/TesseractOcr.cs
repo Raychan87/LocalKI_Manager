@@ -234,6 +234,17 @@ internal sealed class LinuxImageTools : IImageTools
         return LinuxImages.ToPng(bitmap);
     }
 
+    public byte[] RenderTranslation(byte[] png, IReadOnlyList<TextRegion> blocks, out TextLayer layer)
+    {
+        using var original = new Bitmap(new MemoryStream(png));
+        using Bitmap result = ImageRenderer.Render(original, blocks);
+        layer = TextLayers.Approximate(blocks);   // Linux: Lage geschätzt (noch ohne markierbare Ansicht)
+        return LinuxImages.ToPng(result);
+    }
+
+    // Avalonia hat keinen JPEG-Kodierer: Seiten bleiben PNG
+    public byte[] ForDocument(byte[] png) => png;
+
     /// <summary>Alle Bildpunkte als BGRA (CopyPixels wandelt das Format um).</summary>
     public static PixelImage Pixels(Bitmap bitmap)
     {

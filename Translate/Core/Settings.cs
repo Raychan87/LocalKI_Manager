@@ -83,6 +83,10 @@ internal sealed class Settings
     /// <summary>Gefundene Textstellen im Original umranden (grün übersetzt, grau unverändert, rot fehlgeschlagen).</summary>
     public bool ShowRegionFrames { get; set; } = true;
 
+    // Dokumente
+    /// <summary>Neben der übersetzten PDF auch den übersetzten Text als „Name.de.txt“ speichern.</summary>
+    public bool DocumentTextFile { get; set; }
+
     // Allgemein
     public bool TranslateWhileTyping { get; set; } = true;
     public bool TrayHintShown { get; set; }

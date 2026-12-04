@@ -32,18 +32,38 @@ internal sealed class BlockTranslator
             if (!done.TryGetValue(text, out string? translation))
             {
                 onStatus($"Übersetze {i + 1}/{blocks.Count} …");
-                var sb = new StringBuilder();
-                await translator.TranslateAsync(new TranslationJob(text, source, target, settings.Model, settings.Format),
-                    s => sb.Append(s), _ => { }, m => { if (m.Contains("geladen")) onStatus(m); }, ct);
-                ct.ThrowIfCancellationRequested();   // abgebrochen, während die letzte Antwort noch kam
-                translation = Tidy(text, sb.ToString().Trim());
-                if (Rambling(text, translation)) translation = "";
+                translation = await TranslateTextAsync(text, source, target, settings, onStatus, ct);
                 done[text] = translation;
             }
             if (translation.Length > 0) { b.Translation = translation; b.State = RegionState.Translated; }
             else b.State = RegionState.Failed;
             onBlock(i);
         }
+    }
+
+    /// <summary>
+    /// Eine einzelne Textstelle übersetzen (Bearbeiten im Hauptfenster): wie im Durchlauf oben, also ohne Übersetzung, wenn
+    /// sie unverändert bleiben soll oder schon in der Zielsprache ist.
+    /// </summary>
+    public async Task TranslateRegionAsync(TextRegion b, Language? source, Language target, Settings settings,
+        Action<string> onStatus, CancellationToken ct)
+    {
+        b.Translation = null;
+        b.State = RegionState.Pending;
+        await TranslateAsync(new[] { b }, source, target, settings, _ => { }, onStatus, ct);
+    }
+
+    /// <summary>Einen Text übersetzen und säubern; leer = verworfen (Erklärung statt Übersetzung).</summary>
+    public async Task<string> TranslateTextAsync(string text, Language? source, Language target, Settings settings,
+        Action<string> onStatus, CancellationToken ct)
+    {
+        text = text.Trim();
+        var sb = new StringBuilder();
+        await translator.TranslateAsync(new TranslationJob(text, source, target, settings.Model, settings.Format),
+            s => sb.Append(s), _ => { }, m => { if (m.Contains("geladen")) onStatus(m); }, ct);
+        ct.ThrowIfCancellationRequested();   // abgebrochen, während die letzte Antwort noch kam
+        string translation = Tidy(text, sb.ToString().Trim());
+        return Rambling(text, translation) ? "" : translation;
     }
 
     /// <summary>

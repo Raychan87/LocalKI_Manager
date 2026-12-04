@@ -86,6 +86,17 @@ liegt sie in `/opt/local-ki-translate`):
 | **LibNMeCab** 0.10.x | Morphologische Analyse (Lesungen der Kanji) | GPL-2.0-or-later **oder** LGPL-2.1-or-later – hier genutzt unter der **LGPL-2.1** | https://github.com/komutan/NMeCab |
 | **IPADIC** (über LibNMeCab.IpaDicBin / Kawazu) | Japanisches Wörterbuch | IPADIC-Lizenz (frei weitergebbar, siehe unten) | NAIST / ICOT |
 
+Für PDFs (Stufe 4: Dokumente übersetzen) außerdem:
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **Docnet.Core** 2.6.0 | .NET-Anbindung an PDFium (Seiten rendern) | MIT | https://github.com/GowenGit/docnet |
+| **PDFium** (in Docnet.Core enthalten, `pdfium.dll` / `pdfium.so`) | PDF-Seiten als Bild rendern | BSD-3-Clause, © The PDFium Authors (enthält Teile unter weiteren freien Lizenzen, siehe LICENSE im Paket) | https://pdfium.googlesource.com/pdfium/ |
+| **PDFsharp** 6.2.4 | Übersetzte PDF schreiben | MIT, © empira Software GmbH | https://github.com/empira/PDFsharp |
+| **System.Security.Cryptography.Pkcs** 11.0.0 | Abhängigkeit von PDFsharp (neuere Fassung wegen Sicherheitslücken in 8.0.1) | MIT, © .NET Foundation | https://github.com/dotnet/runtime |
+
+PDFsharp bleibt bei 6.2.4: ab Version 6.5 steht PDFsharp unter der AGPL-3.0.
+
 ### LGPL-Hinweis zu LibNMeCab
 
 LibNMeCab wird unverändert als eigene Bibliothek genutzt. Der vollständige Quellcode von Local KI Translate liegt im

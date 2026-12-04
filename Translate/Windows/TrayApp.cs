@@ -15,13 +15,19 @@ internal sealed class TrayApp : ApplicationContext
     private readonly Triggers triggers;
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
+    private readonly BackgroundDocuments background;
+    private readonly ToolStripMenuItem showBackground, cancelBackground;
     private SettingsWindow? settingsWindow;
+    private BackgroundWindow? backgroundWindow;
+    private Action? balloonClick;   // was ein Klick auf die zuletzt gezeigte Benachrichtigung tut
     private bool exiting, fetchingText, snipping;
+    private string? lastDocument;   // zuletzt im Hintergrund übersetzte Datei (Klick auf die Benachrichtigung öffnet sie)
 
     public TrayApp(bool trayOnly)
     {
         llm.Configure(settings.SwapBase, settings.Key);
         Autostart.UpdatePath();
+        ExplorerMenu.UpdatePath();
         icon = Icons.App();
         Palette.Use(settings.Theme);   // vor dem Anlegen der Fenster: sie übernehmen die Farben beim Erstellen
         recognizer = new TextRecognizer(new WindowsOcr(), new WindowsImageTools(), llm);
@@ -51,11 +57,41 @@ internal sealed class TrayApp : ApplicationContext
         menu.Items.Add(MenuItem("Öffnen", () => window.ShowAndFocus()));
         menu.Items.Add(MenuItem("Zwischenablage übersetzen", TranslateClipboard));
         menu.Items.Add(MenuItem("Ausschnitt übersetzen", () => _ = SnipAsync(fromMenu: true)));
+        menu.Items.Add(MenuItem("Dokument übersetzen …", ChooseDocuments));
+        showBackground = MenuItem("Hintergrund-Übersetzung anzeigen …", ShowBackground);
+        showBackground.Visible = false;
+        menu.Items.Add(showBackground);
+        cancelBackground = MenuItem("Hintergrund-Übersetzung abbrechen", () => background?.Cancel());
+        cancelBackground.Visible = false;
+        menu.Items.Add(cancelBackground);
         menu.Items.Add(MenuItem("Einstellungen …", OpenSettings));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(MenuItem("Beenden", Exit));
         tray = new NotifyIcon { Icon = icon, Text = "Local KI Translate", ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) window.ShowAndFocus(); };
+        tray.BalloonTipClicked += (_, _) => balloonClick?.Invoke();
+
+        background = new BackgroundDocuments(settings, llm);
+        background.Progress += text =>
+        {
+            // Tooltip höchstens 127 Zeichen
+            string tip = text.Length == 0 ? "Local KI Translate" : "Local KI Translate – " + text;
+            tray.Text = tip.Length > 127 ? tip[..126] + "…" : tip;
+            cancelBackground.Visible = text.Length > 0;
+            showBackground.Visible = text.Length > 0 || background.Results.Count > 0;
+        };
+        // Liste geleert und nichts läuft: Menüeintrag ausblenden (Ereignis kann aus einem anderen Thread kommen)
+        background.Changed += () =>
+        {
+            if (exiting || window.IsDisposed || !window.IsHandleCreated) return;
+            window.BeginInvoke(() => showBackground.Visible = background.Running || background.Results.Count > 0);
+        };
+        background.Finished += (message, output) =>
+        {
+            lastDocument = output;
+            balloonClick = OpenLastDocument;
+            tray.ShowBalloonTip(6000, "Local KI Translate", message, output != null ? ToolTipIcon.Info : ToolTipIcon.Warning);
+        };
 
         triggers = new Triggers();
         triggers.Fired += async (kind, point, source) => await OnTriggeredAsync(kind, point, source);
@@ -87,7 +123,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         ColorScheme old = Palette.Current;
         if (!Palette.Use(settings.Theme)) return;
-        foreach (Control? c in new Control?[] { window, popup, settingsWindow, menu })
+        foreach (Control? c in new Control?[] { window, popup, settingsWindow, backgroundWindow, menu })
             if (c is { IsDisposed: false }) Palette.Recolor(c, old, Palette.Current);
     }
 
@@ -96,6 +132,53 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (window.IsDisposed) return;
         window.BeginInvoke(() => window.ShowAndFocus());
+    }
+
+    // ================================================================ Dokumente im Hintergrund
+
+    /// <summary>PDF im Hintergrund übersetzen (Explorer-Kontextmenü, weiterer Programmstart). Aus jedem Thread.</summary>
+    public void TranslateInBackground(string file)
+    {
+        if (window.IsDisposed) return;
+        window.BeginInvoke(() =>
+        {
+            bool first = !background.Running;
+            background.Add(file);
+            if (first)
+            {
+                balloonClick = ShowBackground;
+                tray.ShowBalloonTip(3000, "Local KI Translate", $"Übersetze {Path.GetFileName(file)} im Hintergrund. " +
+                    "Klicken, um den Fortschritt zu sehen (später: Tray-Menü → „Hintergrund-Übersetzung anzeigen“).", ToolTipIcon.Info);
+            }
+        });
+    }
+
+    /// <summary>Statusfenster der Hintergrund-Übersetzung zeigen (einmal angelegt, Schließen versteckt es nur).</summary>
+    private void ShowBackground()
+    {
+        if (backgroundWindow is not { IsDisposed: false })
+        {
+            backgroundWindow = new BackgroundWindow(background, icon);
+            _ = backgroundWindow.Handle;   // für BeginInvoke aus den Fortschritts-Ereignissen
+        }
+        backgroundWindow.ShowNearTray();
+    }
+
+    private void ChooseDocuments()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Dokumente im Hintergrund übersetzen", Filter = "PDF (*.pdf)|*.pdf", Multiselect = true,
+        };
+        if (dialog.ShowDialog() != DialogResult.OK) return;
+        foreach (string file in dialog.FileNames) TranslateInBackground(file);
+    }
+
+    private void OpenLastDocument()
+    {
+        if (lastDocument == null || !File.Exists(lastDocument)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(lastDocument) { UseShellExecute = true }); }
+        catch { }
     }
 
     // ================================================================ Auslöser
@@ -166,8 +249,10 @@ internal sealed class TrayApp : ApplicationContext
     private void Exit()
     {
         exiting = true;
+        background.Cancel();
         tray.Visible = false;
         settingsWindow?.Close();
+        backgroundWindow?.Dispose();
         popup.Close();
         window.Close();
         ExitThread();

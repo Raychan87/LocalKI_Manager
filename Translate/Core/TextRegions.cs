@@ -36,6 +36,26 @@ internal sealed class TextRegion
     /// <see cref="LineHeight"/> ist dann die Breite der Spalte.
     /// </summary>
     public bool Vertical { get; set; }
+    /// <summary>Zeilen der Erkennung mit Wortkästen (für die markierbare Textebene); null = Text stammt nicht aus den
+    /// Wortkästen (z. B. vom Bildmodell gelesen).</summary>
+    public IReadOnlyList<OcrLine>? Lines { get; set; }
+
+    // ---------------------------------------------------------------- Bearbeiten im Hauptfenster
+
+    /// <summary>Vom Nutzer aufgezogener Bereich: bleibt beim erneuten Übersetzen der Seite erhalten.</summary>
+    public bool Manual { get; set; }
+    /// <summary>Kasten von Hand aufgezogen (nicht nur bearbeitet): Die Übersetzung steht zunächst in genau diesem Kasten,
+    /// übermalt wird genau er (ohne Zugabe).</summary>
+    public bool UserArea { get; set; }
+    /// <summary>Vom Nutzer verschobener bzw. in der Größe geänderter Kasten für die Übersetzung; null = automatisch an der
+    /// Stelle des Originals.</summary>
+    public OcrBox? Placement { get; set; }
+    /// <summary>Feste Schriftgröße der Übersetzung in Bildpunkten; null = automatisch.</summary>
+    public double? FontSize { get; set; }
+    /// <summary>Wo die Übersetzung zuletzt gezeichnet wurde (Bildpunkte; vom Zeichnen gesetzt) – zum Anklicken.</summary>
+    public OcrBox? Drawn { get; set; }
+    /// <summary>Zuletzt gezeichnete Schriftgröße in Bildpunkten (Anzeige im Bearbeiten-Feld).</summary>
+    public double DrawnSize { get; set; }
 }
 
 /// <summary>Stand einer Textstelle: Farbe ihres Rahmens im Original.</summary>
@@ -112,7 +132,11 @@ internal static class TextRegions
             var ordered = ReadingOrder(list);
             OcrBox box = ordered.Skip(1).Aggregate(ordered[0].Box, (a, b) => a.Union(b.Box));
             result.Add(new TextRegion(box, string.Join("\n", ordered.Select(b => b.Text)), ordered.Average(b => b.LineHeight),
-                ordered.Sum(b => b.LineCount), centered: true) { Bubble = bubble });
+                ordered.Sum(b => b.LineCount), centered: true)
+            {
+                Bubble = bubble,
+                Lines = ordered.All(b => b.Lines != null) ? ordered.SelectMany(b => b.Lines!).ToList() : null,
+            });
         }
         return ReadingOrder(result);
     }
@@ -138,7 +162,7 @@ internal static class TextRegions
         List<TextRegion> parts = ReadingOrder(Group(new OcrLayout(0, 0, lines), inBubble: true));
         string text = TextLines.Join(string.Join("\n", parts.Select(p => p.Text)));
         double height = Median(words.Select(w => w.Word.Box.Height));
-        return new TextRegion(box, text, height, lines.Count, centered: true) { Bubble = bubble };
+        return new TextRegion(box, text, height, lines.Count, centered: true) { Bubble = bubble, Lines = parts.SelectMany(p => p.Lines!).ToList() };
     }
 
     /// <summary>Die Zeilen zu Blöcken zusammenfassen (siehe <see cref="FromLayout"/>).</summary>
@@ -190,7 +214,7 @@ internal static class TextRegions
             if (text.Trim().Length == 0) continue;
             // Mittig: die Zeilenmitten liegen enger beieinander als die linken Kanten
             bool centered = g.Count > 1 && Spread(g.Select(s => s.Box.CenterX)) < Spread(g.Select(s => s.Box.X)) * 0.5;
-            blocks.Add(new TextRegion(box, text, g.Average(s => s.Height), g.Count, centered));
+            blocks.Add(new TextRegion(box, text, g.Average(s => s.Height), g.Count, centered) { Lines = g.Select(s => s.Line).ToList() });
         }
         return blocks;
     }

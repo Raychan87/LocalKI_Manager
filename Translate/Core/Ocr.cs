@@ -124,6 +124,12 @@ internal interface IImageTools
 
     /// <summary>Bildpunkte als PNG (für den Streifen aus senkrechter Schrift).</summary>
     byte[] Encode(PixelImage image);
+
+    /// <summary>Die Übersetzung ins Bild schreiben (wie im Hauptfenster); Ergebnis als PNG und seine markierbare Textebene.</summary>
+    byte[] RenderTranslation(byte[] png, IReadOnlyList<TextRegion> blocks, out TextLayer layer);
+
+    /// <summary>Bild für eine PDF-Seite verkleinern (JPEG, Qualität 90); ohne JPEG-Kodierer das PNG unverändert.</summary>
+    byte[] ForDocument(byte[] png);
 }
 
 /// <summary>Bildpunkte eines Bildes, je 4 Byte: B, G, R, A – bei <see cref="Rgba"/> R, G, B, A.</summary>
@@ -290,7 +296,7 @@ internal sealed class TextRecognizer
                 if (i > 0) onStatus($"Bildmodell liest Stelle {i + 1}/{blocks.Count} …");
                 string text = await TranscribeAsync(crop, model, i == 0 ? onStatus : _ => { }, 1024, ct);
                 text = TextLines.Join(RemoveCjkSpaces(text));
-                if (text.Length > 0) b.Text = text;
+                if (text.Length > 0 && text != b.Text) { b.Text = text; b.Lines = null; }
             }
         }
 
@@ -313,6 +319,82 @@ internal sealed class TextRecognizer
         }
         Hint = HintFor(blocks, few);
         return blocks;
+    }
+
+    /// <summary>
+    /// Vom Nutzer aufgezogenen Bereich lesen (Bearbeiten im Hauptfenster): als eine Textstelle. Hohe, schmale Bereiche
+    /// gelten als senkrechte Schrift (Spalte in Zeichen zerlegt wie bei der Erkennung). Liest die System-Texterkennung
+    /// nichts oder ist „Bildmodell“ eingestellt, liest das Bildmodell (falls vorhanden). Null = kein Text gefunden.
+    /// </summary>
+    public async Task<TextRegion?> ReadRegionAsync(byte[] png, OcrBox box, Settings settings, Action<string> onStatus, CancellationToken ct)
+    {
+        PixelImage pixels = tools.Decode(png);
+        box = OcrBox.FromEdges(Math.Max(0, box.X), Math.Max(0, box.Y), Math.Min(pixels.Width, box.Right), Math.Min(pixels.Height, box.Bottom));
+        if (box.Width < 4 || box.Height < 4) return null;
+        OcrMethod method = settings.ImageOcr;
+        string? model = VisionModel(settings);
+        bool vertical = box.Height > box.Width * 1.8;
+        string text = "";
+        IReadOnlyList<OcrLine>? lines = null;
+        double lineHeight = 0;
+        int lineCount = 1;
+
+        if (method != OcrMethod.Model)
+        {
+            onStatus("Lese den Bereich …");
+            if (vertical && VerticalText.ManualColumn(pixels, box) is VerticalColumn column)
+            {
+                OcrLayout strip = await system.RecognizeAsync(tools.Encode(VerticalText.Strip(pixels, column)), settings.OcrLanguage, ct);
+                text = VerticalText.Clean(string.Join("", strip.Lines.Select(l => l.Text)));
+                lineHeight = column.CharSize;
+                // Kaum gelesen: vielleicht doch keine japanische Spalte (gedrehte lateinische Schrift) – das Bildmodell entscheidet
+                if (text.Count(char.IsLetter) < column.Cells.Count / 2) text = "";
+            }
+            else
+            {
+                vertical = false;
+                byte[] crop = tools.CropPng(png, box);
+                (int cw, _) = PngSize(crop);
+                double scale = cw / Math.Max(1, box.Width);
+                OcrLayout layout = await system.RecognizeAsync(crop, settings.OcrLanguage, ct);
+                // Wortkästen zurück ins ganze Bild (für die markierbare Textebene)
+                var mapped = layout.Lines.Select(l => new OcrLine(l.Words.Select(w => w with
+                {
+                    Box = new OcrBox(box.X + w.Box.X / scale, box.Y + w.Box.Y / scale, w.Box.Width / scale, w.Box.Height / scale),
+                }).ToList())).Where(l => l.Words.Count > 0).ToList();
+                text = TextLines.Join(RemoveCjkSpaces(string.Join("\n", mapped.Select(l => l.Text))));
+                if (mapped.Count > 0)
+                {
+                    lines = mapped;
+                    lineCount = mapped.Count;
+                    double[] heights = mapped.SelectMany(l => l.Words).Select(w => w.Box.Height).OrderBy(h => h).ToArray();
+                    lineHeight = heights[heights.Length / 2];
+                }
+            }
+        }
+        bool useModel = model != null && (method != OcrMethod.System || text.Count(char.IsLetter) == 0);
+        if (useModel)
+        {
+            string read = await TranscribeAsync(tools.CropPng(png, box), model!, onStatus, 1024, ct);
+            read = vertical ? RemoveCjkSpaces(read).Replace("\n", "").Trim() : TextLines.Join(RemoveCjkSpaces(read));
+            if (read.Length > 0 && read != text) { text = read; lines = null; }
+        }
+        else if (method == OcrMethod.Model) RequireModel(settings);
+        if (text.Trim().Length == 0) return null;
+
+        if (vertical) lineHeight = lineHeight > 0 ? lineHeight : box.Width;
+        else if (lines == null || lineHeight <= 0)
+        {
+            lineCount = Math.Max(1, text.Count(c => c == '\n') + 1);
+            lineHeight = Math.Min(box.Height / lineCount, Math.Max(8, box.Height));
+        }
+        return new TextRegion(box, text, lineHeight, lineCount, centered: false)
+        {
+            Manual = true,
+            UserArea = true,
+            Vertical = vertical,
+            Lines = lines,
+        };
     }
 
     /// <summary>

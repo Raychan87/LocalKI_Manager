@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Local KI Translate – gemeinsamer Kern für Windows (WinForms) und Linux (Avalonia):
-       Sprachen und Spracherkennung, llama-swap-Client, Übersetzer, Rōmaji und Einstellungen.
+       Sprachen und Spracherkennung, llama-swap-Client, Übersetzer, Rōmaji, Einstellungen, Texterkennung und PDF.
        Hier nichts Windows- oder Linux-Spezifisches (keine Oberfläche, kein P/Invoke). -->
 
   <PropertyGroup>
@@ -26,6 +26,14 @@
        (Windows: %LOCALAPPDATA%\Local_KI_Translate\IpaDic, Linux: ~/.local/share/Local_KI_Translate/IpaDic). -->
   <ItemGroup>
     <PackageReference Include="Kawazu" Version="1.1.4" ExcludeAssets="contentFiles" />
+  </ItemGroup>
+  <!-- PDF (Stufe 4): Docnet.Core (MIT) bringt PDFium (BSD/Apache) für Windows und Linux mit und rendert die Seiten;
+       PDFsharp (MIT) schreibt die übersetzte PDF – bei 6.2.4 bleiben: ab 6.5 ist PDFsharp AGPL-lizenziert. Pkcs: neuere Fassung als die von PDFsharp mitgebrachte 8.0.1
+       (bekannte Sicherheitslücken; PDFsharp braucht sie nur zum Signieren). -->
+  <ItemGroup>
+    <PackageReference Include="Docnet.Core" Version="2.6.0" />
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="$(NuGetPackageRoot)kawazu\1.1.4\content\*.*" LogicalName="IpaDic/%(Filename)%(Extension)" Visible="false" />

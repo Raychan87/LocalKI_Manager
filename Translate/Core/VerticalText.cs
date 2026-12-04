@@ -87,8 +87,39 @@ internal static class VerticalText
         int beside = Count(pixels, x0 - side, x0 - 1, top, bottom) + Count(pixels, x1 + 1, x1 + side, top, bottom);
         if (inside == 0 || beside > inside * 0.25) return null;
 
-        // Zeichen: Folgen von Zeilen mit Schrift, zusammengefasst bis etwa zur Höhe eines Zeichens (Zeichen aus mehreren
-        // Teilen wie 三 oder 「 bleiben eins)
+        List<OcrBox> cells = Cells(pixels, x0, x1, top, bottom, size);
+        if (cells.Count < 2) return null;
+        return new VerticalColumn(new OcrBox(x0, top, x1 - x0 + 1, bottom - top + 1), size, cells);
+    }
+
+    /// <summary>
+    /// Vom Nutzer aufgezogener senkrechter Bereich als eine Spalte (ohne Verlängern und Prüfen): Zeichengröße = Breite der
+    /// Schrift darin; null, wenn keine Schrift darin ist.
+    /// </summary>
+    public static VerticalColumn? ManualColumn(PixelImage pixels, OcrBox box)
+    {
+        int x0 = Math.Max(0, (int)box.X), x1 = Math.Min(pixels.Width - 1, (int)box.Right);
+        int top = Math.Max(0, (int)box.Y), bottom = Math.Min(pixels.Height - 1, (int)box.Bottom);
+        if (x1 - x0 < 3 || bottom - top < 3) return null;
+        (int left, int right) = InkColumns(pixels, OcrBox.FromEdges(x0, top, x1, bottom));
+        if (right <= left) return null;
+        double size = right - left + 1;
+        List<OcrBox> cells = Cells(pixels, left, right, top, bottom, size);
+        if (cells.Count == 0) return null;
+        return new VerticalColumn(Union(cells), size, cells);
+    }
+
+    /// <summary>
+    /// Zeichen: Folgen von Zeilen mit Schrift, zusammengefasst bis etwa zur Höhe eines Zeichens (Zeichen aus mehreren
+    /// Teilen wie 三 oder 「 bleiben eins).
+    /// </summary>
+    private static List<OcrBox> Cells(PixelImage pixels, int x0, int x1, int top, int bottom, double size)
+    {
+        bool InkRow(int y)
+        {
+            for (int x = x0; x <= x1; x++) if (Dark(pixels, x, y)) return true;
+            return false;
+        }
         var runs = new List<(int Start, int End)>();
         for (int y = top, start = -1; y <= bottom + 1; y++)
         {
@@ -104,8 +135,7 @@ internal static class VerticalText
             while (i < runs.Count && runs[i].End - start + 1 <= size * 1.1) { end = runs[i].End; i++; }
             cells.Add(new OcrBox(x0, start, x1 - x0 + 1, end - start + 1));
         }
-        if (cells.Count < 2) return null;
-        return new VerticalColumn(new OcrBox(x0, top, x1 - x0 + 1, bottom - top + 1), size, cells);
+        return cells;
     }
 
     /// <summary>
