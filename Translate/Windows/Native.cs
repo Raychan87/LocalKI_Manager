@@ -219,4 +219,16 @@ internal static class Native
 
     [DllImport("user32.dll")]
     public static extern bool GetScrollInfo(IntPtr hwnd, int bar, ref SCROLLINFO info);
+
+    // ---------------------------------------------------------------- Bildlaufleisten des Fensters
+    public const int SB_HORZ = 0, SB_VERT = 1;
+    public const int WM_HSCROLL = 0x0114, WM_VSCROLL = 0x0115;
+    public const int WS_HSCROLL = 0x00100000, WS_VSCROLL = 0x00200000;
+    public const uint SIF_RANGE = 0x1, SIF_PAGE = 0x2, SIF_POS = 0x4, SIF_DISABLENOSCROLL = 0x8, SIF_TRACKPOS = 0x10;
+
+    [DllImport("user32.dll")]
+    public static extern int SetScrollInfo(IntPtr hwnd, int bar, ref SCROLLINFO info, bool redraw);
+
+    [DllImport("user32.dll")]
+    public static extern bool ShowScrollBar(IntPtr hwnd, int bar, bool show);
 }

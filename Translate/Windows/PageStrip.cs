@@ -14,8 +14,7 @@ namespace Local_KI_Translate;
 internal sealed class PageStrip : Control, IRegionView
 {
     private const double MinZoom = 0.25, MaxZoom = 4;
-    private readonly VScrollBar bar = new();
-    private readonly HScrollBar hbar = new() { Visible = false };
+    private readonly WindowScrollBar bar, hbar;
     private double zoom = 1;
     private bool editMode;
     private IReadOnlyList<(double Width, double Height)> pages = Array.Empty<(double, double)>();
@@ -30,11 +29,13 @@ internal sealed class PageStrip : Control, IRegionView
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
                  ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         BackColor = Palette.Surface;
-        Controls.Add(bar);
-        Controls.Add(hbar);
-        bar.Scroll += (_, _) => OnOffsetChanged();
-        bar.ValueChanged += (_, _) => OnOffsetChanged();
-        hbar.ValueChanged += (_, _) => OnOffsetChanged();
+        // Bildlaufleisten des Fensters selbst: nur sie zeichnet Windows im dunklen Design dunkel
+        bar = new WindowScrollBar(this, vertical: true);
+        hbar = new WindowScrollBar(this, vertical: false) { Visible = false };
+        Dwm.ThemedScrollBars(this);
+        bar.ValueChanged += OnOffsetChanged;
+        hbar.ValueChanged += OnOffsetChanged;
+        HandleCreated += (_, _) => { bar.Apply(); hbar.Apply(); };
         menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false };
         copyItem = new ToolStripMenuItem("Kopieren") { ForeColor = Palette.Text };
         copyItem.Click += (_, _) => CopySelection();
@@ -223,8 +224,9 @@ internal sealed class PageStrip : Control, IRegionView
     }
 
     private int Gap => Ui.S(this, 10);
-    private int ViewWidth => Math.Max(1, ClientSize.Width - bar.Width);
-    private int ViewHeight => Math.Max(1, ClientSize.Height - (hbar.Visible ? hbar.Height : 0));
+    // Die Leisten liegen außerhalb des Client-Bereichs
+    private int ViewWidth => Math.Max(1, ClientSize.Width);
+    private int ViewHeight => Math.Max(1, ClientSize.Height);
     private int FitWidth => Math.Max(1, ViewWidth - 2 * Gap);
     private int PageWidth => Math.Max(1, (int)Math.Round(FitWidth * zoom));
     /// <summary>Linker Rand der Seiten: kleiner gezoomt mittig, größer mit waagerechter Verschiebung.</summary>
@@ -248,22 +250,34 @@ internal sealed class PageStrip : Control, IRegionView
         hbar.Visible = wide;
         if (wide)
         {
-            hbar.SetBounds(1, ClientSize.Height - hbar.Height - 1, Math.Max(0, ViewWidth - 1), hbar.Height);
-            hbar.Minimum = 0;
             hbar.LargeChange = ViewWidth;
             hbar.SmallChange = Math.Max(1, Ui.S(this, 60));
             hbar.Maximum = PageWidth + 2 * Gap - 1;
             if (hbar.Value > Math.Max(0, hbar.Maximum - hbar.LargeChange + 1)) hbar.Value = Math.Max(0, hbar.Maximum - hbar.LargeChange + 1);
         }
         else if (hbar.Value != 0) hbar.Value = 0;
-        bar.SetBounds(ClientSize.Width - bar.Width - 1, 1, bar.Width, Math.Max(0, ViewHeight - 2));
         int view = ViewHeight;
-        bar.Minimum = 0;
         bar.LargeChange = view;
         bar.SmallChange = Math.Max(1, Ui.S(this, 60));
         bar.Maximum = Math.Max(0, TotalHeight - 1);
-        bar.Enabled = TotalHeight > view;
         if (bar.Value > Math.Max(0, bar.Maximum - bar.LargeChange + 1)) bar.Value = Math.Max(0, bar.Maximum - bar.LargeChange + 1);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.Style |= Native.WS_VSCROLL;
+            return cp;
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == Native.WM_VSCROLL && bar.HandleScroll(m.WParam)) return;
+        if (m.Msg == Native.WM_HSCROLL && hbar.HandleScroll(m.WParam)) return;
+        base.WndProc(ref m);
     }
 
     private void OnOffsetChanged()
@@ -503,5 +517,104 @@ internal sealed class PageStrip : Control, IRegionView
         }
         using var border = new Pen(Palette.Border);
         g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+    }
+}
+
+/// <summary>
+/// Bildlaufleiste des Fensters selbst (WS_VSCROLL/WS_HSCROLL) mit den Eigenschaften einer ScrollBar. Nur diese Leisten
+/// zeichnet Windows im dunklen Design dunkel – eigenständige ScrollBar-Steuerelemente bleiben immer hell. Der Besitzer
+/// reicht WM_VSCROLL bzw. WM_HSCROLL an <see cref="HandleScroll"/> weiter. Die senkrechte Leiste ist immer zu sehen
+/// (ohne Bildlauf ausgegraut), damit sich die Breite der Ansicht nicht ändert.
+/// </summary>
+internal sealed class WindowScrollBar(Control owner, bool vertical)
+{
+    private int value, maximum, largeChange = 1;
+    private bool visible = true;
+
+    /// <summary>Wert geändert (vom Nutzer an der Leiste oder per <see cref="Value"/>).</summary>
+    public event Action? ValueChanged;
+
+    public int SmallChange { get; set; } = 1;
+
+    public int Value
+    {
+        get => value;
+        set
+        {
+            int v = Math.Clamp(value, 0, Math.Max(0, maximum - largeChange + 1));
+            if (v == this.value) return;
+            this.value = v;
+            Apply();
+            ValueChanged?.Invoke();
+        }
+    }
+
+    public int Maximum
+    {
+        get => maximum;
+        set { maximum = Math.Max(0, value); Apply(); }
+    }
+
+    public int LargeChange
+    {
+        get => largeChange;
+        set { largeChange = Math.Max(1, value); Apply(); }
+    }
+
+    public bool Visible
+    {
+        get => visible;
+        set
+        {
+            if (visible == value) return;
+            visible = value;
+            Apply();
+        }
+    }
+
+    /// <summary>Bereich, Seite und Stand an Windows übergeben.</summary>
+    public void Apply()
+    {
+        if (!owner.IsHandleCreated) return;
+        int which = vertical ? Native.SB_VERT : Native.SB_HORZ;
+        if (!vertical) Native.ShowScrollBar(owner.Handle, which, visible);
+        if (!visible) return;
+        var info = new Native.SCROLLINFO
+        {
+            cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.SCROLLINFO>(),
+            fMask = Native.SIF_RANGE | Native.SIF_PAGE | Native.SIF_POS | (vertical ? Native.SIF_DISABLENOSCROLL : 0),
+            nMin = 0, nMax = maximum, nPage = (uint)largeChange, nPos = value,
+        };
+        Native.SetScrollInfo(owner.Handle, which, ref info, true);
+    }
+
+    /// <summary>WM_VSCROLL bzw. WM_HSCROLL: Pfeile, Seite vor/zurück, Ziehen des Schiebers.</summary>
+    public bool HandleScroll(IntPtr wParam)
+    {
+        int code = (int)((long)wParam & 0xFFFF);
+        int end = Math.Max(0, maximum - largeChange + 1);
+        int? next = code switch
+        {
+            0 => value - SmallChange,                 // SB_LINEUP / SB_LINELEFT
+            1 => value + SmallChange,                 // SB_LINEDOWN / SB_LINERIGHT
+            2 => value - largeChange,                 // SB_PAGEUP / SB_PAGELEFT
+            3 => value + largeChange,                 // SB_PAGEDOWN / SB_PAGERIGHT
+            4 or 5 => TrackPosition(),                // SB_THUMBPOSITION, SB_THUMBTRACK (32 Bit über GetScrollInfo)
+            6 => 0,                                   // SB_TOP
+            7 => end,                                 // SB_BOTTOM
+            _ => null,                                // SB_ENDSCROLL
+        };
+        if (next is int v) Value = v;
+        return true;
+    }
+
+    private int TrackPosition()
+    {
+        var info = new Native.SCROLLINFO
+        {
+            cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Native.SCROLLINFO>(),
+            fMask = Native.SIF_TRACKPOS,
+        };
+        return Native.GetScrollInfo(owner.Handle, vertical ? Native.SB_VERT : Native.SB_HORZ, ref info) ? info.nTrackPos : value;
     }
 }

@@ -87,7 +87,7 @@ internal static class Palette
             b.FlatAppearance.BorderColor = Map(b.FlatAppearance.BorderColor);
             b.FlatAppearance.MouseOverBackColor = Map(b.FlatAppearance.MouseOverBackColor);
         }
-        if (control is TextBoxBase { Multiline: true } t) Dwm.ThemedScrollBars(t);
+        if (control is TextBoxBase { Multiline: true } or PageStrip) Dwm.ThemedScrollBars(control);
         if (control is ToolStrip strip)
             foreach (ToolStripItem item in strip.Items)
                 if (Map(item.ForeColor) is var itemFore && itemFore != item.ForeColor) item.ForeColor = itemFore;
@@ -208,7 +208,8 @@ internal static class Dwm
         try { DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); } catch { }   // DWMWA_USE_IMMERSIVE_DARK_MODE
     }
 
-    /// <summary>Bildlaufleisten von Textfeldern passend zur <see cref="Palette"/> (auch nachträglich beim Wechsel).</summary>
+    /// <summary>Bildlaufleisten eines Fensters (Textfeld, Seitenansicht) passend zur <see cref="Palette"/> (auch nachträglich
+    /// beim Wechsel). Wirkt nur auf die Leisten des Fensters selbst, nicht auf eigenständige ScrollBar-Steuerelemente.</summary>
     public static void ThemedScrollBars(Control c)
     {
         void Apply() { try { SetWindowTheme(c.Handle, Palette.IsDark ? "DarkMode_Explorer" : "Explorer", null); } catch { } }
