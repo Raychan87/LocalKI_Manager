@@ -304,8 +304,9 @@ internal sealed class MainWindow : Form
             b.SetBounds(xr - bw, yBottom, bw, h);
             xr = b.Left - g;
         }
-        int statusX = Math.Max(rightStart, x);
-        status.SetBounds(statusX, yBottom, Math.Max(0, xr - statusX), h);
+        // Statuszeile: eigene Zeile über der Knopfleiste, ganze Breite (in der Knopfleiste ist im PDF-Modus kein Platz)
+        int sh = S(24);
+        status.SetBounds(r, yBottom - S(4) - sh, w - 2 * r, sh);
 
         // Hinweisleiste (fehlende Erkennungssprache) über Textfeldern bzw. Bildern
         int y2 = y1 + h + S(10);
@@ -317,7 +318,7 @@ internal sealed class MainWindow : Form
         }
 
         // Textfelder
-        int fh = Math.Max(S(60), yBottom - S(10) - y2);
+        int fh = Math.Max(S(60), status.Top - S(6) - y2);
         left.SetBounds(r, y2, leftEnd - r, fh);
         originalView.SetBounds(r, y2, leftEnd - r, fh);
         translatedView.SetBounds(rightStart, y2, w - r - rightStart, fh);
