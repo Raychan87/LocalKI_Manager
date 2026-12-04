@@ -1,4 +1,5 @@
-<!-- Hauptfenster: links Eingabe, rechts Übersetzung (live gestreamt); Aufbau wie unter Windows. -->
+<!-- Hauptfenster: links Eingabe, rechts Übersetzung (live gestreamt); Aufbau wie unter Windows.
+     Im Bildmodus statt der Textfelder das Original und das übersetzte Bild. -->
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Local_KI_Translate.MainWindow"
@@ -7,7 +8,7 @@
         Width="1000" Height="620" MinWidth="780" MinHeight="460"
         WindowStartupLocation="CenterScreen">
 
-  <Grid Margin="16,12,16,16" ColumnDefinitions="*,52,*" RowDefinitions="Auto,Auto,*,Auto" RowSpacing="10">
+  <Grid Margin="16,12,16,16" ColumnDefinitions="*,52,*" RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="10">
 
     <!-- Kopf: Titel links, „Einstellungen“ rechts -->
     <TextBlock Grid.ColumnSpan="3" Text="Local KI Translate" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -25,23 +26,44 @@
       <TextBlock x:Name="modelLabel" Classes="dimmed" Margin="8,0,0,0" VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
     </DockPanel>
 
+    <!-- Hinweisleiste (z. B. fehlende Erkennungssprache): ganzer Text, Abhilfe, ✕ -->
+    <Border x:Name="hintBar" Grid.Row="2" Grid.ColumnSpan="3" IsVisible="False" Background="{DynamicResource LkSurface}"
+            BorderBrush="{DynamicResource LkYellow}" BorderThickness="4,1,1,1" CornerRadius="4" Padding="12,8">
+      <DockPanel>
+        <Button x:Name="hintClose" DockPanel.Dock="Right" Content="✕" Margin="8,0,0,0" VerticalAlignment="Center" />
+        <Button x:Name="hintAction" DockPanel.Dock="Right" Content="Befehl kopieren" Margin="8,0,0,0" VerticalAlignment="Center" />
+        <SelectableTextBlock x:Name="hintText" TextWrapping="Wrap" VerticalAlignment="Center" />
+      </DockPanel>
+    </Border>
+
     <!-- Textfelder -->
-    <TextBox x:Name="inputBox" Grid.Row="2" Classes="text"
-             PlaceholderText="Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)" />
-    <Grid Grid.Row="2" Grid.Column="2" RowDefinitions="*,Auto,Auto">
+    <TextBox x:Name="inputBox" Grid.Row="3" Classes="text"
+             PlaceholderText="Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)&#10;&#10;Oder ein Bild mit Text: mit Strg+V einfügen oder hineinziehen." />
+    <Grid x:Name="outputPanel" Grid.Row="3" Grid.Column="2" RowDefinitions="*,Auto,Auto">
       <TextBox x:Name="outputBox" Classes="text" IsReadOnly="True" />
       <TextBlock x:Name="kanjiTitle" Grid.Row="1" Classes="dimmed" Text="Japanisch (Kanji)" Margin="0,6,0,4" />
       <TextBox x:Name="kanjiBox" Grid.Row="2" Classes="text" IsReadOnly="True" Height="110" />
     </Grid>
 
+    <!-- Bildmodus (Bild eingefügt oder hineingezogen): links das Original, rechts das übersetzte Bild.
+         Doppelklick öffnet das Bild in der Bildanzeige des Systems. -->
+    <Border x:Name="originalFrame" Grid.Row="3" Classes="image" IsVisible="False" ToolTip.Tip="Doppelklick: in voller Größe öffnen">
+      <Image x:Name="originalView" Stretch="Uniform" StretchDirection="DownOnly" />
+    </Border>
+    <Border x:Name="translatedFrame" Grid.Row="3" Grid.Column="2" Classes="image" IsVisible="False" ToolTip.Tip="Doppelklick: in voller Größe öffnen">
+      <Image x:Name="translatedView" Stretch="Uniform" StretchDirection="DownOnly" />
+    </Border>
+
     <!-- Knopfzeile -->
-    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8">
+    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="8">
       <Button x:Name="translateButton" Classes="accent" Content="Übersetzen" />
       <Button x:Name="cancelButton" Content="Abbrechen" IsEnabled="False" />
       <Button x:Name="clearButton" Content="Leeren" />
+      <Button x:Name="viewButton" Content="Text anzeigen" IsVisible="False" />
     </StackPanel>
-    <DockPanel Grid.Row="3" Grid.Column="2">
+    <DockPanel Grid.Row="4" Grid.Column="2">
       <Button x:Name="copyButton" DockPanel.Dock="Right" Content="Kopieren" Margin="8,0,0,0" />
+      <Button x:Name="saveButton" DockPanel.Dock="Right" Content="Bild speichern" Margin="8,0,0,0" IsVisible="False" />
       <TextBlock x:Name="statusLabel" Classes="dimmed" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
     </DockPanel>
   </Grid>

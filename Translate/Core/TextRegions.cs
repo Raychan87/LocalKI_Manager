@@ -1,0 +1,338 @@
+namespace Local_KI_Translate;
+
+/// <summary>
+/// Zusammenhängender Text im Bild (Absatz, Tabellenzelle, Sprechblase, Beschriftung) mit seiner Lage.
+/// <see cref="Translation"/> = null: bleibt im Bild unverändert (keine Buchstaben, schon in der Zielsprache, noch nicht übersetzt).
+/// </summary>
+internal sealed class TextRegion
+{
+    public TextRegion(OcrBox box, string text, double lineHeight, int lineCount, bool centered)
+    {
+        Box = box;
+        Text = text;
+        LineHeight = lineHeight;
+        LineCount = lineCount;
+        Centered = centered;
+    }
+
+    public OcrBox Box { get; }
+    public string Text { get; set; }
+    /// <summary>Mittlere Zeilenhöhe in Pixeln – Anhalt für die Schriftgröße der Übersetzung.</summary>
+    public double LineHeight { get; set; }
+    public int LineCount { get; }
+    /// <summary>Zeilen sind mittig ausgerichtet (z. B. Sprechblasen, Überschriften).</summary>
+    public bool Centered { get; }
+    public string? Translation { get; set; }
+    /// <summary>Sprechblase, in der der Text steht; null = keine (die Übersetzung kommt dann auf ein Rechteck).</summary>
+    public SpeechBubble? Bubble { get; set; }
+    /// <summary>Bleibt unverändert im Bild (Text frei auf der Zeichnung, z. B. Lautmalerei): wird nicht übersetzt.</summary>
+    public bool KeepOriginal { get; set; }
+    /// <summary>Die in die Blase eingepasste Übersetzung (gemerkt, weil das Bild nach jedem Block neu gezeichnet wird).</summary>
+    public BubbleText? Fitted { get; set; }
+    /// <summary>Stand der Übersetzung (für die Rahmen im Original).</summary>
+    public RegionState State { get; set; }
+    /// <summary>
+    /// Senkrechte Schrift (japanische Spalte, gedrehte Beschriftung): Die Übersetzung wird um 90° gedreht hineingeschrieben;
+    /// <see cref="LineHeight"/> ist dann die Breite der Spalte.
+    /// </summary>
+    public bool Vertical { get; set; }
+}
+
+/// <summary>Stand einer Textstelle: Farbe ihres Rahmens im Original.</summary>
+internal enum RegionState
+{
+    /// <summary>Noch nicht übersetzt (blau).</summary>
+    Pending,
+    /// <summary>Übersetzt (grün).</summary>
+    Translated,
+    /// <summary>Absichtlich unverändert: Lautmalerei, ohne Buchstaben, schon in der Zielsprache (grau).</summary>
+    Unchanged,
+    /// <summary>Übersetzung leer oder verworfen (rot).</summary>
+    Failed,
+}
+
+/// <summary>Zeilen der Texterkennung zu Textblöcken zusammenfassen.</summary>
+internal static class TextRegions
+{
+    /// <summary>
+    /// 1. Zeilen an großen Wortabständen teilen (Tabellenspalten, nebeneinanderstehende Beschriftungen).
+    /// 2. Untereinanderliegende Teile mit ähnlicher Schriftgröße, kleinem Abstand und gemeinsamer Spalte zu einem Block
+    ///    verbinden – außer Tabellenzeilen (Zeilen, die in mehrere Teile zerfallen): die bleiben Zelle für Zelle getrennt.
+    /// </summary>
+    /// <param name="bubbles">Sprechblasen des Bildes: Wörter in derselben Blase werden ein Block (auch wenn die Erkennung
+    /// Zeilen über mehrere Blasen zieht). Hat das Bild Blasen, bleibt Text frei auf der Zeichnung unverändert.</param>
+    public static List<TextRegion> FromLayout(OcrLayout layout, SpeechBubbles? bubbles = null)
+    {
+        var inBubbles = new List<TextRegion>();
+        if (bubbles != null)
+        {
+            var words = new Dictionary<SpeechBubble, List<(int Line, OcrWord Word)>>();
+            var rest = new List<OcrLine>();
+            for (int li = 0; li < layout.Lines.Count; li++)
+            {
+                var free = new List<OcrWord>();
+                foreach (OcrWord w in layout.Lines[li].Words)
+                {
+                    SpeechBubble? bubble = w.Text.Trim().Length > 0 ? bubbles.Find(w.Box) : null;
+                    if (bubble == null) { free.Add(w); continue; }
+                    if (!words.TryGetValue(bubble, out var list)) words[bubble] = list = new();
+                    list.Add((li, w));
+                }
+                if (free.Count > 0) rest.Add(new OcrLine(free));
+            }
+            foreach (var (bubble, list) in words) inBubbles.Add(FromBubble(bubble, list));
+            layout = layout with { Lines = rest };
+        }
+        List<TextRegion> blocks = Group(layout);
+        if (bubbles != null && inBubbles.Count > 0)
+            foreach (TextRegion b in blocks) b.KeepOriginal = KeepOutside(b, bubbles);
+        blocks.AddRange(inBubbles);
+        return ReadingOrder(blocks);
+    }
+
+    /// <summary>
+    /// Blöcke mit Lage (etwa vom Bildmodell) ihren Blasen zuordnen; Blöcke in derselben Blase werden zusammengelegt.
+    /// Hat das Bild Blasen, bleibt Text frei auf der Zeichnung unverändert.
+    /// </summary>
+    public static List<TextRegion> AttachBubbles(List<TextRegion> blocks, SpeechBubbles bubbles)
+    {
+        var result = new List<TextRegion>();
+        var byBubble = new Dictionary<SpeechBubble, List<TextRegion>>();
+        foreach (TextRegion b in blocks)
+        {
+            SpeechBubble? bubble = bubbles.Find(b.Box);
+            if (bubble == null) { result.Add(b); continue; }
+            if (!byBubble.TryGetValue(bubble, out var list)) byBubble[bubble] = list = new();
+            list.Add(b);
+        }
+        if (byBubble.Count > 0)
+            foreach (TextRegion b in result) b.KeepOriginal = KeepOutside(b, bubbles);
+        foreach (var (bubble, list) in byBubble)
+        {
+            var ordered = ReadingOrder(list);
+            OcrBox box = ordered.Skip(1).Aggregate(ordered[0].Box, (a, b) => a.Union(b.Box));
+            result.Add(new TextRegion(box, string.Join("\n", ordered.Select(b => b.Text)), ordered.Average(b => b.LineHeight),
+                ordered.Sum(b => b.LineCount), centered: true) { Bubble = bubble });
+        }
+        return ReadingOrder(result);
+    }
+
+    /// <summary>
+    /// Auf einer Seite mit Blasen bleibt Text außerhalb von Blasen stehen – außer in einem weißen, rechteckigen Kasten
+    /// (Erzählkasten). Lautmalereien stehen frei auf der Zeichnung, auch auf weißen Stellen; ein einzelner Buchstabe ist
+    /// meist ein Stück Umriss, das die Erkennung für Schrift hielt.
+    /// </summary>
+    private static bool KeepOutside(TextRegion b, SpeechBubbles bubbles) =>
+        b.Text.Count(char.IsLetter) < 2 || !bubbles.InTextBox(b.Box);
+
+    /// <summary>
+    /// Die Wörter einer Blase als ein Block. Stehen in der Blase mehrere Textspalten nebeneinander (die Erkennung zieht
+    /// ihre Zeilen oft quer darüber), werden sie erst einzeln zusammengefasst und dann in Lesereihenfolge aneinandergehängt.
+    /// </summary>
+    private static TextRegion FromBubble(SpeechBubble bubble, List<(int Line, OcrWord Word)> words)
+    {
+        var lines = words.GroupBy(w => w.Line)
+            .Select(g => new OcrLine(g.Select(w => w.Word).OrderBy(w => w.Box.X).ToList()))
+            .OrderBy(l => l.Box.Y).ToList();
+        OcrBox box = lines.Skip(1).Aggregate(lines[0].Box, (b, l) => b.Union(l.Box));
+        List<TextRegion> parts = ReadingOrder(Group(new OcrLayout(0, 0, lines), inBubble: true));
+        string text = TextLines.Join(string.Join("\n", parts.Select(p => p.Text)));
+        double height = Median(words.Select(w => w.Word.Box.Height));
+        return new TextRegion(box, text, height, lines.Count, centered: true) { Bubble = bubble };
+    }
+
+    /// <summary>Die Zeilen zu Blöcken zusammenfassen (siehe <see cref="FromLayout"/>).</summary>
+    /// <param name="inBubble">Zeilen einer Blase: Teile geteilter Zeilen dürfen sich verbinden (dort gibt es keine Tabellen),
+    /// größere Abstände und Größenunterschiede zählen noch zum selben Block.</param>
+    private static List<TextRegion> Group(OcrLayout layout, bool inBubble = false)
+    {
+        var segments = new List<Segment>();
+        foreach (OcrLine line in layout.Lines)
+        {
+            var words = line.Words.Where(w => w.Text.Trim().Length > 0).OrderBy(w => w.Box.X).ToList();
+            if (words.Count == 0) continue;
+            double height = Median(words.Select(w => w.Box.Height));
+            var parts = new List<List<OcrWord>> { new() { words[0] } };
+            for (int i = 1; i < words.Count; i++)
+            {
+                double gap = words[i].Box.X - words[i - 1].Box.Right;
+                if (gap > height * 1.6) parts.Add(new List<OcrWord>());
+                parts[^1].Add(words[i]);
+            }
+            foreach (List<OcrWord> p in parts) segments.Add(new Segment(new OcrLine(p), parts.Count > 1));
+        }
+
+        var groups = new List<List<Segment>>();
+        foreach (Segment s in segments.OrderBy(s => s.Box.Y))
+        {
+            List<Segment>? target = null;
+            foreach (List<Segment> g in groups)
+            {
+                Segment last = g[^1];
+                if (!inBubble && (s.Split || last.Split)) continue;
+                double h = (s.Height + last.Height) / 2;
+                double gap = s.Box.Y - last.Box.Bottom;
+                double ratio = s.Height / Math.Max(1, last.Height);
+                double overlap = Math.Min(s.Box.Right, last.Box.Right) - Math.Max(s.Box.X, last.Box.X);
+                bool sameColumn = overlap > 0.3 * Math.Min(s.Box.Width, last.Box.Width) || Math.Abs(s.Box.X - last.Box.X) < h;
+                bool close = inBubble ? gap < 2.0 * h && ratio is > 0.6 and < 1.6 : gap < 0.9 * h && ratio is > 0.7 and < 1.4;
+                if (gap > -0.5 * h && close && sameColumn) { target = g; break; }
+            }
+            if (target != null) target.Add(s);
+            else groups.Add(new List<Segment> { s });
+        }
+
+        var blocks = new List<TextRegion>();
+        foreach (List<Segment> g in groups)
+        {
+            OcrBox box = g.Skip(1).Aggregate(g[0].Box, (b, s) => b.Union(s.Box));
+            string text = TextLines.Join(string.Join("\n", g.Select(s => s.Line.Text)));
+            if (text.Trim().Length == 0) continue;
+            // Mittig: die Zeilenmitten liegen enger beieinander als die linken Kanten
+            bool centered = g.Count > 1 && Spread(g.Select(s => s.Box.CenterX)) < Spread(g.Select(s => s.Box.X)) * 0.5;
+            blocks.Add(new TextRegion(box, text, g.Average(s => s.Height), g.Count, centered));
+        }
+        return blocks;
+    }
+
+    /// <summary>Lesereihenfolge: zeilenweise von oben nach unten, innerhalb einer Zeile (z. B. Tabellenzeile) von links nach rechts.</summary>
+    public static List<TextRegion> ReadingOrder(List<TextRegion> blocks)
+    {
+        var result = new List<TextRegion>();
+        var rest = blocks.OrderBy(b => b.Box.Y).ToList();
+        while (rest.Count > 0)
+        {
+            TextRegion first = rest[0];
+            var row = rest.Where(b => b.Box.Y < first.Box.Y + Math.Max(4, first.LineHeight * 0.6)).OrderBy(b => b.Box.X).ToList();
+            result.AddRange(row);
+            rest.RemoveAll(row.Contains);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Breite, die die Übersetzung eines Blocks nutzen darf: Einzeilige, linksbündige Blöcke (Tabellenzellen, Beschriftungen)
+    /// dürfen nach rechts bis kurz vor den nächsten Block derselben Zeile wachsen – höchstens um die Hälfte oder um vier
+    /// Zeilenhöhen (kurze Wörter brauchen übersetzt oft das Doppelte), damit Text nicht aus Flächen wie Knöpfen ragt.
+    /// Mittige Blöcke (Sprechblasen) dürfen nach beiden Seiten zusammen um ein Viertel breiter werden.
+    /// </summary>
+    public static double AvailableWidth(IReadOnlyList<TextRegion> blocks, TextRegion b, double imageWidth)
+    {
+        if (b.Centered)
+        {
+            double room = 2 * Math.Min(b.Box.CenterX, imageWidth - b.Box.CenterX) - 4;
+            return Math.Max(b.Box.Width, Math.Min(b.Box.Width * 1.25, room));
+        }
+        if (b.LineCount > 1) return b.Box.Width;
+        double limit = imageWidth - 2;
+        foreach (TextRegion o in blocks)
+        {
+            if (ReferenceEquals(o, b) || o.Box.X < b.Box.Right - 1) continue;
+            bool sameRow = Math.Min(o.Box.Bottom, b.Box.Bottom) - Math.Max(o.Box.Y, b.Box.Y) > 0;
+            if (sameRow) limit = Math.Min(limit, o.Box.X - b.LineHeight * 0.6);
+        }
+        double grow = Math.Max(b.Box.Width * 1.5, b.Box.Width + b.LineHeight * 4);
+        return Math.Max(b.Box.Width, Math.Min(limit - b.Box.X, grow));
+    }
+
+    /// <summary>
+    /// Schriftgröße (Pixel) des Originaltextes je Block, Anhalt für die Übersetzung. Einzeilig: so groß, dass der
+    /// Originaltext in der Programmschrift genau die erkannte Breite hätte (die Höhe der Wortkästen schwankt mit Ober- und
+    /// Unterlängen); mehrzeilig: aus dem Zeilenabstand. Danach werden ähnliche Größen (±15 %) angeglichen, damit z. B. alle
+    /// Zellen einer Tabelle gleich groß erscheinen.
+    /// </summary>
+    /// <param name="widthAt">Breite eines Textes bei einer Schriftgröße, gemessen mit der Schrift des Systems.</param>
+    public static double[] FontSizes(IReadOnlyList<TextRegion> blocks, Func<string, double, double> widthAt)
+    {
+        var raw = new double[blocks.Count];
+        for (int i = 0; i < blocks.Count; i++)
+        {
+            TextRegion b = blocks[i];
+            if (b.Vertical) { raw[i] = Math.Max(7, b.LineHeight * 0.85); continue; }
+            if (b.LineCount > 1) { raw[i] = Math.Max(7, b.Box.Height / b.LineCount / 1.25); continue; }
+            double w100 = widthAt(b.Text, 100);
+            double size = w100 > 0 ? 100 * b.Box.Width / w100 : b.Box.Height;
+            raw[i] = Math.Clamp(size, Math.Max(7, b.Box.Height * 0.8), Math.Max(7, b.Box.Height * 1.6));
+        }
+        var result = new double[blocks.Count];
+        for (int i = 0; i < raw.Length; i++)
+            result[i] = Median(raw.Where(s => Math.Abs(s / raw[i] - 1) <= 0.15));
+        return result;
+    }
+
+    /// <summary>
+    /// Text zum Hineinschreiben ins Bild: Zeilenumbrüche werden zu Leerzeichen (bei Japanisch/Chinesisch zu nichts), damit der
+    /// Text frei in die Fläche umbrechen kann – die Übersetzung ist ohnehin anders lang als das Original.
+    /// </summary>
+    public static string Flow(string text)
+    {
+        var sb = new System.Text.StringBuilder();
+        string[] lines = text.Replace("\r\n", "\n").Split('\n');
+        foreach (string raw in lines)
+        {
+            string line = raw.Trim();
+            if (line.Length == 0) continue;
+            if (sb.Length > 0 && !(IsCjk(sb[^1]) && IsCjk(line[0]))) sb.Append(' ');
+            sb.Append(line);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Japanische/chinesische Schriftzeichen (Kana, Kanji, Vollbreite).</summary>
+    public static bool IsCjk(char c) => c is >= '　' and <= 'ヿ' or >= '㐀' and <= '鿿' or >= '＀' and <= '￯';
+
+    /// <summary>
+    /// Kleinste Schrift für die Übersetzung außerhalb von Blasen: 85 % des Originals, mindestens 11 Pixel (kleinere Originale
+    /// bleiben so groß wie sie sind). Große Schrift (Überschriften) darf bis auf 14 Pixel schrumpfen, damit sie im Platz des
+    /// Originals bleibt. Passt die Übersetzung dann nicht, wächst die übermalte Fläche nach unten.
+    /// </summary>
+    public static double MinReadableSize(double size) => Math.Min(size, Math.Max(11, Math.Min(size * 0.85, 14)));
+
+    /// <summary>Zählung für die Statuszeile, z. B. „12 übersetzt · 3 unverändert · 1 fehlgeschlagen“.</summary>
+    public static string Summary(IReadOnlyList<TextRegion> blocks)
+    {
+        int translated = blocks.Count(b => b.State == RegionState.Translated);
+        int unchanged = blocks.Count(b => b.State == RegionState.Unchanged);
+        int failed = blocks.Count(b => b.State == RegionState.Failed);
+        var parts = new List<string> { $"{translated} übersetzt" };
+        if (unchanged > 0) parts.Add($"{unchanged} unverändert");
+        if (failed > 0) parts.Add($"{failed} fehlgeschlagen");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>Farbe des Rahmens einer Textstelle im Original (ARGB).</summary>
+    public static uint FrameColor(RegionState state) => state switch
+    {
+        RegionState.Translated => 0xFF2EA043,   // grün
+        RegionState.Unchanged => 0xFF8B949E,    // grau
+        RegionState.Failed => 0xFFE5534B,       // rot
+        _ => 0xFF3D7FFF,                        // blau: noch nicht übersetzt
+    };
+
+    /// <summary>Strichstärke der Rahmen: mit der Bildgröße, damit sie auch verkleinert angezeigt sichtbar bleiben.</summary>
+    public static double FrameWidth(int width, int height) => Math.Max(2, Math.Min(width, height) / 300.0);
+
+    /// <summary>Erkannter Text aller Blöcke, je Block ein Absatz.</summary>
+    public static string Join(IEnumerable<TextRegion> blocks) => string.Join("\n\n", blocks.Select(b => b.Text));
+
+    /// <summary>Übersetzung aller Blöcke als Text (unübersetzte Blöcke im Original).</summary>
+    public static string JoinTranslations(IEnumerable<TextRegion> blocks) => string.Join("\n\n", blocks.Select(b => b.Translation ?? b.Text));
+
+    private sealed record Segment(OcrLine Line, bool Split)
+    {
+        public OcrBox Box { get; } = Line.Box;
+        public double Height { get; } = Median(Line.Words.Select(w => w.Box.Height));
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        double[] v = values.OrderBy(x => x).ToArray();
+        return v.Length == 0 ? 0 : v[v.Length / 2];
+    }
+
+    private static double Spread(IEnumerable<double> values)
+    {
+        double[] v = values.ToArray();
+        return v.Max() - v.Min();
+    }
+}

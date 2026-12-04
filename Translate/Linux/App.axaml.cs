@@ -18,6 +18,7 @@ public partial class App : Application
 {
     private readonly Settings settings = Settings.Load();
     private readonly LlmClient llm = new();
+    private TextRecognizer recognizer = null!;
     private IClassicDesktopStyleApplicationLifetime? desktop;
     private MainWindow? window;
     private SettingsWindow? settingsWindow;
@@ -36,7 +37,8 @@ public partial class App : Application
             llm.Configure(settings.SwapBase, settings.Key);
             bool hasTray = TraySupport.IsAvailable();
 
-            window = new MainWindow(settings, llm, OpenSettings);
+            recognizer = new TextRecognizer(new TesseractOcr(), new LinuxImageTools(), llm);
+            window = new MainWindow(settings, llm, recognizer, OpenSettings);
             window.Closing += (_, e) =>
             {
                 window.SaveSize();
@@ -104,7 +106,7 @@ public partial class App : Application
             settingsWindow.Activate();
             return;
         }
-        settingsWindow = new SettingsWindow(settings, llm);
+        settingsWindow = new SettingsWindow(settings, llm, recognizer.System);
         settingsWindow.Closed += (_, _) => settingsWindow = null;
         settingsWindow.Show();
     }
@@ -116,6 +118,7 @@ public partial class App : Application
         string text = "";
         try { if (window.Clipboard != null) text = await window.Clipboard.TryGetTextAsync() ?? ""; } catch { }
         if (text.Trim().Length > 0) window.TranslateText(text);
+        else if (await window.ClipboardImageAsync() is byte[] png) window.TranslateImage(png);
     }
 
     private void Exit()

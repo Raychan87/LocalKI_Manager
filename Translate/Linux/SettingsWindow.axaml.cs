@@ -10,22 +10,33 @@ public partial class SettingsWindow : Window
     private static readonly string[] FormatNames = { "Automatisch (an der Modell-ID erkennen)", "TranslateGemma", "Chat-Modell (allgemein)" };
     private static readonly string[] ThemeNames = { "Wie System", "Hell", "Dunkel" };
 
+    /// <summary>Erster Eintrag der Bildmodell-Auswahl: kein festes Modell.</summary>
+    private const string AutoVisionModel = "Automatisch (erstes bildfähiges Modell)";
+
     private readonly Settings settings = null!;
     private readonly LlmClient llm = null!;
+    private readonly ISystemOcr systemOcr = null!;
 
     /// <summary>Nur für den Avalonia-Designer.</summary>
     public SettingsWindow() => InitializeComponent();
 
-    internal SettingsWindow(Settings settings, LlmClient llm)
+    internal SettingsWindow(Settings settings, LlmClient llm, ISystemOcr systemOcr)
     {
         InitializeComponent();
         this.settings = settings;
         this.llm = llm;
+        this.systemOcr = systemOcr;
 
         formatBox.ItemsSource = FormatNames;
         primaryBox.ItemsSource = Languages.Targets;
         secondaryBox.ItemsSource = Languages.Targets;
         themeBox.ItemsSource = ThemeNames;
+        ocrMethodBox.ItemsSource = new[]   // Reihenfolge wie OcrMethod
+        {
+            systemOcr.Name + " (schnell, offline)", systemOcr.Name + " findet, Bildmodell liest", "Bildmodell liefert Text und Lage (Versuch)",
+        };
+        ocrLanguageBox.ItemsSource = new[] { new OcrLanguage("", "Automatisch (beste installierte Sprache)") }.Concat(systemOcr.Languages).ToArray();
+        ocrLanguageHint.Text = systemOcr.LanguageHint;
 
         showKeyBox.IsCheckedChanged += (_, _) => keyBox.RevealPassword = showKeyBox.IsChecked == true;
         testButton.Click += async (_, _) => await TestConnectionAsync();
@@ -56,6 +67,10 @@ public partial class SettingsWindow : Window
         secondaryBox.SelectedItem = Languages.Target(settings.SecondaryLanguage);
         typingBox.IsChecked = settings.TranslateWhileTyping;
         themeBox.SelectedIndex = (int)settings.Theme;
+        ocrMethodBox.SelectedIndex = (int)settings.ImageOcr;
+        framesBox.IsChecked = settings.ShowRegionFrames;
+        ocrLanguageBox.SelectedItem = ocrLanguageBox.Items.OfType<OcrLanguage>().FirstOrDefault(l => l.Code == settings.OcrLanguage)
+                                      ?? ocrLanguageBox.Items[0];
         UpdateFormatHint();
     }
 
@@ -66,8 +81,27 @@ public partial class SettingsWindow : Window
         modelBox.ItemsSource = ModelList.Items.ToArray();
         if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match) modelBox.SelectedItem = match;
         else { modelBox.SelectedItem = null; modelBox.Text = current; }
+        FillVisionModels();
         if (ModelList.Error != null) SetLabel(connectionLabel, "Keine Verbindung: " + ModelList.Error, "red");
         else if (ModelList.Items.Count > 0) SetLabel(connectionLabel, $"Verbunden – {ModelList.Items.Count} Modelle.", "green");
+    }
+
+    /// <summary>Bildmodell-Auswahl: „Automatisch“ und die bildfähigen Modelle; ein eingetipptes Modell bleibt erhalten.</summary>
+    private void FillVisionModels()
+    {
+        string current = ocrModelBox.ItemsSource == null ? settings.OcrModel : SelectedVisionModel();
+        ocrModelBox.ItemsSource = new object[] { AutoVisionModel }.Concat(ModelList.Items.Where(m => m.Vision)).ToArray();
+        if (current.Length == 0) ocrModelBox.SelectedIndex = 0;
+        else if (ocrModelBox.Items.OfType<ModelInfo>().FirstOrDefault(x => x.Id == current) is ModelInfo match) ocrModelBox.SelectedItem = match;
+        else { ocrModelBox.SelectedItem = null; ocrModelBox.Text = current; }
+    }
+
+    /// <summary>ID des gewählten Bildmodells; leer = automatisch.</summary>
+    private string SelectedVisionModel()
+    {
+        if (ocrModelBox.SelectedItem is ModelInfo m) return m.Id;
+        string text = (ocrModelBox.Text ?? "").Trim();
+        return text.Length == 0 || text == AutoVisionModel ? "" : ModelId(text);
     }
 
     private static string ModelId(string text) =>
@@ -110,11 +144,17 @@ public partial class SettingsWindow : Window
         if (secondaryBox.SelectedItem is Language s) settings.SecondaryLanguage = s.Code;
         settings.TranslateWhileTyping = typingBox.IsChecked == true;
         settings.Theme = (AppTheme)Math.Max(0, themeBox.SelectedIndex);
+        settings.ImageOcr = (OcrMethod)Math.Max(0, ocrMethodBox.SelectedIndex);
+        settings.ShowRegionFrames = framesBox.IsChecked == true;
+        settings.OcrLanguage = (ocrLanguageBox.SelectedItem as OcrLanguage)?.Code ?? "";
+        settings.OcrModel = SelectedVisionModel();
         settings.Save();
         settings.NotifyChanged();   // App übernimmt Verbindung und Design, Hauptfenster das Modell
 
-        bool same = settings.PrimaryLanguage == settings.SecondaryLanguage;
-        SetLabel(statusLabel, same ? "Gespeichert. Haupt- und Zweitsprache sind gleich." : "Gespeichert.", same ? "yellow" : "green");
+        var problems = new List<string>();
+        if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
+        if (settings.ImageOcr != OcrMethod.System && TextRecognizer.VisionModel(settings) == null) problems.Add("Kein bildfähiges Modell gefunden.");
+        SetLabel(statusLabel, problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems), problems.Count == 0 ? "green" : "yellow");
     }
 
     private static void SetLabel(TextBlock label, string text, string color)

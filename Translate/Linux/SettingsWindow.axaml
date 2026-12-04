@@ -6,7 +6,7 @@
         x:Class="Local_KI_Translate.SettingsWindow"
         Title="Local KI Translate – Einstellungen"
         Icon="/Assets/local-ki-translate.png"
-        Width="700" Height="560" MinWidth="600" MinHeight="420"
+        Width="760" Height="560" MinWidth="680" MinHeight="420"
         WindowStartupLocation="CenterScreen">
 
   <Window.Styles>
@@ -79,6 +79,35 @@
             <ComboBox x:Name="primaryBox" Grid.Row="7" Grid.Column="1" Width="200" />
             <TextBlock Grid.Row="8" Text="Zweitsprache" VerticalAlignment="Center" />
             <ComboBox x:Name="secondaryBox" Grid.Row="8" Grid.Column="1" Width="200" />
+          </Grid>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- Texterkennung -->
+      <TabItem Header="Texterkennung">
+        <ScrollViewer>
+          <Grid Margin="8,8,8,16" ColumnDefinitions="170,*" RowSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+            <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Classes="hint" Margin="0,0,0,4"
+                       Text="Text in Bildern übersetzen: ein Bild (z. B. ein Bildschirmfoto, eine Tabelle, eine Manga-Seite) im Fenster mit Strg+V einfügen oder hineinziehen. Links steht das Original, rechts das Bild mit der Übersetzung an Stelle des Textes." />
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="section" Text="Erkennung" Margin="0,10,0,0" />
+            <TextBlock Grid.Row="2" Text="Verfahren" VerticalAlignment="Center" />
+            <ComboBox x:Name="ocrMethodBox" Grid.Row="2" Grid.Column="1" Width="330" />
+            <TextBlock Grid.Row="3" Text="Sprache" VerticalAlignment="Center" />
+            <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <ComboBox x:Name="ocrLanguageBox" Width="330" />
+              <TextBlock Classes="dimmed" Text="(nur Tesseract)" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock x:Name="ocrLanguageHint" Grid.Row="4" Grid.ColumnSpan="2" Classes="hint" />
+            <TextBlock Grid.Row="5" Text="Bildmodell" VerticalAlignment="Center" />
+            <StackPanel Grid.Row="5" Grid.Column="1" Orientation="Horizontal" Spacing="8">
+              <ComboBox x:Name="ocrModelBox" Width="330" IsEditable="True" />
+              <TextBlock Classes="dimmed" Text="(mit Bildmodell)" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Bildfähige Modelle tragen im Manager (config.yaml) „metadata: vision: true“ und brauchen eine mmproj-Datei. Langsamer als Tesseract, liest aber auch schwierige Schrift und Sprachen ohne Sprachpaket. „Bildmodell liefert Text und Lage“ ist ein Versuch: die Lage ist oft ungenau." />
+            <CheckBox x:Name="framesBox" Grid.Row="7" Grid.Column="1" Content="Gefundene Textstellen im Original umranden" Margin="0,6,0,0" />
+            <TextBlock Grid.Row="8" Grid.ColumnSpan="2" Classes="hint"
+                       Text="Im linken Bild: grün = übersetzt, grau = unverändert gelassen (Lautmalerei, nur Zahlen, schon in der Zielsprache), rot = Übersetzung fehlgeschlagen. Was nicht umrandet ist, wurde nicht gefunden." />
           </Grid>
         </ScrollViewer>
       </TabItem>

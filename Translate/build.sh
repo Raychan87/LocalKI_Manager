@@ -51,11 +51,12 @@ Priority: optional
 Maintainer: Local KI Manager
 Depends: libc6, libgcc-s1, libstdc++6, zlib1g, libfontconfig1, libx11-6, libice6, libsm6,
  libicu78 | libicu76 | libicu74 | libicu72 | libicu70
-Recommends: fonts-noto-cjk, dbus-bin
+Recommends: fonts-noto-cjk, dbus-bin, tesseract-ocr, tesseract-ocr-deu, tesseract-ocr-eng
 Installed-Size: $(du -sk "$ROOT" | cut -f1)
 Description: Übersetzer mit lokaler KI (Local KI Manager / llama-swap)
  Übersetzt Texte über ein lokales Sprachmodell, auch übers Netz.
  Japanisch auch als Rōmaji (Umschrift mit eingebautem Wörterbuch).
+ Text in Bildern wird mit Tesseract oder einem bildfähigen Modell erkannt.
 EOF
 
 mkdir -p deb

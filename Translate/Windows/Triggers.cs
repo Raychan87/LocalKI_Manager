@@ -20,10 +20,17 @@ internal enum TriggerKind { CtrlCC, Hotkey, Click }
 internal sealed class Triggers : NativeWindow, IDisposable
 {
     private const int HotkeyId = 0x5A17;
+    private const int SnipHotkeyId = 0x5A18;
     private const uint WM_RECONFIGURE = Native.WM_APP + 1;
 
     /// <summary>Hat das letzte Einrichten das Tastenkürzel registrieren können?</summary>
     public static bool HotkeyOk { get; private set; } = true;
+
+    /// <summary>Hat das letzte Einrichten das Kürzel „Ausschnitt übersetzen“ registrieren können?</summary>
+    public static bool SnipHotkeyOk { get; private set; } = true;
+
+    /// <summary>Kürzel „Ausschnitt übersetzen“ gedrückt. Wird im UI-Thread ausgelöst.</summary>
+    public event Action? SnipFired;
 
     /// <summary>Auslöser, Mausposition, Vordergrundfenster beim Auslösen. Wird im UI-Thread ausgelöst.</summary>
     public event Action<TriggerKind, Point, IntPtr>? Fired;
@@ -33,7 +40,7 @@ internal sealed class Triggers : NativeWindow, IDisposable
 
     private readonly SynchronizationContext ui;
     private volatile HookConfig config = new(false, 400, false, ClickButton.Right, ModifierKey.Alt, new());
-    private bool hotkeyActive;
+    private bool hotkeyActive, snipHotkeyActive;
 
     // Hook-Thread
     private readonly Thread hookThread;
@@ -66,17 +73,22 @@ internal sealed class Triggers : NativeWindow, IDisposable
         Native.PostThreadMessage(hookThreadId, WM_RECONFIGURE, IntPtr.Zero, IntPtr.Zero);
 
         if (hotkeyActive) { Native.UnregisterHotKey(Handle, HotkeyId); hotkeyActive = false; }
-        HotkeyOk = true;
-        Keys hotkey = s.HotkeyKeys;
-        if (s.HotkeyEnabled && (hotkey & Keys.KeyCode) != Keys.None)
-        {
-            uint mods = Native.MOD_NOREPEAT;
-            if (hotkey.HasFlag(Keys.Control)) mods |= Native.MOD_CONTROL;
-            if (hotkey.HasFlag(Keys.Alt)) mods |= Native.MOD_ALT;
-            if (hotkey.HasFlag(Keys.Shift)) mods |= Native.MOD_SHIFT;
-            hotkeyActive = Native.RegisterHotKey(Handle, HotkeyId, mods, (uint)(hotkey & Keys.KeyCode));
-            HotkeyOk = hotkeyActive;
-        }
+        if (snipHotkeyActive) { Native.UnregisterHotKey(Handle, SnipHotkeyId); snipHotkeyActive = false; }
+        hotkeyActive = Register(HotkeyId, s.HotkeyEnabled, s.HotkeyKeys);
+        HotkeyOk = !s.HotkeyEnabled || hotkeyActive;
+        snipHotkeyActive = Register(SnipHotkeyId, s.SnipHotkeyEnabled, s.SnipHotkeyKeys);
+        SnipHotkeyOk = !s.SnipHotkeyEnabled || snipHotkeyActive;
+    }
+
+    /// <summary>Tastenkürzel anmelden; false = aus, leer oder schon belegt.</summary>
+    private bool Register(int id, bool enabled, Keys hotkey)
+    {
+        if (!enabled || (hotkey & Keys.KeyCode) == Keys.None) return false;
+        uint mods = Native.MOD_NOREPEAT;
+        if (hotkey.HasFlag(Keys.Control)) mods |= Native.MOD_CONTROL;
+        if (hotkey.HasFlag(Keys.Alt)) mods |= Native.MOD_ALT;
+        if (hotkey.HasFlag(Keys.Shift)) mods |= Native.MOD_SHIFT;
+        return Native.RegisterHotKey(Handle, id, mods, (uint)(hotkey & Keys.KeyCode));
     }
 
     protected override void WndProc(ref Message m)
@@ -85,6 +97,11 @@ internal sealed class Triggers : NativeWindow, IDisposable
         {
             IntPtr window = Native.GetForegroundWindow();
             if (Allowed(window)) Fired?.Invoke(TriggerKind.Hotkey, Cursor.Position, window);
+            return;
+        }
+        if (m.Msg == Native.WM_HOTKEY && (int)m.WParam == SnipHotkeyId)
+        {
+            SnipFired?.Invoke();
             return;
         }
         base.WndProc(ref m);
@@ -224,7 +241,8 @@ internal sealed class Triggers : NativeWindow, IDisposable
         Native.PostThreadMessage(hookThreadId, Native.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
         hookThread.Join(1000);
         if (hotkeyActive) Native.UnregisterHotKey(Handle, HotkeyId);
-        hotkeyActive = false;
+        if (snipHotkeyActive) Native.UnregisterHotKey(Handle, SnipHotkeyId);
+        hotkeyActive = snipHotkeyActive = false;
         DestroyHandle();
     }
 }

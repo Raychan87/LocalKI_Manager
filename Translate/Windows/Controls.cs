@@ -163,3 +163,66 @@ internal sealed class TextFrame : Panel
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }
 }
+
+/// <summary>
+/// Hinweisleiste über dem Inhalt (z. B. „Japanisch ist für Windows-OCR nicht installiert“): vollständiger Text mit gelbem
+/// Rand, ein Knopf für die Abhilfe und ✕ zum Schließen. Die Höhe richtet sich nach dem umbrochenen Text (<see cref="HeightFor"/>).
+/// </summary>
+internal sealed class HintBar : Panel
+{
+    private readonly Label message;
+    private readonly Button close;
+
+    public HintBar()
+    {
+        BackColor = Palette.Surface;
+        DoubleBuffered = true;
+        Visible = false;
+        message = new Label { AutoSize = false, Font = Ui.BaseFont, ForeColor = Palette.Text, BackColor = Color.Transparent, UseMnemonic = false };
+        Action = Ui.NewButton("");
+        close = Ui.NewButton("✕");
+        close.Click += (_, _) => Visible = false;
+        Controls.AddRange(new Control[] { message, Action, close });
+        Resize += (_, _) => Arrange();
+    }
+
+    /// <summary>Knopf für die Abhilfe (z. B. „Spracheinstellungen öffnen“).</summary>
+    public Button Action { get; }
+
+    public void ShowHint(string text, string action)
+    {
+        message.Text = "⚠  " + text;
+        Action.Text = action;
+        Visible = true;
+        Arrange();
+    }
+
+    /// <summary>Höhe bei dieser Breite: so viel, dass der ganze Text umbrochen hineinpasst.</summary>
+    public int HeightFor(int width)
+    {
+        int textHeight = TextRenderer.MeasureText(message.Text, message.Font, new Size(Math.Max(50, TextWidth(width)), int.MaxValue),
+            TextFormatFlags.WordBreak).Height;
+        return Math.Max(Ui.RowHeight(this), textHeight) + 2 * S(10);
+    }
+
+    private int TextWidth(int width) => width - S(16) - S(10) - Ui.ButtonWidth(Action) - S(8) - S(36) - S(10);
+
+    private void Arrange()
+    {
+        int p = S(10), h = Ui.RowHeight(this), cw = S(36), aw = Ui.ButtonWidth(Action);
+        close.SetBounds(Width - p - cw, (Height - h) / 2, cw, h);
+        Action.SetBounds(close.Left - S(8) - aw, (Height - h) / 2, aw, h);
+        message.SetBounds(S(16), p, Math.Max(50, TextWidth(Width)), Height - 2 * p);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        using var pen = new Pen(Palette.Yellow);
+        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        using var brush = new SolidBrush(Palette.Yellow);
+        e.Graphics.FillRectangle(brush, 0, 0, S(4), Height);
+    }
+
+    private int S(int px) => Ui.S(this, px);
+}

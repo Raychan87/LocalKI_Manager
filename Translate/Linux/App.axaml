@@ -75,6 +75,14 @@
       <Setter Property="TextWrapping" Value="Wrap" />
       <Setter Property="FontSize" Value="15" />
     </Style>
+    <!-- Bildflächen im Hauptfenster (Übersetzung im Bild): Rahmen wie die Textfelder -->
+    <Style Selector="Border.image">
+      <Setter Property="Background" Value="{DynamicResource LkSurface}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource LkBorder}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="6" />
+    </Style>
   </Application.Styles>
 
 </Application>

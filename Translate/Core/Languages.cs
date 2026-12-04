@@ -41,6 +41,18 @@ internal static class Languages
     };
 
     public static Language? Source(string code) => Sources.FirstOrDefault(s => s.Code == code);
+    /// <summary>
+    /// Schrift einer Sprache (ISO 639-1): Sprachen mit derselben Schrift kann eine OCR auch ohne eigenes Sprachpaket
+    /// lesen, nur ungenauer (z. B. Englisch mit dem deutschen Paket).
+    /// </summary>
+    public static string Script(string code) => code.Split('-')[0] switch
+    {
+        "ru" or "uk" => "Cyrl",
+        "el" => "Grek", "zh" => "Hani", "ja" => "Jpan", "ko" => "Hang", "ar" => "Arab", "he" => "Hebr", "th" => "Thai",
+        "hi" => "Deva",
+        _ => "Latn",
+    };
+
     public static Language Target(string code) => Targets.FirstOrDefault(s => s.Code == code) ?? German;
 
     /// <summary>
@@ -58,7 +70,9 @@ internal static class Languages
     private static readonly Dictionary<string, HashSet<string>> CommonWords = new()
     {
         ["de"] = Words("der die und in den von zu das mit sich des auf für ist im dem nicht ein eine als auch es an werden aus er hat dass sie nach wird bei einer um am sind noch wie einem über einen so zum war haben nur oder aber vor zur bis mehr durch man ich wir ihr mir mich kann wenn"),
-        ["en"] = Words("the of and to in is that for it as was with be by on not he this are or his from at which but have an they you were her she there been has their we will would what all if can my your about"),
+        ["en"] = Words("the of and to in is that for it as was with be by on not he this are or his from at which but have an they you were her she there been has their we will would what all if can my your about " +
+            // Umgangssprache (Comics, Chats): ohne diese Wörter gewinnt bei „GONNA DIE HERE“ das deutsche „die“
+            "here there today now just get got go going gonna wanna let don won i me us our everyone nowhere yes no oh hey why how who where when"),
         ["fr"] = Words("le la les de des et est un une du en que qui dans pour pas sur au avec ce il elle sont ne se plus par je nous vous mais ou cette aux été être"),
         ["es"] = Words("el la los las de del y en que es un una por con para no se lo como más pero sus le ya este porque esta son entre cuando muy sin sobre también hay"),
         ["it"] = Words("il lo la le gli di del della e che è un una per con non si sono da in al dei come ma più anche ho questo nel alla"),

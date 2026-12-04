@@ -24,5 +24,12 @@ internal static class WindowsSettings
             get => Enum.TryParse(settings.Hotkey, out Keys keys) ? keys : Keys.None;
             set => settings.Hotkey = value.ToString();
         }
+
+        /// <summary>Kürzel „Ausschnitt übersetzen“ als WinForms-Keys (im Kern als Text, z. B. „O, Alt, Control“).</summary>
+        public Keys SnipHotkeyKeys
+        {
+            get => Enum.TryParse(settings.SnipHotkey, out Keys keys) ? keys : Keys.None;
+            set => settings.SnipHotkey = value.ToString();
+        }
     }
 }

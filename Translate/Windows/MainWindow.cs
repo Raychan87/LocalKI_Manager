@@ -4,30 +4,43 @@ namespace Local_KI_Translate;
 /// Hauptfenster: links Eingabe, rechts Übersetzung (live gestreamt). Alle Elemente werden in <see cref="Arrange"/>
 /// pixelgenau gesetzt: gleiche Höhe je Zeile, Tausch-Knopf mittig, Beschriftungen senkrecht zentriert, nichts ragt hinaus.
 /// Schließen versteckt das Fenster nur – das Programm bleibt im Tray.
+/// Bilder (Strg+V oder hineinziehen): Bildmodus – links das Original, rechts das Bild mit der Übersetzung an Stelle des
+/// Textes; „Text anzeigen“ wechselt zu erkanntem Text und Übersetzung als Text. „Leeren“ oder neuer Text beendet den Bildmodus.
 /// </summary>
 internal sealed class MainWindow : Form
 {
     private readonly Settings settings;
     private readonly Translator translator;
+    private readonly TextRecognizer recognizer;
+    private readonly BlockTranslator blockTranslator;
 
     private readonly Label title;
-    private readonly Button settingsButton, swapButton, translateButton, cancelButton, clearButton, copyButton;
+    private readonly Button settingsButton, swapButton, translateButton, cancelButton, clearButton, copyButton, viewButton, saveButton;
     private readonly ComboBox source, target;
     private readonly Label detectedLabel, modelLabel, status, kanjiTitle;
     private readonly TextFrame left, right, kanjiFrame;
+    private readonly ImageView originalView, translatedView;
+    private readonly HintBar hintBar;
     private readonly System.Windows.Forms.Timer typingTimer = new() { Interval = 900 };
 
     private CancellationTokenSource? run;
     private Language? detected;
     private bool filling, skipAuto, kanjiVisible;
 
+    // Bildmodus
+    private Bitmap? originalImage;
+    private List<TextRegion>? blocks;
+    private bool imageMode, imageText;   // imageText: im Bildmodus die Textansicht zeigen
+
     private TextBox Input => left.Box;
     private TextBox Output => right.Box;
 
-    public MainWindow(Settings settings, LlmClient llm, Icon icon, Action openSettings)
+    public MainWindow(Settings settings, LlmClient llm, TextRecognizer recognizer, Icon icon, Action openSettings)
     {
         this.settings = settings;
+        this.recognizer = recognizer;
         translator = new Translator(llm);
+        blockTranslator = new BlockTranslator(llm);
 
         Text = "Local KI Translate";
         Icon = icon;
@@ -57,7 +70,8 @@ internal sealed class MainWindow : Form
         modelLabel = Ui.RowLabel("", Palette.Dimmed, ContentAlignment.MiddleRight);
 
         left = new TextFrame(false);
-        Input.PlaceholderText = "Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)";
+        Input.PlaceholderText = "Text eingeben oder einfügen …  (Strg+Enter übersetzt sofort)\r\n\r\n" +
+                                "Oder ein Bild mit Text: mit Strg+V einfügen oder hineinziehen.";
         right = new TextFrame(true);
         kanjiTitle = Ui.RowLabel("Japanisch (Kanji)", Palette.Dimmed);
         kanjiFrame = new TextFrame(true);
@@ -67,14 +81,20 @@ internal sealed class MainWindow : Form
         cancelButton.Enabled = false;
         clearButton = Ui.NewButton("Leeren");
         copyButton = Ui.NewButton("Kopieren");
+        viewButton = Ui.NewButton("Text anzeigen");
+        saveButton = Ui.NewButton("Bild speichern");
         status = Ui.RowLabel("", Palette.Dimmed);
+        originalView = new ImageView();
+        translatedView = new ImageView();
+        hintBar = new HintBar();
 
         Controls.AddRange(new Control[]
         {
             title, settingsButton, source, detectedLabel, swapButton, target, modelLabel, left, right, kanjiTitle, kanjiFrame,
-            translateButton, cancelButton, clearButton, copyButton, status,
+            originalView, translatedView, translateButton, cancelButton, clearButton, viewButton, copyButton, saveButton, status, hintBar,
         });
         ShowKanji(false);
+        UpdateMode();
 
         // ---------- Ereignisse
         settingsButton.Click += (_, _) => openSettings();
@@ -100,18 +120,61 @@ internal sealed class MainWindow : Form
         swapButton.Click += (_, _) => Swap();
         translateButton.Click += (_, _) => Start();
         cancelButton.Click += (_, _) => { run?.Cancel(); RunFinished(); SetStatus("Abgebrochen.", Palette.Dimmed); };
-        clearButton.Click += (_, _) => { run?.Cancel(); Input.Clear(); Input.Focus(); };
+        clearButton.Click += (_, _) => { run?.Cancel(); ExitImageMode(); Input.Clear(); Input.Focus(); };
         copyButton.Click += (_, _) =>
         {
-            if (Output.TextLength == 0) return;
-            try { Clipboard.SetText(Output.Text); SetStatus("Übersetzung kopiert.", Palette.Green); } catch { }
+            try
+            {
+                if (imageMode && !imageText && translatedView.Image != null)
+                {
+                    Clipboard.SetImage(translatedView.Image);
+                    SetStatus("Bild kopiert.", Palette.Green);
+                }
+                else if (Output.TextLength > 0)
+                {
+                    Clipboard.SetText(Output.Text);
+                    SetStatus("Übersetzung kopiert.", Palette.Green);
+                }
+            }
+            catch { SetStatus("Kopieren hat nicht geklappt.", Palette.Red); }
         };
+        viewButton.Click += (_, _) => { imageText = !imageText; UpdateMode(); };
+        hintBar.VisibleChanged += (_, _) => Arrange();
+        hintBar.Action.Click += (_, _) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:regionlanguage") { UseShellExecute = true }); }
+            catch { SetStatus("Windows-Einstellungen ließen sich nicht öffnen.", Palette.Red); }
+        };
+        saveButton.Click += (_, _) => SaveImage();
         typingTimer.Tick += (_, _) => Start();
         KeyDown += (_, e) =>
         {
             if (e.Control && e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Start(); }
             else if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; Close(); }
+            else if ((e.Control && !e.Alt && e.KeyCode == Keys.V) || (e.Shift && e.KeyCode == Keys.Insert))
+            {
+                // Bild in der Zwischenablage (und kein Text): Text darin erkennen statt einzufügen
+                if (ClipboardImage() is byte[] png) { e.SuppressKeyPress = true; TranslateImage(png); }
+                else if (imageMode)
+                {
+                    // Text einfügen beendet den Bildmodus
+                    e.SuppressKeyPress = true;
+                    string text = "";
+                    try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
+                    if (text.Length > 0) TranslateText(text);
+                }
+            }
         };
+        foreach (Control c in new Control[] { this, left, Input, right, Output, originalView, translatedView })
+        {
+            c.AllowDrop = true;
+            c.DragEnter += (_, e) => e.Effect = Images.HasImage(e.Data) ? DragDropEffects.Copy : DragDropEffects.None;
+            c.DragDrop += (_, e) =>
+            {
+                if (Images.FromData(e.Data) is byte[] png) BeginInvoke(() => TranslateImage(png));   // Quelle (z. B. Explorer) nicht warten lassen
+                else SetStatus("Bild lässt sich nicht lesen (unterstützt: PNG, JPG, BMP, GIF, TIFF).", Palette.Yellow);
+            };
+        }
         ResizeEnd += (_, _) =>
         {
             if (WindowState != FormWindowState.Normal) return;
@@ -162,19 +225,34 @@ internal sealed class MainWindow : Form
         // Knopfzeile unten
         int yBottom = height - r - h;
         int x = r;
-        foreach (Button b in new[] { translateButton, cancelButton, clearButton })
+        foreach (Button b in imageMode ? new[] { translateButton, cancelButton, clearButton, viewButton } : new[] { translateButton, cancelButton, clearButton })
         {
             b.SetBounds(x, yBottom, Ui.ButtonWidth(b), h);
             x = b.Right + g;
         }
-        int kw = Ui.ButtonWidth(copyButton);
-        copyButton.SetBounds(w - r - kw, yBottom, kw, h);
-        status.SetBounds(rightStart, yBottom, Math.Max(0, copyButton.Left - g - rightStart), h);
+        int xr = w - r;
+        foreach (Button b in imageMode ? new[] { copyButton, saveButton } : new[] { copyButton })
+        {
+            int bw = Ui.ButtonWidth(b);
+            b.SetBounds(xr - bw, yBottom, bw, h);
+            xr = b.Left - g;
+        }
+        status.SetBounds(rightStart, yBottom, Math.Max(0, xr - rightStart), h);
+
+        // Hinweisleiste (fehlende Erkennungssprache) über Textfeldern bzw. Bildern
+        int y2 = y1 + h + S(10);
+        if (hintBar.Visible)
+        {
+            int hh = hintBar.HeightFor(w - 2 * r);
+            hintBar.SetBounds(r, y2, w - 2 * r, hh);
+            y2 += hh + S(8);
+        }
 
         // Textfelder
-        int y2 = y1 + h + S(10);
         int fh = Math.Max(S(60), yBottom - S(10) - y2);
         left.SetBounds(r, y2, leftEnd - r, fh);
+        originalView.SetBounds(r, y2, leftEnd - r, fh);
+        translatedView.SetBounds(rightStart, y2, w - r - rightStart, fh);
         if (kanjiVisible)
         {
             int kh = Math.Min(S(110), fh / 3), th = S(24);
@@ -210,15 +288,198 @@ internal sealed class MainWindow : Form
     /// <summary>Text übernehmen und sofort übersetzen (Tray: „Zwischenablage übersetzen“).</summary>
     public void TranslateText(string text)
     {
+        ExitImageMode();
         skipAuto = true;
         Input.Text = NormalizeLineBreaks(text);
         Start();
+    }
+
+    /// <summary>Bildmodus: Text im Bild (PNG) samt Lage erkennen und die Übersetzung ins Bild schreiben.</summary>
+    public async void TranslateImage(byte[] png)
+    {
+        Bitmap image;
+        try
+        {
+            using var ms = new MemoryStream(png);
+            using var loaded = Image.FromStream(ms);
+            image = new Bitmap(loaded);
+        }
+        catch { SetStatus("Bild lässt sich nicht lesen.", Palette.Yellow); return; }
+
+        run?.Cancel();
+        typingTimer.Stop();
+        if (Input.TextLength > 0) { skipAuto = true; Input.Clear(); }
+        Output.Clear();
+        kanjiFrame.Box.Clear();
+        originalImage?.Dispose();
+        originalImage = image;
+        blocks = null;
+        hintBar.Visible = false;
+        originalView.Image = new Bitmap(image);
+        translatedView.Image = new Bitmap(image);
+        imageMode = true;
+        imageText = false;
+        UpdateMode();
+
+        var cts = new CancellationTokenSource();
+        run = cts;
+        bool active() => ReferenceEquals(run, cts) && !cts.IsCancellationRequested;
+        translateButton.Enabled = false;
+        cancelButton.Enabled = true;
+        SetStatus("Erkenne Text …", Palette.Dimmed);
+        try
+        {
+            List<TextRegion> found = await recognizer.RecognizeBlocksAsync(png, settings.ImageOcr, settings,
+                m => { if (active()) SetStatus(m, Palette.Dimmed); }, cts.Token);
+            if (!active()) return;
+            if (recognizer.Hint is OcrHint hint) hintBar.ShowHint(hint.Message, "Spracheinstellungen öffnen");
+            if (found.Count == 0)
+            {
+                RunFinished();
+                Output.Text = recognizer.NothingFound(settings.ImageOcr);
+                SetStatus("Kein Text erkannt.", Palette.Yellow);
+                return;
+            }
+            blocks = found;
+            skipAuto = true;
+            Input.Text = NormalizeLineBreaks(TextRegions.Join(found));   // erkannter Text für die Textansicht (und die Spracherkennung)
+            StartImage();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!ReferenceEquals(run, cts)) return;
+            RunFinished();
+            Output.Text = TextRecognizer.Describe(ex);
+            SetStatus("Texterkennung fehlgeschlagen.", Palette.Red);
+            imageText = true;   // Meldung sichtbar machen
+            UpdateMode();
+        }
+    }
+
+    /// <summary>Erkannte Textblöcke übersetzen; das Bild rechts wird nach jedem Block neu gezeichnet.</summary>
+    private async void StartImage()
+    {
+        if (blocks == null || originalImage == null) return;
+        typingTimer.Stop();
+        run?.Cancel();
+        var cts = new CancellationTokenSource();
+        run = cts;
+        bool active() => ReferenceEquals(run, cts) && !cts.IsCancellationRequested;
+        List<TextRegion> list = blocks;
+        Bitmap original = originalImage;
+
+        Language? src = CurrentSource();
+        Language chosen = target.SelectedItem as Language ?? Languages.German;
+        Language effective = Languages.EffectiveTarget(src, chosen, Languages.Target(settings.PrimaryLanguage), Languages.Target(settings.SecondaryLanguage));
+        string prefix = effective != chosen ? $"Schon {src!.Name} → {effective.Display}. " : "";
+        Output.Clear();
+        translatedView.Image = new Bitmap(original);
+        translateButton.Enabled = false;
+        cancelButton.Enabled = true;
+        SetStatus(prefix + "Übersetze …", Palette.Dimmed);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        foreach (TextRegion b in list) b.State = RegionState.Pending;
+        ShowFrames(original, list);
+        void Show()
+        {
+            translatedView.Image = ImageRenderer.Render(original, list);
+            ShowFrames(original, list);
+            Output.Text = NormalizeLineBreaks(TextRegions.JoinTranslations(list));
+        }
+        try
+        {
+            await blockTranslator.TranslateAsync(list, src, effective, settings,
+                _ => { if (active()) Show(); },
+                m => { if (active()) SetStatus(prefix + m, Palette.Dimmed); },
+                cts.Token);
+            if (!active()) return;
+            Show();
+            string done = prefix + $"Fertig in {clock.Elapsed.TotalSeconds:0.0} s · {TextRegions.Summary(list)}";
+            SetStatus(done, hintBar.Visible || list.Any(b => b.State == RegionState.Failed) ? Palette.Yellow : Palette.Dimmed);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(run, cts)) SetStatus("Fehler: " + Errors.Describe(ex), Palette.Red);
+        }
+        finally
+        {
+            if (ReferenceEquals(run, cts)) RunFinished();
+        }
+    }
+
+    /// <summary>Links das Original – mit Rahmen um die gefundenen Textstellen, wenn eingeschaltet (Einstellungen → Texterkennung).</summary>
+    private void ShowFrames(Bitmap original, IReadOnlyList<TextRegion> list)
+    {
+        if (!ReferenceEquals(original, originalImage)) return;
+        originalView.Image = settings.ShowRegionFrames ? ImageRenderer.Frames(original, list) : new Bitmap(original);
+    }
+
+    /// <summary>Zurück zur normalen Textansicht (Bild verwerfen).</summary>
+    private void ExitImageMode()
+    {
+        if (!imageMode) return;
+        imageMode = imageText = false;
+        blocks = null;
+        originalView.Image = null;
+        translatedView.Image = null;
+        originalImage?.Dispose();
+        originalImage = null;
+        hintBar.Visible = false;
+        UpdateMode();
+    }
+
+    /// <summary>Sichtbarkeit nach Modus: Textfelder oder Bilder, Knöpfe des Bildmodus.</summary>
+    private void UpdateMode()
+    {
+        bool images = imageMode && !imageText;
+        left.Visible = right.Visible = !images;
+        originalView.Visible = translatedView.Visible = images;
+        viewButton.Visible = saveButton.Visible = imageMode;
+        viewButton.Text = imageText ? "Bild anzeigen" : "Text anzeigen";
+        swapButton.Enabled = !imageMode;
+        Input.ReadOnly = imageMode;
+        Input.BackColor = Palette.Surface;   // ReadOnly würde sonst den grauen Systemhintergrund nehmen
+        if (imageMode) ShowKanji(false);
+        Arrange();
+    }
+
+    private void SaveImage()
+    {
+        if (translatedView.Image is not Image image) return;
+        using var dialog = new SaveFileDialog
+        {
+            Filter = "PNG-Bild (*.png)|*.png", FileName = "Übersetzung.png", Title = "Übersetztes Bild speichern",
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            image.Save(dialog.FileName, System.Drawing.Imaging.ImageFormat.Png);
+            SetStatus("Bild gespeichert.", Palette.Green);
+        }
+        catch (Exception ex) { SetStatus("Speichern hat nicht geklappt: " + ex.Message, Palette.Red); }
+    }
+
+    /// <summary>Bild aus der Zwischenablage, wenn sie keinen Text enthält (Text hat Vorrang, z. B. bei Excel-Zellen).</summary>
+    public static byte[]? ClipboardImage()
+    {
+        try
+        {
+            if (Clipboard.ContainsText()) return null;
+            if (Images.FromData(Clipboard.GetDataObject()) is byte[] png) return png;
+            if (!Clipboard.ContainsImage()) return null;
+            using Image? image = Clipboard.GetImage();   // letzter Versuch (andere Bildformate der Zwischenablage)
+            return image == null ? null : Images.ToPng(image);
+        }
+        catch { return null; }
     }
 
     /// <summary>Fertige Übersetzung aus dem Popup übernehmen, ohne neu zu übersetzen.</summary>
     public void ApplyResult(string original, string translation, string kanji)
     {
         run?.Cancel();
+        ExitImageMode();
         RunFinished();
         skipAuto = true;
         Input.Text = NormalizeLineBreaks(original);
@@ -261,6 +522,7 @@ internal sealed class MainWindow : Form
 
     private async void Start()
     {
+        if (imageMode) { StartImage(); return; }
         typingTimer.Stop();
         skipAuto = false;
         run?.Cancel();

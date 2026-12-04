@@ -68,6 +68,21 @@ internal sealed class Settings
     /// <summary>Harte Zeilenumbrüche (z. B. aus PDF-Viewern) innerhalb von Absätzen zusammenfügen.</summary>
     public bool JoinLines { get; set; } = true;
 
+    // Texterkennung (OCR): Bildschirmausschnitt (nur Windows) und Bilder im Hauptfenster
+    public bool SnipHotkeyEnabled { get; set; } = true;
+    /// <summary>Kürzel „Ausschnitt übersetzen“, Format wie <see cref="Hotkey"/>.</summary>
+    public string SnipHotkey { get; set; } = "O, Alt, Control";   // Strg+Alt+O
+    /// <summary>Verfahren für den Ausschnitt (Ergebnis als Text im Popup).</summary>
+    public OcrMethod SnipOcr { get; set; } = OcrMethod.System;
+    /// <summary>Verfahren für Bilder im Hauptfenster (Übersetzung im Bild, braucht die Lage des Textes).</summary>
+    public OcrMethod ImageOcr { get; set; } = OcrMethod.System;
+    /// <summary>Bildfähiges Modell für <see cref="OcrMethod.SystemAndModel"/> und <see cref="OcrMethod.Model"/>; leer = das erste bildfähige der Liste.</summary>
+    public string OcrModel { get; set; } = "";
+    /// <summary>Sprache der System-Texterkennung (Windows: z. B. „de-DE“, Tesseract: z. B. „jpn“); leer = automatisch.</summary>
+    public string OcrLanguage { get; set; } = "";
+    /// <summary>Gefundene Textstellen im Original umranden (grün übersetzt, grau unverändert, rot fehlgeschlagen).</summary>
+    public bool ShowRegionFrames { get; set; } = true;
+
     // Allgemein
     public bool TranslateWhileTyping { get; set; } = true;
     public bool TrayHintShown { get; set; }

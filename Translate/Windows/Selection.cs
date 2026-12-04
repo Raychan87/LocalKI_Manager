@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace Local_KI_Translate;
 
 /// <summary>
@@ -128,33 +126,5 @@ internal static class Selection
             }
             catch { await Task.Delay(50); }
         }
-    }
-
-    // ---------------------------------------------------------------- Text aufbereiten
-
-    private static readonly Regex Hyphenation = new(@"(\p{Ll})-\n(\p{Ll})", RegexOptions.Compiled);
-
-    /// <summary>
-    /// Harte Zeilenumbrüche innerhalb von Absätzen (typisch beim Kopieren aus PDFs) zu Leerzeichen machen.
-    /// Leerzeilen bleiben Absätze; Zeilen nach Satzende und Aufzählungen bleiben eigene Zeilen; „Wort-\nende“ → „Wortende“.
-    /// </summary>
-    public static string JoinLines(string text)
-    {
-        text = text.Replace("\r\n", "\n").Replace('\r', '\n');
-        text = Hyphenation.Replace(text, "$1$2");
-        string[] lines = text.Split('\n');
-        var result = new System.Text.StringBuilder();
-        for (int i = 0; i < lines.Length; i++)
-        {
-            string line = lines[i].TrimEnd();
-            result.Append(line);
-            if (i == lines.Length - 1) break;
-            string next = lines[i + 1].TrimStart();
-            bool paragraph = line.Length == 0 || next.Length == 0;
-            bool sentenceEnd = line.Length > 0 && ".!?:;。！？：".Contains(line[^1]);
-            bool listItem = Regex.IsMatch(next, @"^([-•*–·▪]|\d+[.)]\s)");
-            result.Append(paragraph || sentenceEnd || listItem ? "\n" : " ");
-        }
-        return result.ToString().Trim();
     }
 }

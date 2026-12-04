@@ -2,12 +2,15 @@ namespace Local_KI_Translate;
 
 /// <summary>
 /// Kleines Übersetzungsfenster am Mauszeiger: erkannte Sprache → Zielsprache (Auswahl wird gespeichert), Übersetzung
-/// live, Knöpfe Kopieren / Ersetzen / Im Fenster öffnen. Schließt mit Esc oder Klick daneben.
+/// live, Knöpfe Kopieren / Ersetzen / Im Fenster öffnen. Bleibt offen, bis es mit ✕ oder Esc geschlossen wird (auch wenn
+/// man woanders weiterarbeitet); verschieben durch Ziehen am freien Rand.
+/// Für einen Bildschirmausschnitt erkennt es zuerst den Text im Bild (dann ohne „Ersetzen“).
 /// </summary>
 internal sealed class Popup : Form
 {
     private readonly Settings settings;
     private readonly Translator translator;
+    private readonly TextRecognizer recognizer;
     private readonly Action<string, string, string> openInWindow;
 
     private readonly Label sourceLabel, status;
@@ -19,11 +22,12 @@ internal sealed class Popup : Form
     private CancellationTokenSource? run;
     private string original = "";
     private IntPtr sourceWindow;
-    private bool kanjiVisible, filling, busy;
+    private bool kanjiVisible, filling, canReplace = true;
 
-    public Popup(Settings settings, LlmClient llm, Action<string, string, string> openInWindow)
+    public Popup(Settings settings, LlmClient llm, TextRecognizer recognizer, Action<string, string, string> openInWindow)
     {
         this.settings = settings;
+        this.recognizer = recognizer;
         this.openInWindow = openInWindow;
         translator = new Translator(llm);
 
@@ -58,8 +62,8 @@ internal sealed class Popup : Form
         copyButton.Click += (_, _) =>
         {
             if (output.Box.TextLength == 0) return;
-            try { Clipboard.SetText(output.Box.Text); } catch { }
-            HidePopup();
+            try { Clipboard.SetText(output.Box.Text); SetStatus("Kopiert.", Palette.Green); }
+            catch { SetStatus("Kopieren hat nicht geklappt.", Palette.Red); }
         };
         replaceButton.Click += async (_, _) => await ReplaceAsync();
         openButton.Click += (_, _) =>
@@ -79,8 +83,6 @@ internal sealed class Popup : Form
             if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; HidePopup(); }
             else if (e.Control && e.KeyCode == Keys.C && !output.Box.Focused && !kanji.Box.Focused) { e.SuppressKeyPress = true; copyButton.PerformClick(); }
         };
-        // Klick daneben schließt (nicht während „Ersetzen“ das Ursprungsfenster aktiviert)
-        Deactivate += (_, _) => { if (!busy && !target.DroppedDown) HidePopup(); };
     }
 
     protected override CreateParams CreateParams
@@ -91,6 +93,14 @@ internal sealed class Popup : Form
             cp.ClassStyle |= 0x20000;   // CS_DROPSHADOW
             return cp;
         }
+    }
+
+    /// <summary>Freie Flächen des Fensters wirken wie eine Titelleiste: daran lässt sich das Popup verschieben.</summary>
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCHITTEST = 0x84, HTCLIENT = 1, HTCAPTION = 2;
+        base.WndProc(ref m);
+        if (m.Msg == WM_NCHITTEST && (int)m.Result == HTCLIENT) m.Result = HTCAPTION;
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -113,20 +123,67 @@ internal sealed class Popup : Form
     {
         original = text;
         sourceWindow = source;
+        Open(new Rectangle(point, Size.Empty), S(12), S(18), canReplaceText: true);
+        Start();
+    }
+
+    /// <summary>Popup unter dem Bildschirmausschnitt zeigen, den Text im Bild (PNG) erkennen und übersetzen.</summary>
+    public async void ShowImageAt(Rectangle area, byte[] png)
+    {
+        run?.Cancel();
+        original = "";
+        sourceWindow = IntPtr.Zero;
+        output.Box.Clear();
+        kanji.Box.Clear();
+        ShowKanji(false);
+        sourceLabel.Text = "Text im Bild  →";
+        Open(area, 0, S(8), canReplaceText: false);
+
+        var cts = new CancellationTokenSource();
+        run = cts;
+        bool active() => ReferenceEquals(run, cts) && !cts.IsCancellationRequested;
+        SetStatus("Erkenne Text …", Palette.Dimmed);
+        try
+        {
+            string text = await recognizer.RecognizeTextAsync(png, settings.SnipOcr, settings, m => { if (active()) SetStatus(m, Palette.Dimmed); }, cts.Token);
+            if (!active()) return;
+            if (text.Trim().Length == 0)
+            {
+                output.Box.Text = recognizer.NothingFound(settings.SnipOcr);
+                SetStatus("", Palette.Dimmed);
+                return;
+            }
+            original = text;
+            Start();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (!ReferenceEquals(run, cts)) return;
+            output.Box.Text = TextRecognizer.Describe(ex);
+            SetStatus("Texterkennung fehlgeschlagen.", Palette.Red);
+        }
+    }
+
+    /// <summary>Zielsprache setzen, unter (sonst über) dem Bereich platzieren und anzeigen.</summary>
+    private void Open(Rectangle anchor, int dx, int dy, bool canReplaceText)
+    {
+        canReplace = canReplaceText;
+        replaceButton.Visible = canReplaceText;
         filling = true;
         target.SelectedItem = Languages.Target(settings.TargetLanguage);
         filling = false;
 
         Size = new Size(S(500), S(300));
-        Rectangle area = Screen.FromPoint(point).WorkingArea;
-        int x = Math.Clamp(point.X + S(12), area.Left + S(8), area.Right - Width - S(8));
-        int y = point.Y + S(18);
-        if (y + Height > area.Bottom - S(8)) y = Math.Max(area.Top + S(8), point.Y - Height - S(12));
+        Rectangle work = Screen.FromRectangle(anchor).WorkingArea;
+        int x = Math.Clamp(anchor.Left + dx, work.Left + S(8), Math.Max(work.Left + S(8), work.Right - Width - S(8)));
+        int y = anchor.Bottom + dy;
+        if (y + Height > work.Bottom - S(8)) y = anchor.Top - Height - dy;
+        if (y < work.Top + S(8)) y = Math.Max(work.Top + S(8), work.Bottom - Height - S(8));   // passt weder darunter noch darüber
         Location = new Point(x, y);
         Show();
         Activate();
         Native.SetForegroundWindow(Handle);
-        Start();
     }
 
     /// <summary>Kurze Meldung im Popup (z. B. „Kein markierter Text gefunden“).</summary>
@@ -165,7 +222,7 @@ internal sealed class Popup : Form
         target.SetBounds(sourceLabel.Right + g, r, tw, h);
 
         int yBottom = height - r - h, x = r;
-        foreach (Button b in new[] { copyButton, replaceButton, openButton })
+        foreach (Button b in canReplace ? new[] { copyButton, replaceButton, openButton } : new[] { copyButton, openButton })
         {
             b.SetBounds(x, yBottom, Ui.ButtonWidth(b), h);
             x = b.Right + g;
@@ -227,10 +284,8 @@ internal sealed class Popup : Form
         string text = output.Box.Text;
         if (text.Length == 0 || sourceWindow == IntPtr.Zero) return;
         run?.Cancel();
-        busy = true;
         Hide();
         bool ok = await Selection.PasteAsync(sourceWindow, text);
-        busy = false;
         if (!ok)
         {
             Show();

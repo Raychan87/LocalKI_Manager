@@ -8,6 +8,7 @@ internal sealed class TrayApp : ApplicationContext
 {
     private readonly Settings settings = Settings.Load();
     private readonly LlmClient llm = new();
+    private readonly TextRecognizer recognizer;
     private readonly Icon icon;
     private readonly MainWindow window;
     private readonly Popup popup;
@@ -15,7 +16,7 @@ internal sealed class TrayApp : ApplicationContext
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
     private SettingsWindow? settingsWindow;
-    private bool exiting, fetchingText;
+    private bool exiting, fetchingText, snipping;
 
     public TrayApp(bool trayOnly)
     {
@@ -23,8 +24,9 @@ internal sealed class TrayApp : ApplicationContext
         Autostart.UpdatePath();
         icon = Icons.App();
         Palette.Use(settings.Theme);   // vor dem Anlegen der Fenster: sie übernehmen die Farben beim Erstellen
+        recognizer = new TextRecognizer(new WindowsOcr(), new WindowsImageTools(), llm);
 
-        window = new MainWindow(settings, llm, icon, OpenSettings);
+        window = new MainWindow(settings, llm, recognizer, icon, OpenSettings);
         _ = window.Handle;   // Handle sofort anlegen: ShowFromOutside marshalt darüber in den UI-Thread
         window.FormClosing += (_, e) =>
         {
@@ -39,7 +41,7 @@ internal sealed class TrayApp : ApplicationContext
             }
         };
 
-        popup = new Popup(settings, llm, (original, translation, kanji) =>
+        popup = new Popup(settings, llm, recognizer, (original, translation, kanji) =>
         {
             window.ShowAndFocus();
             window.ApplyResult(original, translation, kanji);
@@ -48,6 +50,7 @@ internal sealed class TrayApp : ApplicationContext
         menu = new ContextMenuStrip { Renderer = new MenuRenderer(), ShowImageMargin = false };
         menu.Items.Add(MenuItem("Öffnen", () => window.ShowAndFocus()));
         menu.Items.Add(MenuItem("Zwischenablage übersetzen", TranslateClipboard));
+        menu.Items.Add(MenuItem("Ausschnitt übersetzen", () => _ = SnipAsync(fromMenu: true)));
         menu.Items.Add(MenuItem("Einstellungen …", OpenSettings));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(MenuItem("Beenden", Exit));
@@ -56,6 +59,7 @@ internal sealed class TrayApp : ApplicationContext
 
         triggers = new Triggers();
         triggers.Fired += async (kind, point, source) => await OnTriggeredAsync(kind, point, source);
+        triggers.SnipFired += () => _ = SnipAsync(fromMenu: false);
         triggers.Configure(settings);
         settings.Changed += () =>
         {
@@ -112,8 +116,26 @@ internal sealed class TrayApp : ApplicationContext
             popup.ShowMessage(point, result.Hint ?? "Kein markierter Text gefunden.");
             return;
         }
-        string text = settings.JoinLines ? Selection.JoinLines(result.Text) : result.Text.Trim();
+        string text = settings.JoinLines ? TextLines.Join(result.Text) : result.Text.Trim();
         popup.ShowAt(point, text, source);
+    }
+
+    /// <summary>Bildschirmausschnitt wählen; der Text darin wird im Popup am Ausschnitt erkannt und übersetzt.</summary>
+    private async Task SnipAsync(bool fromMenu)
+    {
+        if (snipping) return;
+        snipping = true;
+        try
+        {
+            popup.Hide();
+            if (fromMenu) await Task.Delay(250);   // Tray-Menü erst ausblenden lassen, sonst ist es mit im Bild
+            (Bitmap Image, Rectangle Area)? result = await SnipOverlay.SelectAsync();
+            if (result is not (Bitmap image, Rectangle area)) return;
+            byte[] png;
+            using (image) png = Images.ToPng(image);
+            popup.ShowImageAt(area, png);
+        }
+        finally { snipping = false; }
     }
 
     // ================================================================ Fenster
@@ -126,7 +148,7 @@ internal sealed class TrayApp : ApplicationContext
             settingsWindow.Activate();
             return;
         }
-        settingsWindow = new SettingsWindow(settings, llm, icon);
+        settingsWindow = new SettingsWindow(settings, llm, recognizer.System, icon);
         settingsWindow.FormClosed += (_, _) => settingsWindow = null;
         settingsWindow.Show();
     }
@@ -135,8 +157,10 @@ internal sealed class TrayApp : ApplicationContext
     {
         string text = "";
         try { if (Clipboard.ContainsText()) text = Clipboard.GetText(); } catch { }
+        byte[]? png = text.Length == 0 ? MainWindow.ClipboardImage() : null;
         window.ShowAndFocus();
         if (text.Trim().Length > 0) window.TranslateText(text);
+        else if (png != null) window.TranslateImage(png);
     }
 
     private void Exit()

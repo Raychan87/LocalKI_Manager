@@ -7,10 +7,14 @@ namespace Local_KI_Translate;
 /// </summary>
 internal sealed class SettingsWindow : Form
 {
-    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Markierter Text", "Allgemein" };
+    private static readonly string[] TabNames = { "Verbindung", "Modell & Sprachen", "Markierter Text", "Texterkennung", "Allgemein" };
+
+    /// <summary>Erster Eintrag der Bildmodell-Auswahl: kein festes Modell.</summary>
+    private const string AutoVisionModel = "Automatisch (erstes bildfähiges Modell)";
 
     private readonly Settings settings;
     private readonly LlmClient llm;
+    private readonly ISystemOcr systemOcr;
     private TableLayoutPanel table = null!;   // Tabelle der Seite, die gerade aufgebaut wird
     private readonly List<TableLayoutPanel> tables = new();
     private readonly List<Panel> pages = new();
@@ -22,17 +26,18 @@ internal sealed class SettingsWindow : Form
 
     private readonly TextBox server, key;
     private readonly NumericUpDown port, ccTime;
-    private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme;
-    private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey;
-    private readonly HotkeyBox hotkey;
+    private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme, snipMethod, imageMethod, ocrLanguage, ocrModel;
+    private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey, snipEnabled, showFrames;
+    private readonly HotkeyBox hotkey, snipHotkey;
     private readonly TextBox exclusions;
     private readonly Label connection, formatHint, status;
     private readonly Button saveButton, closeButton;
 
-    public SettingsWindow(Settings settings, LlmClient llm, Icon icon)
+    public SettingsWindow(Settings settings, LlmClient llm, ISystemOcr systemOcr, Icon icon)
     {
         this.settings = settings;
         this.llm = llm;
+        this.systemOcr = systemOcr;
         Text = "Local KI Translate – Einstellungen";
         Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
@@ -42,8 +47,8 @@ internal sealed class SettingsWindow : Form
         Font = Ui.BaseFont;
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
-        MinimumSize = new Size(S(600), S(420));
-        Size = new Size(S(700), S(560));
+        MinimumSize = new Size(S(680), S(420));
+        Size = new Size(S(760), S(560));
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
 
         // Steuerelemente
@@ -72,12 +77,23 @@ internal sealed class SettingsWindow : Form
         clickModifier = Ui.NewCombo("Alt", "Strg", "Umschalt");
         clickButton = Ui.NewCombo("Rechtsklick", "Mittelklick");
         theme = Ui.NewCombo("Wie System", "Hell", "Dunkel");   // Reihenfolge wie AppTheme
+        snipEnabled = Ui.NewCheckBox("Tastenkürzel");
+        snipHotkey = new HotkeyBox();
+        // Reihenfolge wie OcrMethod
+        snipMethod = Ui.NewCombo(systemOcr.Name + " (schnell, offline)", systemOcr.Name + " findet, Bildmodell liest", "Bildmodell liest das ganze Bild");
+        imageMethod = Ui.NewCombo(systemOcr.Name + " (schnell, offline)", systemOcr.Name + " findet, Bildmodell liest", "Bildmodell liefert Text und Lage (Versuch)");
+        ocrLanguage = Ui.NewCombo();
+        ocrLanguage.Items.Add(new OcrLanguage("", "Automatisch (beste installierte Sprache)"));
+        ocrLanguage.Items.AddRange(systemOcr.Languages.Cast<object>().ToArray());
+        ocrModel = Ui.NewCombo();
+        ocrModel.DropDownStyle = ComboBoxStyle.DropDown;
         exclusions = Ui.NewInput("z. B. game.exe, photoshop.exe");
+        showFrames = Ui.NewCheckBox("Gefundene Textstellen im Original umranden");
         joinLines = Ui.NewCheckBox("Zeilenumbrüche aus PDFs zu Absätzen zusammenfügen");
         translateWhileTyping = Ui.NewCheckBox("Im Fenster beim Tippen automatisch übersetzen");
         autostart = Ui.NewCheckBox("Mit Windows starten (nur im Tray)");
 
-        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme })
+        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, snipHotkey, snipMethod, imageMethod, ocrLanguage, ocrModel })
             c.Margin = new Padding(0, S(3), S(8), S(3));
         server.Width = S(220);
         port.Width = S(90);
@@ -90,6 +106,10 @@ internal sealed class SettingsWindow : Form
         clickModifier.Width = S(120);
         clickButton.Width = S(150);
         theme.Width = S(200);
+        snipHotkey.Width = S(240);
+        snipMethod.Width = imageMethod.Width = S(330);
+        ocrLanguage.Width = S(300);
+        ocrModel.Width = S(330);
         exclusions.Width = S(380);
         foreach (Button b in new[] { testButton, reloadButton })
         {
@@ -132,6 +152,27 @@ internal sealed class SettingsWindow : Form
         Hint("Programme, in denen kein Auslöser greift (exe-Namen, mit Komma getrennt). " +
              "Aus Programmen, die als Administrator laufen, kann Windows keinen Text holen.");
 
+        NewPage();   // Texterkennung
+        Section("Ausschnitt");
+        Hint("Bildschirmausschnitt aufziehen (Tastenkürzel oder Tray → „Ausschnitt übersetzen“) – die Übersetzung erscheint " +
+             "als Text im Popup am Ausschnitt.");
+        Field(snipEnabled, snipHotkey, Caption("(hineinklicken, Kürzel drücken)"));
+        Field("Erkennung", snipMethod);
+
+        Section("Bild im Hauptfenster");
+        Hint("Bild im Fenster mit Strg+V einfügen oder hineinziehen – die Übersetzung erscheint im Bild an Stelle des Textes.");
+        Field("Erkennung", imageMethod);
+        Field("", showFrames);
+        Hint("Im linken Bild: grün = übersetzt, grau = unverändert gelassen (Lautmalerei, nur Zahlen, schon in der Zielsprache), " +
+             "rot = Übersetzung fehlgeschlagen. Was nicht umrandet ist, wurde nicht gefunden.");
+
+        Section("Für beide");
+        Field("Sprache", ocrLanguage, Caption("(für " + systemOcr.Name + ")"));
+        Hint(systemOcr.LanguageHint);
+        Field("Bildmodell", ocrModel, Caption("(für Verfahren mit Bildmodell)"));
+        Hint("Bildfähige Modelle tragen im Manager (config.yaml) „metadata: vision: true“ und brauchen eine mmproj-Datei. " +
+             "Langsamer als " + systemOcr.Name + ", liest aber auch schwierige Schrift und Sprachen ohne Sprachpaket.");
+
         NewPage();   // Allgemein
         Field("", translateWhileTyping);
         Field("", autostart);
@@ -147,7 +188,8 @@ internal sealed class SettingsWindow : Form
         };
         for (int i = 0; i < TabNames.Length; i++)
         {
-            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / TabNames.Length));
+            // Breite je Reiter nach Textlänge, damit auch „Modell & Sprachen“ ganz hineinpasst
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, TextRenderer.MeasureText(TabNames[i], Ui.BaseFont).Width + S(36)));
             var b = Ui.NewButton(TabNames[i]);
             b.Dock = DockStyle.Fill;
             b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == TabNames.Length - 1 ? 0 : S(3), 0);
@@ -177,12 +219,12 @@ internal sealed class SettingsWindow : Form
         reloadButton.Click += async (_, _) => await TestConnectionAsync();
         model.TextChanged += (_, _) => UpdateFormatHint();
         format.SelectedIndexChanged += (_, _) => UpdateFormatHint();
-        foreach (CheckBox c in new[] { ccEnabled, hotkeyEnabled, clickEnabled }) c.CheckedChanged += (_, _) => UpdateEnabled();
+        foreach (CheckBox c in new[] { ccEnabled, hotkeyEnabled, clickEnabled, snipEnabled }) c.CheckedChanged += (_, _) => UpdateEnabled();
         saveButton.Click += (_, _) => Apply();
         closeButton.Click += (_, _) => Close();
         KeyDown += (_, e) =>
         {
-            if (hotkey.Focused) return;
+            if (hotkey.Focused || snipHotkey.Focused) return;
             if (e.KeyCode == Keys.Escape) Close();
             else if (e.KeyCode == Keys.Tab && e.Control)   // Strg+Tab / Strg+Umschalt+Tab: nächster / voriger Reiter
             {
@@ -349,6 +391,12 @@ internal sealed class SettingsWindow : Form
         translateWhileTyping.Checked = settings.TranslateWhileTyping;
         theme.SelectedIndex = (int)settings.Theme;
         autostart.Checked = Autostart.IsEnabled;
+        snipEnabled.Checked = settings.SnipHotkeyEnabled;
+        snipHotkey.Value = settings.SnipHotkeyKeys;
+        snipMethod.SelectedIndex = (int)settings.SnipOcr;
+        imageMethod.SelectedIndex = (int)settings.ImageOcr;
+        showFrames.Checked = settings.ShowRegionFrames;
+        ocrLanguage.SelectedItem = ocrLanguage.Items.Cast<OcrLanguage>().FirstOrDefault(l => l.Code == settings.OcrLanguage) ?? ocrLanguage.Items[0];
         UpdateEnabled();
         UpdateFormatHint();
     }
@@ -358,6 +406,7 @@ internal sealed class SettingsWindow : Form
         ccTime.Enabled = ccEnabled.Checked;
         hotkey.Enabled = hotkeyEnabled.Checked;
         clickModifier.Enabled = clickButton.Enabled = clickEnabled.Checked;
+        snipHotkey.Enabled = snipEnabled.Checked;
     }
 
     private void OnModelListChanged()
@@ -372,8 +421,32 @@ internal sealed class SettingsWindow : Form
         if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match) model.SelectedItem = match;
         else model.Text = current;
         model.SelectionLength = 0;
+        FillVisionModels();
         if (ModelList.Error != null) SetConnection("Keine Verbindung: " + ModelList.Error, Palette.Red);
         else if (ModelList.Items.Count > 0) SetConnection($"Verbunden – {ModelList.Items.Count} Modelle.", Palette.Green);
+    }
+
+    /// <summary>Bildmodell-Auswahl: „Automatisch“ und die bildfähigen Modelle; ein eingetipptes Modell bleibt erhalten.</summary>
+    private void FillVisionModels()
+    {
+        string current = ocrModel.Items.Count == 0 ? settings.OcrModel : SelectedVisionModel();
+        ocrModel.BeginUpdate();
+        ocrModel.Items.Clear();
+        ocrModel.Items.Add(AutoVisionModel);
+        ocrModel.Items.AddRange(ModelList.Items.Where(m => m.Vision).Cast<object>().ToArray());
+        ocrModel.EndUpdate();
+        if (current.Length == 0) ocrModel.SelectedIndex = 0;
+        else if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match && ocrModel.Items.Contains(match)) ocrModel.SelectedItem = match;
+        else ocrModel.Text = current;
+        ocrModel.SelectionLength = 0;
+    }
+
+    /// <summary>ID des gewählten Bildmodells; leer = automatisch.</summary>
+    private string SelectedVisionModel()
+    {
+        if (ocrModel.SelectedItem is ModelInfo m) return m.Id;
+        string text = ocrModel.Text.Trim();
+        return text.Length == 0 || text == AutoVisionModel ? "" : ModelId(text);
     }
 
     private void SetConnection(string text, Color color)
@@ -429,6 +502,13 @@ internal sealed class SettingsWindow : Form
         settings.JoinLines = joinLines.Checked;
         settings.TranslateWhileTyping = translateWhileTyping.Checked;
         settings.Theme = (AppTheme)Math.Max(0, theme.SelectedIndex);
+        settings.SnipHotkeyEnabled = snipEnabled.Checked && snipHotkey.Value != Keys.None;
+        if (snipHotkey.Value != Keys.None) settings.SnipHotkeyKeys = snipHotkey.Value;
+        settings.SnipOcr = (OcrMethod)Math.Max(0, snipMethod.SelectedIndex);
+        settings.ImageOcr = (OcrMethod)Math.Max(0, imageMethod.SelectedIndex);
+        settings.ShowRegionFrames = showFrames.Checked;
+        settings.OcrLanguage = (ocrLanguage.SelectedItem as OcrLanguage)?.Code ?? "";
+        settings.OcrModel = SelectedVisionModel();
         settings.Save();
 
         var problems = new List<string>();
@@ -437,6 +517,11 @@ internal sealed class SettingsWindow : Form
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
         settings.NotifyChanged();   // Tray richtet die Auslöser neu ein, wechselt ggf. das Design und meldet ein belegtes Kürzel
         if (settings.HotkeyEnabled && !Triggers.HotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.HotkeyKeys)} ist schon belegt.");
+        if (settings.SnipHotkeyEnabled && !Triggers.SnipHotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.SnipHotkeyKeys)} ist schon belegt.");
+        else if (settings.HotkeyEnabled && settings.SnipHotkeyEnabled && settings.HotkeyKeys == settings.SnipHotkeyKeys)
+            problems.Add("Beide Tastenkürzel sind gleich.");
+        if ((settings.SnipOcr != OcrMethod.System || settings.ImageOcr != OcrMethod.System) && TextRecognizer.VisionModel(settings) == null)
+            problems.Add("Kein bildfähiges Modell gefunden.");
         status.Text = problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems);
         status.ForeColor = problems.Count == 0 ? Palette.Green : Palette.Yellow;
     }

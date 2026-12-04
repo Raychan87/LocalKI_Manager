@@ -4,7 +4,8 @@ using System.Text.Json.Nodes;
 
 namespace Local_KI_Translate;
 
-internal sealed record ModelInfo(string Id, string Name)
+/// <summary>Modell aus llama-swap. Vision = versteht Bilder (metadata „vision: true“ in config.yaml).</summary>
+internal sealed record ModelInfo(string Id, string Name, bool Vision = false)
 {
     public override string ToString() => Name;
 }
@@ -39,7 +40,10 @@ internal sealed class LlmClient : IDisposable
             string? id = m?["id"]?.GetValue<string>();
             if (id == null || id == "comfyui_auto") continue;   // ComfyUI ist kein Textmodell
             string name = m!["name"]?.GetValue<string>() is string n && n.Length > 0 ? n : id;
-            list.Add(new ModelInfo(id, name));
+            // metadata aus config.yaml: llama-swap liefert sie unter meta.llamaswap (ältere Versionen direkt unter meta)
+            JsonNode? meta = m["meta"];
+            bool vision = (meta?["llamaswap"]?["vision"] ?? meta?["vision"]) is JsonValue v && v.TryGetValue(out bool b) && b;
+            list.Add(new ModelInfo(id, name, vision));
         }
         return list.OrderBy(m => m.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }

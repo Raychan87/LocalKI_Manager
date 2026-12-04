@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Local KI Translate für Windows: Übersetzer für den Local KI Manager (llama-swap), auch übers Netz (Notebook).
-       Tray-Programm mit Hauptfenster, Popup am Mauszeiger; später OCR und Dokumente (siehe docs\todo\translate.md).
+       Tray-Programm mit Hauptfenster, Popup am Mauszeiger, Texterkennung in Bildern; später Dokumente (siehe docs\todo\translate.md).
        Gemeinsamer Kern: ..\Core (auch für die Linux-Fassung in ..\Linux).
        Bauen: ..\build.bat (legt Local_KI_Translate.exe in den LokalKI-Ordner). -->
 
