@@ -78,7 +78,7 @@ internal sealed class FileTools
                      Action<FileChange>? changed = null)
     {
         this.grants = grants;
-        this.commands = commands && grants.Any(g => g.Write);
+        this.commands = commands;   // auch ohne freigegebenen Ordner (Arbeitsordner dann der Benutzerordner)
         this.mode = PermissionModes.Normalize(mode);
         this.confirm = confirm;
         this.changed = changed;
@@ -102,7 +102,7 @@ internal sealed class FileTools
         return list;
     }
 
-    public bool Active => grants.Count > 0;
+    public bool Active => grants.Count > 0 || commands;
 
     /// <summary>Dieselben Ordner, nur lesend und ohne Befehle (für Sub-Agenten mit „nur lesen“).</summary>
     public FileTools ReadOnly() => new(grants.Select(g => g with { Write = false }).ToList(), false, mode, confirm, changed);
@@ -113,6 +113,7 @@ internal sealed class FileTools
 
     public JsonArray Definitions()
     {
+        if (grants.Count == 0) return commands ? new JsonArray { CommandTool() } : new JsonArray();
         var list = new JsonArray
         {
             Tool("files_list", "Listet Dateien und Ordner eines freigegebenen Ordners auf (mit Größe und Änderungsdatum).",
@@ -138,25 +139,50 @@ internal sealed class FileTools
                 new() { ["from"] = Str("Bisheriger Pfad"), ["to"] = Str("Neuer Pfad") }, "from", "to"));
             list.Add(Tool("files_delete", "Löscht eine Datei oder einen Ordner samt Inhalt (in den Papierkorb).", new() { ["path"] = Str("Datei oder Ordner") }, "path"));
         }
-        if (commands)
-            list.Add(Tool("run_command", OperatingSystem.IsWindows()
-                    ? "Führt einen PowerShell-Befehl aus (Windows) und liefert die Ausgabe. Für Python: python … bzw. py …"
-                    : "Führt einen bash-Befehl aus (Linux) und liefert die Ausgabe. Für Python: python3 …",
-                new() { ["command"] = Str("Der Befehl"), ["folder"] = Str("Arbeitsordner, ein freigegebener Ordner mit Vollzugriff (Standard: der erste)"),
-                        ["timeout_seconds"] = Int("Abbruch nach so vielen Sekunden (Standard 120, höchstens 1800)") }, "command"));
+        if (commands) list.Add(CommandTool());
         return list;
+    }
+
+    /// <summary>run_command: unter Windows PowerShell oder cmd (Parameter shell), unter Linux bash.</summary>
+    private JsonObject CommandTool()
+    {
+        string folder = grants.Any(g => g.Write)
+            ? "Arbeitsordner, ein freigegebener Ordner mit Vollzugriff (Standard: der erste)"
+            : "Arbeitsordner, ein vollständiger Pfad (Standard: der Benutzerordner)";
+        var parameters = new JsonObject
+        {
+            ["command"] = Str("Der Befehl"), ["folder"] = Str(folder),
+            ["timeout_seconds"] = Int("Abbruch nach so vielen Sekunden (Standard 120, höchstens 1800)"),
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            parameters["shell"] = Str("„powershell“ (Standard) oder „cmd“ (Eingabeaufforderung, z. B. für .bat-Dateien)");
+            return Tool("run_command", "Führt einen Befehl im Terminal aus (Windows: PowerShell oder cmd) und liefert die Ausgabe. Für Python: python … bzw. py …",
+                parameters, "command");
+        }
+        return Tool("run_command", "Führt einen bash-Befehl im Terminal aus (Linux) und liefert die Ausgabe. Für Python: python3 …", parameters, "command");
     }
 
     /// <summary>Abschnitt für die Systemanweisung: welche Orte es gibt und was erlaubt ist.</summary>
     public string Prompt()
     {
+        if (grants.Count == 0) return CommandPrompt().Trim();
         var text = new StringBuilder("Du hast Zugriff auf diese Ordner des Nutzers (Pfade in den files_-Werkzeugen beginnen mit dem Namen):");
         foreach (GrantedLocation g in grants)
             text.Append($"\n- {g.Location.Name}: {(g.Write ? "Vollzugriff" : "nur lesen")} ({g.Root})");
         text.Append("\nLies Dateien, bevor du sie änderst. Für kleine Änderungen files_replace statt files_write.");
+        text.Append(CommandPrompt());
+        return text.ToString();
+    }
+
+    private string CommandPrompt()
+    {
+        var text = new StringBuilder();
         if (commands) text.Append(OperatingSystem.IsWindows()
-            ? " Mit run_command kannst du PowerShell-Befehle in einem Ordner mit Vollzugriff ausführen."
-            : " Mit run_command kannst du bash-Befehle in einem Ordner mit Vollzugriff ausführen.");
+            ? " Mit run_command kannst du Befehle im Terminal ausführen: PowerShell (Standard) oder cmd (shell = „cmd“)."
+            : " Mit run_command kannst du bash-Befehle im Terminal ausführen.");
+        if (commands && !grants.Any(g => g.Write))
+            text.Append(" Ohne freigegebenen Ordner läuft ein Befehl im Benutzerordner oder in dem Ordner, den du als folder (vollständiger Pfad) angibst.");
         if (mode != PermissionModes.Yolo)
             text.Append(" Manche Aktionen muss der Nutzer bestätigen; lehnt er ab, versuche es nicht auf anderem Weg.");
         return text.ToString();
@@ -179,7 +205,7 @@ internal sealed class FileTools
                 "files_create_folder" => await CreateFolderAsync(Str(args, "path"), ct),
                 "files_move" => await MoveAsync(Str(args, "from"), Str(args, "to"), ct),
                 "files_delete" => await DeleteAsync(Str(args, "path"), ct),
-                "run_command" => await RunCommandAsync(Str(args, "command"), Str(args, "folder"), Math.Clamp(Int(args, "timeout_seconds") ?? 120, 5, 1800), ct),
+                "run_command" => await RunCommandAsync(Str(args, "command"), Str(args, "folder"), Str(args, "shell"), Math.Clamp(Int(args, "timeout_seconds") ?? 120, 5, 1800), ct),
                 _ => "Fehler: unbekanntes Werkzeug.",
             };
         }
@@ -560,15 +586,28 @@ internal sealed class FileTools
         return $"In den Papierkorb: {Show(g, full)}";
     }
 
-    private async Task<string> RunCommandAsync(string command, string folder, int timeout, CancellationToken ct)
+    private async Task<string> RunCommandAsync(string command, string folder, string shell, int timeout, CancellationToken ct)
     {
         if (!commands) throw new ToolException("Befehle sind für diesen Chat nicht eingeschaltet.");
         if (command.Trim().Length == 0) throw new ToolException("Kein Befehl.");
-        GrantedLocation first = grants.First(x => x.Write);
-        var (g, dir) = folder.Trim().Length > 0 ? Resolve(folder, true) : (first, first.Root);
+        // Arbeitsordner: mit Freigabe ein Ordner mit Vollzugriff, sonst ein vollständiger Pfad bzw. der Benutzerordner
+        string dir, shown;
+        GrantedLocation? first = grants.FirstOrDefault(x => x.Write);
+        if (first != null)
+        {
+            var (g, d) = folder.Trim().Length > 0 ? Resolve(folder, true) : (first, first.Root);
+            dir = d; shown = Show(g, d);
+        }
+        else
+        {
+            dir = folder.Trim().Length > 0 ? folder.Trim() : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!Path.IsPathFullyQualified(dir)) throw new ToolException($"Ohne freigegebenen Ordner braucht folder einen vollständigen Pfad: {folder}");
+            shown = dir;
+        }
         if (!Directory.Exists(dir)) throw new ToolException($"Ordner nicht gefunden: {folder}");
-        var change = new FileChange { Kind = "command", Path = Show(g, dir), After = command, Shell = OperatingSystem.IsWindows() ? "powershell" : "bash" };
-        await Allow("Befehl ausführen in " + Show(g, dir), change, ct);
+        bool cmd = OperatingSystem.IsWindows() && shell.Trim().Equals("cmd", StringComparison.OrdinalIgnoreCase);
+        var change = new FileChange { Kind = "command", Path = shown, After = command, Shell = !OperatingSystem.IsWindows() ? "bash" : cmd ? "cmd" : "powershell" };
+        await Allow("Befehl ausführen in " + shown, change, ct);
         Done(change);
 
         var start = new ProcessStartInfo
@@ -577,7 +616,14 @@ internal sealed class FileTools
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
-        if (OperatingSystem.IsWindows())
+        if (cmd)
+        {
+            // cmd: Codepage UTF-8 (65001), damit Umlaute in der Ausgabe stimmen
+            // Befehlszeile roh übergeben: /s entfernt nur die äußeren Anführungszeichen, der Rest bleibt wie geschrieben
+            start.FileName = "cmd.exe";
+            start.Arguments = "/d /s /c \"chcp 65001 >nul & " + command + "\"";
+        }
+        else if (OperatingSystem.IsWindows())
         {
             start.FileName = "powershell.exe";
             foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",

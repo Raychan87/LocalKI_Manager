@@ -1102,15 +1102,19 @@ function showAgents() {
       const tools = [a.web && "🌐", a.images && "🖼", a.memory && !helper && "🧠"].filter(Boolean).join(" ");
       const subs = a.subAgents.map((x) => state.agents.find((b) => b.id === x.agentId)?.name).filter(Boolean);
       const skills = a.skills == null ? "" : a.skills.length ? ` · Skills: ${a.skills.length}` : " · ohne Skills";
-      info.append(el("span", null, a.name), el("span", "muted small", a.description || "—"),
-                  el("span", "muted small", (tools ? "Werkzeuge: " + tools : "ohne Web/Bilder") + skills + (subs.length ? " · Sub-Agenten: " + subs.join(", ") : "")));
-      // zweispaltig werden lange Zeilen gekürzt: voller Text als Tooltip
-      for (const line of info.children) line.title = line.textContent;
+      // eine Zeile je Agent: Name und Beschreibung (gekürzt), Werkzeuge als Symbole; alles ausführlich im Tooltip
+      info.append(el("span", null, a.name), el("span", "muted small", a.description || "—"));
+      e.title = `${a.name}
+${a.description || "—"}
+` + (tools ? "Werkzeuge: " + tools : "ohne Web/Bilder") + skills
+              + (subs.length ? " · Sub-Agenten: " + subs.join(", ") : "");
       const edit = el("button", "btn flat", "Bearbeiten …"); edit.onclick = () => openAgent(a);
-      e.append(el("span", "icon", a.icon), info, edit);
+      e.append(el("span", "icon", a.icon), info, el("span", "tools", tools), edit);
       z.append(e);
     }
   }
+  // Höhe der Liste: so viele Zeilen wie Standard-Agenten – mit ihnen keine Scrollleiste, erst mit weiteren
+  z.style.setProperty("--agentRows", Math.max(1, state.defaultAgentIds.length));
   $("#agentsRestore").hidden = state.defaultAgentIds.every((id) => state.agents.some((a) => a.id === id));
   fillProjectAgents();
 }
@@ -1215,8 +1219,9 @@ function showFolderButton() {
   const n = state.chat.folders.length;
   const b = $("#folderButton");
   b.textContent = n ? `📁 ${n} Ordner` : "📁 Ordner";
-  b.classList.toggle("on", n > 0);
-  b.title = n ? "Freigegeben: " + state.chat.folders.map((f) => (state.locations.find((l) => l.id === f.locationId)?.name || "?") + (f.write ? " (Vollzugriff)" : " (nur lesen)")).join(", ")
+  b.classList.toggle("on", n > 0 || state.chat.commands);
+  b.title = !n && state.chat.commands ? "Keine Ordner freigegeben · Befehle im Terminal erlaubt"
+          : n ? "Freigegeben: " + state.chat.folders.map((f) => (state.locations.find((l) => l.id === f.locationId)?.name || "?") + (f.write ? " (Vollzugriff)" : " (nur lesen)")).join(", ")
               + " · " + (MODES.find((x) => x[0] === state.chat.mode)?.[1] || "") + (state.chat.commands ? " · Befehle erlaubt" : "")
               : "Ordner, auf die die KI in diesem Chat zugreifen darf";
   foldersChanged();
@@ -1230,7 +1235,6 @@ function showFolderPanel() {
     const b = el("button", "btn", "Ordner in den Einstellungen anlegen …");
     b.onclick = () => { z.hidden = true; openSettings(); showSettingsPage("settingsFolders"); };
     z.append(el("div", "muted small", "Noch keine Ordner freigegeben."), b);
-    return;
   }
   for (const l of state.locations) {
     const grant = state.chat.folders.find((f) => f.locationId === l.id);
@@ -1257,8 +1261,8 @@ function showFolderPanel() {
   const label = el("label");
   const commands = el("input"); commands.type = "checkbox"; commands.checked = state.chat.commands;
   commands.onchange = () => { state.chat.commands = commands.checked; showFolderButton(); };
-  label.append(commands, document.createTextNode(navigator.userAgent.includes("Windows") ? " Befehle ausführen erlauben (PowerShell, Python …)" : " Befehle ausführen erlauben (bash, Python …)"));
-  z.append(label, el("div", "muted small", "Befehle laufen in einem Ordner mit Vollzugriff, können aber auf den ganzen PC zugreifen – außer im YOLO-Modus fragt der Chat vor jedem Befehl. Gelöschtes kommt in den Papierkorb. Gilt ab der nächsten Nachricht und wird mit dem Chat gespeichert."));
+  label.append(commands, document.createTextNode(navigator.userAgent.includes("Windows") ? " Befehle im Terminal erlauben (PowerShell, cmd, Python …)" : " Befehle im Terminal erlauben (bash, Python …)"));
+  z.append(label, el("div", "muted small", "Befehle laufen in einem Ordner mit Vollzugriff (ohne Freigabe im Benutzerordner), können aber auf den ganzen PC zugreifen – außer im YOLO-Modus fragt der Chat vor jedem Befehl. Gelöschtes kommt in den Papierkorb. Gilt ab der nächsten Nachricht und wird mit dem Chat gespeichert."));
 }
 $("#folderButton").onclick = (e) => { e.stopPropagation(); const z = $("#folderPanel"); if (z.hidden) { showFolderPanel(); z.hidden = false; } else z.hidden = true; };
 document.addEventListener("click", (e) => { if (!$("#folderPanel").hidden && !e.target.closest("#folderPanel") && !e.target.closest("#folderButton")) $("#folderPanel").hidden = true; });
@@ -2045,10 +2049,10 @@ function parseCsv(text) {
 /** Inhalt einer Datei-Aktion: Diff, Datei, Befehl oder Hinweis. compact = in der Rückfrage-Karte (gekürzt). */
 function changeView(c, compact) {
   const box = el("div");
-  const lang = c.kind === "command" ? (c.shell === "bash" ? "bash" : "powershell") : langFor(c.path);
+  const lang = c.kind === "command" ? ({ bash: "bash", cmd: "dos" }[c.shell] || "powershell") : langFor(c.path);
   const info = (html) => { const d = el("div", "changeInfo"); d.innerHTML = html; box.append(d); };
   if (c.kind === "move") info(`<b>${escapeHtml(c.path)}</b> → <b>${escapeHtml(c.target || "")}</b>${c.detail ? " (" + escapeHtml(c.detail) + ")" : ""}`);
-  else if (c.kind === "command") info(`in <b>${escapeHtml(c.path)}</b> · ${c.shell === "bash" ? "bash" : "PowerShell"}`);
+  else if (c.kind === "command") info(`in <b>${escapeHtml(c.path)}</b> · ${{ bash: "bash", cmd: "cmd" }[c.shell] || "PowerShell"}`);
   else if (c.detail) info(escapeHtml(c.detail));
   const limit = compact ? 400 : 0;
   if (c.kind === "write" && c.before != null && c.after != null) {

@@ -26,6 +26,8 @@ internal sealed class SettingsWindow : Form
 
     private readonly TextBox server, key;
     private readonly NumericUpDown port, ccTime;
+    private const string SameAsMain = "Wie Hauptfenster";
+    private readonly ComboBox popupModel, popupOcrModel;
     private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme, snipMethod, imageMethod, ocrLanguage, ocrModel;
     private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey, snipEnabled, showFrames,
         documentText, explorerMenu;
@@ -92,6 +94,10 @@ internal sealed class SettingsWindow : Form
         ocrLanguage.Items.AddRange(systemOcr.Languages.Cast<object>().ToArray());
         ocrModel = Ui.NewCombo();
         ocrModel.DropDownStyle = ComboBoxStyle.DropDown;
+        popupModel = Ui.NewCombo();
+        popupModel.DropDownStyle = ComboBoxStyle.DropDown;
+        popupOcrModel = Ui.NewCombo();
+        popupOcrModel.DropDownStyle = ComboBoxStyle.DropDown;
         exclusions = Ui.NewInput("z. B. game.exe, photoshop.exe");
         showFrames = Ui.NewCheckBox("Gefundene Textstellen im Original umranden");
         joinLines = Ui.NewCheckBox("Zeilenumbrüche aus PDFs zu Absätzen zusammenfügen");
@@ -100,7 +106,7 @@ internal sealed class SettingsWindow : Form
         documentText = Ui.NewCheckBox("Zusätzlich den übersetzten Text als TXT speichern");
         explorerMenu = Ui.NewCheckBox("Im Explorer: Rechtsklick auf eine PDF oder ein Textdokument → „Mit Local KI übersetzen“");
 
-        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, snipHotkey, snipMethod, imageMethod, ocrLanguage, ocrModel })
+        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, snipHotkey, snipMethod, imageMethod, ocrLanguage, ocrModel, popupModel, popupOcrModel })
             c.Margin = new Padding(0, S(3), S(8), S(3));
         server.Width = S(220);
         port.Width = S(90);
@@ -116,7 +122,7 @@ internal sealed class SettingsWindow : Form
         snipHotkey.Width = S(240);
         snipMethod.Width = imageMethod.Width = S(330);
         ocrLanguage.Width = S(300);
-        ocrModel.Width = S(330);
+        ocrModel.Width = popupModel.Width = popupOcrModel.Width = S(330);
         exclusions.Width = S(380);
         providerList = new ListBox
         {
@@ -145,8 +151,10 @@ internal sealed class SettingsWindow : Form
         NewPage();   // Modell & Sprachen
         Section("Modell");
         Hint("Alle Modelle des Local KI Managers. Empfohlen: TranslateGemma (läuft auf der CPU, die Grafikkarte bleibt frei). " +
-             "GPU-Modelle verdrängen Strata/ComfyUI. Läuft das Modell noch nicht, lädt llama-swap es beim ersten Übersetzen.");
-        Field("Modell", model, reloadButton);
+             "GPU-Modelle verdrängen Strata/ComfyUI. Läuft das Modell noch nicht, lädt llama-swap es beim ersten Übersetzen. " +
+             "Das Mini-Fenster (markierter Text, Ausschnitt) kann ein eigenes Modell haben, z. B. Hauptfenster auf der GPU, Mini-Fenster auf der CPU.");
+        Field("Hauptfenster", model, reloadButton);
+        Field("Mini-Fenster", popupModel);
         Field("Prompt-Format", format);
         Field("", formatHint);
 
@@ -181,6 +189,7 @@ internal sealed class SettingsWindow : Form
              "als Text im Popup am Ausschnitt.");
         Field(snipEnabled, snipHotkey, Caption("(hineinklicken, Kürzel drücken)"));
         Field("Erkennung", snipMethod);
+        Field("Bildmodell", popupOcrModel, Caption("(„Wie Hauptfenster“ = Bildmodell unten)"));
 
         Section("Bild im Hauptfenster");
         Hint("Bild im Fenster mit Strg+V einfügen oder hineinziehen – die Übersetzung erscheint im Bild an Stelle des Textes.");
@@ -192,7 +201,7 @@ internal sealed class SettingsWindow : Form
         Section("Für beide");
         Field("Sprache", ocrLanguage, Caption("(für " + systemOcr.Name + ")"));
         Hint(systemOcr.LanguageHint);
-        Field("Bildmodell", ocrModel, Caption("(für Verfahren mit Bildmodell)"));
+        Field("Bildmodell", ocrModel, Caption("(für Verfahren mit Bildmodell; Ausschnitt: siehe oben)"));
         Hint("Bildfähige Modelle tragen im Manager (config.yaml) „metadata: vision: true“ und brauchen eine mmproj-Datei. " +
              "Langsamer als " + systemOcr.Name + ", liest aber auch schwierige Schrift und Sprachen ohne Sprachpaket.");
 
@@ -496,6 +505,8 @@ internal sealed class SettingsWindow : Form
         else model.Text = current;
         model.SelectionLength = 0;
         FillVisionModels();
+        FillChoice(popupModel, ModelList.Items, settings.PopupModel);
+        FillChoice(popupOcrModel, ModelList.Items.Where(x => x.Vision), settings.PopupOcrModel);
         FillProviders();
         if (ModelList.Error != null) SetConnection("Keine Verbindung: " + ModelList.Error, Palette.Red);
         else if (ModelList.Items.Count > 0) SetConnection($"Verbunden – {ModelList.Items.Count} Modelle.", Palette.Green);
@@ -514,6 +525,29 @@ internal sealed class SettingsWindow : Form
         else if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match && ocrModel.Items.Contains(match)) ocrModel.SelectedItem = match;
         else ocrModel.Text = current;
         ocrModel.SelectionLength = 0;
+    }
+
+    /// <summary>Auswahl fürs Mini-Fenster: „Wie Hauptfenster“ und die Modelle; ein eingetipptes Modell bleibt erhalten.</summary>
+    private void FillChoice(ComboBox box, IEnumerable<ModelInfo> items, string saved)
+    {
+        string current = box.Items.Count == 0 ? saved : SelectedChoice(box);
+        box.BeginUpdate();
+        box.Items.Clear();
+        box.Items.Add(SameAsMain);
+        box.Items.AddRange(items.Cast<object>().ToArray());
+        box.EndUpdate();
+        if (current.Length == 0) box.SelectedIndex = 0;
+        else if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match && box.Items.Contains(match)) box.SelectedItem = match;
+        else box.Text = current;
+        box.SelectionLength = 0;
+    }
+
+    /// <summary>ID der Auswahl fürs Mini-Fenster; leer = wie Hauptfenster.</summary>
+    private string SelectedChoice(ComboBox box)
+    {
+        if (box.SelectedItem is ModelInfo m) return m.Id;
+        string text = box.Text.Trim();
+        return text.Length == 0 || text == SameAsMain ? "" : ModelId(text);
     }
 
     /// <summary>ID des gewählten Bildmodells; leer = automatisch.</summary>
@@ -644,6 +678,9 @@ internal sealed class SettingsWindow : Form
         settings.DocumentTextFile = documentText.Checked;
         settings.OcrLanguage = (ocrLanguage.SelectedItem as OcrLanguage)?.Code ?? "";
         settings.OcrModel = SelectedVisionModel();
+        // Vor dem ersten Laden der Modellliste sind die Felder leer: dann bleibt der gespeicherte Wert
+        if (popupModel.Items.Count > 0) settings.PopupModel = SelectedChoice(popupModel);
+        if (popupOcrModel.Items.Count > 0) settings.PopupOcrModel = SelectedChoice(popupOcrModel);
         settings.Save();
 
         var problems = new List<string>();
@@ -657,7 +694,8 @@ internal sealed class SettingsWindow : Form
         if (settings.SnipHotkeyEnabled && !Triggers.SnipHotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.SnipHotkeyKeys)} ist schon belegt.");
         else if (settings.HotkeyEnabled && settings.SnipHotkeyEnabled && settings.HotkeyKeys == settings.SnipHotkeyKeys)
             problems.Add("Beide Tastenkürzel sind gleich.");
-        if ((settings.SnipOcr != OcrMethod.System || settings.ImageOcr != OcrMethod.System) && TextRecognizer.VisionModel(settings) == null)
+        if ((settings.ImageOcr != OcrMethod.System && TextRecognizer.VisionModel(settings) == null)
+            || (settings.SnipOcr != OcrMethod.System && TextRecognizer.VisionModel(settings.ForPopup()) == null))
             problems.Add("Kein bildfähiges Modell gefunden.");
         status.Text = problems.Count == 0 ? "Gespeichert." : "Gespeichert. " + string.Join(" ", problems);
         status.ForeColor = problems.Count == 0 ? Palette.Green : Palette.Yellow;

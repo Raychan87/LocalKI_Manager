@@ -132,7 +132,7 @@ internal sealed class ImagesWindow : WindowBase
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawVariable, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text,
             BorderStyle = BorderStyle.None, IntegralHeight = false,
         };
-        var leftButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), ColumnCount = 2, RowCount = 1, Padding = new Padding(0, S(8), 0, 0) };
+        var leftButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = S(8) + BottomButtonHeight, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, S(8), 0, 0) };
         leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         linksA = MakeButton("", ThemeColors.AccentDark);
@@ -447,12 +447,17 @@ internal sealed class ImagesWindow : WindowBase
         return t;
     }
 
+    /// <summary>Höhe der Knöpfe unten – links (unter der Liste) und rechts gleich, damit sie auf einer Linie stehen.</summary>
+    private int BottomButtonHeight => S(38);
+
+    /// <summary>Statuszeile, darunter die Knöpfe: so schließen die Knöpfe unten bündig mit denen unter der Liste ab.</summary>
     private FlowLayoutPanel BottomBar(Label status, params Button[] buttons)
     {
+        foreach (Button b in buttons) b.MinimumSize = new Size(0, BottomButtonHeight);
         var z = TextLine(buttons);
-        z.Margin = new Padding(0, S(10), 0, 0);
+        z.Margin = new Padding(0, S(6), 0, 0);
         var u = Column();
-        u.Controls.AddRange(new Control[] { z, status });
+        u.Controls.AddRange(new Control[] { status, z });
         return u;
     }
 

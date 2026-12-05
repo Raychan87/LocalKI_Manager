@@ -5,7 +5,20 @@ using System.Text.RegularExpressions;
 
 namespace Local_KI_Manager;
 
-internal sealed record StrataPreset(string Name, string? Family, string? Model, int? Context, string? Images);
+internal sealed record StrataPreset(string Name, string? Family, string? Model, int? Context, string? Images)
+{
+    // Weitere Angaben aus "strata launch --list-presets" für die Anzeige im Manager (null = Strata-Standard)
+    public string? Drafting { get; init; }
+    public string? KvCache { get; init; }
+    public int? Port { get; init; }
+    /// <summary>Gespeicherte Optimierung („strata tune“): ID und Datum; null = nicht optimiert.</summary>
+    public string? TunedPreset { get; init; }
+    public string? TunedAt { get; init; }
+    /// <summary>Art der Optimierung beim Einrichten (quick/thorough).</summary>
+    public string? Tune { get; init; }
+    public string? LastUsed { get; init; }
+    public string? Created { get; init; }
+}
 
 /// <summary>
 /// Strata-Modelle: Launcher öffnen (dort Modell einrichten, laden, als Preset speichern) und neue Presets
@@ -48,7 +61,13 @@ internal static class Strata
                     string? name = Json.Text(e, "name");
                     if (string.IsNullOrWhiteSpace(name)) continue;
                     double? k = Json.Number(e, "context");
-                    list.Add(new StrataPreset(name, Json.Text(e, "family"), Json.Text(e, "model"), k is double d ? (int)d : null, Json.Text(e, "vision")));
+                    double? port = Json.Number(e, "port");
+                    list.Add(new StrataPreset(name, Json.Text(e, "family"), Json.Text(e, "model"), k is double d ? (int)d : null, Json.Text(e, "vision"))
+                    {
+                        Drafting = Json.Text(e, "drafting"), KvCache = Json.Text(e, "kv"), Port = port is double pd ? (int)pd : null,
+                        TunedPreset = Json.Text(e, "tuned_preset"), TunedAt = Json.Text(e, "tuned_at"), Tune = Json.Text(e, "tune"),
+                        LastUsed = Json.Text(e, "last_used"), Created = Json.Text(e, "created"),
+                    });
                 }
             Presets = list;
             return list;
@@ -74,6 +93,26 @@ internal static class Strata
     public static async Task LauncherAsync()
     {
         await Platform.TerminalAsync("strata launch", "Strata-Launcher", Paths.Root, Paths.Log("strata-launcher.log"));
+    }
+
+    /// <summary>Gespeichertes Preset zu einem Namen (aus der zuletzt gelesenen Liste); null = unbekannt.</summary>
+    public static StrataPreset? Find(string? name) =>
+        name == null ? null : Presets?.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Preset optimieren: "strata tune auto" misst die aktuellen Einstellungen, probiert einzelne Änderungen und speichert
+    /// die schnellste als Optimierung des Presets (gilt bei jedem Start). Läuft sichtbar im Konsolenfenster;
+    /// quick ≈ 20 Minuten, thorough bis 2 Stunden. Das Modell darf dabei nicht laufen. Danach die Presets neu lesen.
+    /// </summary>
+    public static async Task TuneAsync(string preset, bool thorough)
+    {
+        string mode = thorough ? "thorough" : "quick";
+        // Windows: Fenster bleibt am Ende offen (pause), damit das Ergebnis lesbar ist
+        string command = OperatingSystem.IsWindows()
+            ? $"call strata tune auto \"{preset}\" --mode {mode} & echo. & pause"
+            : $"strata tune auto \"{preset}\" --mode {mode}; echo; read -p 'Enter zum Schließen …' _";
+        await Platform.TerminalAsync(command, "Strata optimieren", Paths.Root, Paths.Log("strata-tune.log"));
+        await ReadAsync();
     }
 
     /// <summary>Befehl, mit dem llama-swap ein Strata-Preset startet (Windows: PowerShell-Skript, Linux: Shell-Skript).</summary>

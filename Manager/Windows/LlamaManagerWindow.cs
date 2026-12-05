@@ -53,7 +53,12 @@ internal sealed class LlamaManagerWindow : WindowBase
     private Dictionary<string, VramMeasurements.Measurement> measurements = new();
     private readonly VramBar bar;
     private readonly Label vramText;
-    private readonly Button save, discard, measure, remove, fit, mmprojLoad;
+    private readonly Button save, discard, measure, remove, fit, mmprojLoad, tune;
+    // Modelle, die kein llama.cpp sind (Strata): ID zum Kopieren und Angaben des Presets
+    private readonly Panel infoArea;
+    private readonly Label infoSection;
+    private readonly TextBox infoId;
+    private readonly TableLayoutPanel infoTable;
     private readonly Label detailStatus;
 
     // Hugging Face
@@ -209,6 +214,27 @@ internal sealed class LlamaManagerWindow : WindowBase
         settingsArea.Controls.Add(Section("Einstellungen"));
         settingsArea.Controls.Add(table);
 
+        // Andere Modelle (Strata): ID und Angaben des Presets, nur zum Ansehen
+        infoId = Input("", S(240));
+        infoId.ReadOnly = true;
+        infoId.ForeColor = ThemeColors.Dimmed;
+        var infoCopy = FieldButton("Kopieren", infoId);
+        infoCopy.Click += (_, _) => { if (infoId.Text.Length > 0) Clipboard.SetText(infoId.Text); };
+        tips.SetToolTip(infoId, "Unter dieser ID sprechen VS Code, der Chat und andere Programme das Modell an (Feld „model“ der API).");
+        var idLine = TextLine(infoId, infoCopy);
+        idLine.Margin = new Padding(0, S(3), 0, S(3));
+        infoTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(2), 0, 0) };
+        for (int c = 0; c < 2; c++) infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        infoSection = Section("Strata-Preset");
+        var idLabel = new Label { Text = "ID (für die API)", AutoSize = true, ForeColor = ThemeColors.Dimmed, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(3), S(14), S(3)) };
+        var idTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(2), 0, 0) };
+        idTable.Controls.Add(idLabel, 0, 0);
+        idTable.Controls.Add(idLine, 1, 0);
+        infoArea = Column();
+        infoArea.Margin = new Padding(0, 0, S(28), 0);
+        infoArea.Controls.AddRange(new Control[] { Section("Modell"), idTable, infoSection, infoTable });
+        infoArea.Visible = false;
+
         // Speicherbedarf (rechte Spalte, Breite folgt dem Fenster)
         bar = new VramBar { Width = S(400), Height = S(58), Margin = new Padding(0, S(6), 0, 0) };
         vramText = new Label { AutoSize = true, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(8), 0, 0) };
@@ -220,7 +246,9 @@ internal sealed class LlamaManagerWindow : WindowBase
         middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        middle.Controls.Add(settingsArea, 0, 0);
+        var leftColumn = Column();
+        leftColumn.Controls.AddRange(new Control[] { settingsArea, infoArea });
+        middle.Controls.Add(leftColumn, 0, 0);
         middle.Controls.Add(vramArea, 1, 0);
 
         // Knöpfe + Meldung
@@ -228,7 +256,10 @@ internal sealed class LlamaManagerWindow : WindowBase
         discard = MakeButton("Verwerfen", ThemeColors.Surface);
         measure = MakeButton("Laden && VRAM messen", ThemeColors.Surface);
         remove = MakeButton("Entfernen …", ThemeColors.Red);
-        var detailButtons = TextLine(save, discard, measure, remove);
+        tune = MakeButton("Optimieren …", ThemeColors.Surface);
+        tips.SetToolTip(tune, "Strata sucht die schnellsten Einstellungen für diesen PC (strata tune auto) und speichert sie beim Preset");
+        tune.Visible = false;
+        var detailButtons = TextLine(save, discard, measure, tune, remove);
         detailButtons.Margin = new Padding(0, S(10), 0, 0);
         detailStatus = new Label { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(8), 0, 0) };
         var bottom = Column();
@@ -322,6 +353,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         discard.Click += (_, _) => { if (current != null) Display(current); };
         measure.Click += async (_, _) => await MeasureAsync();
         remove.Click += async (_, _) => await RemoveAsync();
+        tune.Click += async (_, _) => await TuneAsync();
         fit.Click += (_, _) => Fit();
         mmprojLoad.Click += async (_, _) => await LoadMmprojLaterAsync();
         sourceLink.LinkClicked += (_, _) => { if (sourceLink.Tag is string u) Open(u); };
@@ -589,11 +621,16 @@ internal sealed class LlamaManagerWindow : WindowBase
                 bool image = ConfigFile.Block(m.Model.Id)?.Any(z => Regex.IsMatch(z, @"^      vision:\s*true")) ?? false;
                 capabilities.Controls.Add(Chip("Text", ThemeColors.Text));
                 capabilities.Controls.Add(image ? Chip("Bild ✓", ThemeColors.Green, "In config.yaml als bildfähig markiert (metadata.vision)") : Chip("kein Bild", ThemeColors.Dimmed));
-                Warn(m.Model.Kind == "Strata"
-                    ? "Strata-Modelle stellt Strata selbst ein (Strata-Launcher). Hier kann der Eintrag nur entfernt werden – das Preset wird in Strata mit gelöscht, die Modelldateien in Data\\Strata bleiben."
+                bool strata = m.Model.Kind == "Strata";
+                Warn(strata
+                    ? "Strata-Modelle stellt Strata selbst ein (Strata-Launcher). „Optimieren …“ lässt Strata die schnellsten Einstellungen für diesen PC suchen. " +
+                      "Entfernen löscht auch das Preset in Strata, die Modelldateien in Data\\Strata bleiben."
                     : "Dieses Modell ist kein llama.cpp-Modell – hier kann es nur entfernt werden.", ThemeColors.Dimmed);
                 settingsArea.Visible = vramArea.Visible = false;
                 save.Visible = discard.Visible = measure.Visible = false;
+                infoArea.Visible = true;
+                infoId.Text = m.Model.Id;
+                ShowStrataInfo(m, strata);
                 remove.Text = "Entfernen …";
                 changed = false;
                 return;
@@ -601,6 +638,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
             settingsArea.Visible = vramArea.Visible = true;
             save.Visible = discard.Visible = true;
+            infoArea.Visible = tune.Visible = false;
             GgufInfo? info;
             string? origin = null;
             if (p is ModelItem mp)
@@ -646,6 +684,97 @@ internal sealed class LlamaManagerWindow : WindowBase
         CheckWarnings();
         AdjustWidths();
         ClearMarker(right);
+    }
+
+    /// <summary>Angaben eines Strata-Presets (aus „strata launch --list-presets“) als Chips und Tabelle; liest die Presets bei Bedarf.</summary>
+    private void ShowStrataInfo(ModelItem m, bool strata)
+    {
+        infoTable.Controls.Clear();
+        infoTable.RowCount = 0;
+        infoSection.Visible = infoTable.Visible = strata;
+        tune.Visible = strata && m.Model.StrataPreset != null && Setup.StrataPresent();
+        if (!strata) return;
+        StrataPreset? p = Strata.Find(m.Model.StrataPreset);
+        if (p == null)
+        {
+            if (Strata.Presets == null && Setup.StrataPresent())
+            {
+                InfoRow("Preset", (m.Model.StrataPreset ?? "–") + "  (Angaben werden gelesen …)");
+                _ = ReloadStrataAsync(m);
+            }
+            else InfoRow("Preset", (m.Model.StrataPreset ?? "–") + (Setup.StrataPresent() ? "  (in Strata nicht gefunden)" : "  (Strata ist nicht installiert)"));
+            return;
+        }
+        string Or(string? v, string fallback = "Strata-Standard") => string.IsNullOrWhiteSpace(v) ? fallback : v;
+        string vision = p.Images switch { null or "" or "off" => "aus", "cpu" => "ja, Encoder auf der CPU", "gpu" => "ja, Encoder auf der GPU", var v => "ja (" + v + ")" };
+        if (p.Context is int k) capabilities.Controls.Add(Chip($"{k / 1024}k Kontext", ThemeColors.Dimmed));
+        if (!string.IsNullOrWhiteSpace(p.Drafting)) capabilities.Controls.Add(Chip("Drafting " + p.Drafting, ThemeColors.Blue, "Spekulatives Dekodieren: ein kleiner Entwurf beschleunigt die Ausgabe"));
+        capabilities.Controls.Add(p.TunedPreset != null
+            ? Chip("optimiert ✓", ThemeColors.Green, "Strata hat die schnellsten Einstellungen für diesen PC gesucht und speichert sie beim Preset")
+            : Chip("nicht optimiert", ThemeColors.Yellow, "Mit „Optimieren …“ sucht Strata die schnellsten Einstellungen für diesen PC"));
+        InfoRow("Preset", p.Name);
+        InfoRow("Familie", Or(p.Family, "–"));
+        InfoRow("Modell", Or(p.Model, "–"));
+        InfoRow("Kontext (Token)", p.Context is int c ? $"{c:N0} ({c / 1024}k)" : "Strata-Standard");
+        InfoRow("Bildverständnis", vision);
+        InfoRow("Drafting", Or(p.Drafting));
+        InfoRow("KV-Cache", Or(p.KvCache));
+        InfoRow("Port (Strata)", p.Port?.ToString() ?? "Strata-Standard");
+        InfoRow("Optimiert", p.TunedPreset != null ? "ja" + (p.TunedAt != null ? ", am " + Date(p.TunedAt) : "") : "nein");
+        InfoRow("Zuletzt benutzt", p.LastUsed != null ? Date(p.LastUsed) : "–");
+        InfoRow("Angelegt", p.Created != null ? Date(p.Created) : "–");
+    }
+
+    private void InfoRow(string label, string value)
+    {
+        int row = infoTable.RowCount++;
+        infoTable.Controls.Add(new Label { Text = label, AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(3), S(14), S(3)) }, 0, row);
+        infoTable.Controls.Add(new Label { Text = value, AutoSize = true, ForeColor = ThemeColors.Text, UseMnemonic = false, Margin = new Padding(0, S(3), 0, S(3)) }, 1, row);
+    }
+
+    /// <summary>„2026-12-05 11:21:21.45“ bzw. „2026-11-29“ → „05.12.2026 11:21“ bzw. „29.11.2026“.</summary>
+    private static string Date(string text) =>
+        DateTime.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime d)
+            ? (d.TimeOfDay == TimeSpan.Zero ? d.ToString("dd.MM.yyyy") : d.ToString("dd.MM.yyyy HH:mm"))
+            : text;
+
+    private async Task ReloadStrataAsync(ModelItem m)
+    {
+        await Strata.ReadAsync();
+        if (!IsDisposed && current == m) Display(m);
+    }
+
+    /// <summary>Strata-Preset optimieren (strata tune auto): vorher alle Modelle entladen, läuft im Konsolenfenster.</summary>
+    private async Task TuneAsync()
+    {
+        if (current is not ModelItem { Model.StrataPreset: string preset } m) return;
+        var quick = new TaskDialogButton("Schnell (ca. 20 Minuten)");
+        var thorough = new TaskDialogButton("Gründlich (bis 2 Stunden)");
+        var page = new TaskDialogPage
+        {
+            Caption = "Strata optimieren",
+            Heading = $"Preset „{preset}“ optimieren?",
+            Text = "Strata misst die aktuellen Einstellungen, probiert einzelne Änderungen und speichert die schnellste als " +
+                   "Optimierung des Presets – sie gilt dann bei jedem Start. Ist es schon am schnellsten, ändert sich nichts.\n\n" +
+                   "Vorher werden alle Modelle entladen. Währenddessen keine Modelle benutzen (Chat, Translate, VS Code) und " +
+                   "keine Bilder erzeugen – sonst stimmen die Messungen nicht. Der Fortschritt erscheint im Konsolenfenster.",
+            Buttons = { quick, thorough, TaskDialogButton.Cancel },
+            DefaultButton = quick,
+        };
+        TaskDialogButton answer = TaskDialog.ShowDialog(this, page);
+        if (answer != quick && answer != thorough) return;
+        tune.Enabled = remove.Enabled = false;
+        try
+        {
+            Status("entlade alle Modelle …", ThemeColors.Yellow);
+            await swap.UnloadAsync();
+            Status("Optimierung läuft im Konsolenfenster …", ThemeColors.Yellow);
+            await Strata.TuneAsync(preset, answer == thorough);
+            if (!IsDisposed && current == m) Display(m);
+            Status("Optimierung beendet – das Ergebnis steht im Konsolenfenster.", ThemeColors.Green);
+        }
+        catch (Exception ex) { Status("Optimieren: " + ex.Message, ThemeColors.Red); }
+        finally { if (!IsDisposed) tune.Enabled = remove.Enabled = true; }
     }
 
     private void ShowCapabilities(GgufInfo? info, LlamaSettings e, string? origin)

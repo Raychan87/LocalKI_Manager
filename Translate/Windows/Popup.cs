@@ -182,7 +182,7 @@ internal sealed class Popup : Form
         SetStatus("Erkenne Text …", Palette.Dimmed);
         try
         {
-            string text = await recognizer.RecognizeTextAsync(png, settings.SnipOcr, settings, m => { if (active()) SetStatus(m, Palette.Dimmed); }, cts.Token);
+            string text = await recognizer.RecognizeTextAsync(png, settings.SnipOcr, settings.ForPopup(), m => { if (active()) SetStatus(m, Palette.Dimmed); }, cts.Token);
             if (!active()) return;
             if (text.Trim().Length == 0)
             {
@@ -372,7 +372,7 @@ internal sealed class Popup : Form
         SetStatus(note + "Übersetze …", Palette.Dimmed);
         try
         {
-            await translator.TranslateAsync(new TranslationJob(original, src, effective, settings.Model, settings.Format),
+            await translator.TranslateAsync(new TranslationJob(original, src, effective, settings.ForPopup().Model, settings.Format),
                 s => { if (active()) TextFields.Append(output.Box, s); },
                 s => { if (active()) TextFields.Append(kanji.Box, s); },
                 m => { if (active()) SetStatus(note + m, Palette.Dimmed); },

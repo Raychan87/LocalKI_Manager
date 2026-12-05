@@ -37,6 +37,18 @@ internal interface IKeyProtector
 /// </summary>
 internal sealed class Settings
 {
+    /// <summary>
+    /// Kopie für das Mini-Fenster: <see cref="Model"/> und <see cref="OcrModel"/> durch die eigenen Modelle des Mini-Fensters
+    /// ersetzt (sofern eingestellt). Nur zum Lesen – nicht speichern.
+    /// </summary>
+    public Settings ForPopup()
+    {
+        var copy = (Settings)MemberwiseClone();
+        if (PopupModel.Length > 0) copy.Model = PopupModel;
+        if (PopupOcrModel.Length > 0) copy.OcrModel = PopupOcrModel;
+        return copy;
+    }
+
     public static string Folder { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Local_KI_Translate");
     private static string FilePath => Path.Combine(Folder, "settings.json");
 
@@ -47,6 +59,8 @@ internal sealed class Settings
 
     // Modell
     public string Model { get; set; } = "translategemma";
+    /// <summary>Modell für das Mini-Fenster (Popup am Mauszeiger bzw. Ausschnitt); leer = wie <see cref="Model"/>.</summary>
+    public string PopupModel { get; set; } = "";
     public PromptFormat Format { get; set; } = PromptFormat.Auto;
 
     // Sprachen: Zielsprache bleibt gespeichert; Haupt-/Zweitsprache für „Text ist schon in der Zielsprache“
@@ -78,6 +92,8 @@ internal sealed class Settings
     public OcrMethod ImageOcr { get; set; } = OcrMethod.System;
     /// <summary>Bildfähiges Modell für <see cref="OcrMethod.SystemAndModel"/> und <see cref="OcrMethod.Model"/>; leer = das erste bildfähige der Liste.</summary>
     public string OcrModel { get; set; } = "";
+    /// <summary>Bildmodell für den Ausschnitt im Mini-Fenster; leer = wie <see cref="OcrModel"/>.</summary>
+    public string PopupOcrModel { get; set; } = "";
     /// <summary>Sprache der System-Texterkennung (Windows: z. B. „de-DE“, Tesseract: z. B. „jpn“); leer = automatisch.</summary>
     public string OcrLanguage { get; set; } = "";
     /// <summary>Gefundene Textstellen im Original umranden (grün übersetzt, grau unverändert, rot fehlgeschlagen).</summary>
