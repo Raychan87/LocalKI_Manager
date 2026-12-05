@@ -515,8 +515,7 @@ internal sealed class PageStrip : Control, IRegionView
             using var pen = new Pen(Palette.Border);
             g.DrawRectangle(pen, r.X - 1, r.Y - 1, r.Width + 1, r.Height + 1);
         }
-        using var border = new Pen(Palette.Border);
-        g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+        Skin.FrameOver(g, ClientRectangle, Skin.SurfaceRadius(this), Skin.BackOf(Parent), Palette.Border);
     }
 }
 

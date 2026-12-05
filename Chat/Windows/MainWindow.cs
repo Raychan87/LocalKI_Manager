@@ -41,6 +41,8 @@ internal sealed class MainWindow : Form, IChatHost
             try { settings.Save(); } catch { }
         };
         timer.Tick += async (_, _) => await controller.TickAsync();
+        // Windows-Akzentfarbe geändert → bei „Wie Windows“ neu einfärben
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
     // ------------------------------------------------------------------ Start
@@ -153,6 +155,15 @@ internal sealed class MainWindow : Form, IChatHost
         MinimumSize = new Size(Math.Max(BaseMinimumWidth, needed), MinimumSize.Height);
     }
 
+    private bool squareCorners;
+
+    public void SetSquareCorners(bool square)
+    {
+        if (InvokeRequired) { BeginInvoke(() => SetSquareCorners(square)); return; }
+        squareCorners = square;
+        if (IsHandleCreated) ApplyTitleBar();
+    }
+
     public void SetDarkMode(bool isDark)
     {
         if (InvokeRequired) { BeginInvoke(() => SetDarkMode(isDark)); return; }
@@ -163,8 +174,18 @@ internal sealed class MainWindow : Form, IChatHost
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { timer.Dispose(); controller.Dispose(); }
+        if (disposing)
+        {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            timer.Dispose();
+            controller.Dispose();
+        }
         base.Dispose(disposing);
+    }
+
+    private static void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        if (e.Category is Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color) Appearance.SystemAccentChanged();
     }
 
     // ------------------------------------------------------------------ Titelleiste (hell/dunkel)
@@ -192,6 +213,8 @@ internal sealed class MainWindow : Form, IChatHost
             DwmSetWindowAttribute(Handle, 35, ref background, sizeof(int)); // DWMWA_CAPTION_COLOR (ab Windows 11)
             DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));       // DWMWA_TEXT_COLOR
             DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));     // DWMWA_BORDER_COLOR
+            int corners = squareCorners ? 1 : 0;                           // DWMWCP_DONOTROUND bzw. DWMWCP_DEFAULT (rund)
+            DwmSetWindowAttribute(Handle, 33, ref corners, sizeof(int));    // DWMWA_WINDOW_CORNER_PREFERENCE (ab Windows 11)
         }
         catch { }
     }

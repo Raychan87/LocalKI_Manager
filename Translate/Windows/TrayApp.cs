@@ -29,7 +29,10 @@ internal sealed class TrayApp : ApplicationContext
         Autostart.UpdatePath();
         ExplorerMenu.UpdatePath();
         icon = Icons.App();
-        Palette.Use(settings.Theme);   // vor dem Anlegen der Fenster: sie übernehmen die Farben beim Erstellen
+        // Gemeinsames Aussehen aller LokalKI-Programme; ohne appearance.json gilt das bisherige Design dieses Programms
+        Appearance.Load(settings.Theme);
+        Appearance.Watch();
+        Palette.Use();   // vor dem Anlegen der Fenster: sie übernehmen die Farben beim Erstellen
         recognizer = new TextRecognizer(new WindowsOcr(), new WindowsImageTools(), llm);
 
         window = new MainWindow(settings, llm, recognizer, icon, OpenSettings);
@@ -103,9 +106,10 @@ internal sealed class TrayApp : ApplicationContext
         {
             llm.Configure(settings.SwapBase, settings.Key);
             triggers.Configure(settings);
-            ApplyTheme();
         };
-        // „Wie System“: einem Wechsel in den Windows-Einstellungen sofort folgen
+        // Aussehen geändert (auch in Manager oder Chat): Ereignis kommt aus einem anderen Thread
+        Appearance.Changed += OnAppearanceChanged;
+        // „Wie System“ und „Wie Windows“: einem Wechsel in den Windows-Einstellungen sofort folgen
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
 
         _ = ModelList.LoadAsync(llm, settings);
@@ -116,17 +120,32 @@ internal sealed class TrayApp : ApplicationContext
 
     private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
-        if (e.Category != Microsoft.Win32.UserPreferenceCategory.General || settings.Theme != AppTheme.System) return;
-        if (!window.IsDisposed) window.BeginInvoke(ApplyTheme);   // Ereignis kann aus einem anderen Thread kommen
+        if (e.Category is not (Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color)) return;
+        Appearance.SystemAccentChanged();   // bei „Wie Windows“ → OnAppearanceChanged
+        if (Appearance.Theme == AppTheme.System) OnAppearanceChanged();
     }
 
-    /// <summary>Design nach der Einstellung wählen und alle Fenster sowie das Tray-Menü sofort umfärben.</summary>
+    private void OnAppearanceChanged()
+    {
+        if (!exiting && !window.IsDisposed && window.IsHandleCreated) window.BeginInvoke(ApplyTheme);
+    }
+
+    /// <summary>
+    /// Aussehen nach der gemeinsamen Einstellung: alle Fenster sowie das Tray-Menü sofort umfärben, Titelleisten und
+    /// Fensterecken anpassen und neu zeichnen (die Form wirkt beim Zeichnen).
+    /// </summary>
     private void ApplyTheme()
     {
         ColorScheme old = Palette.Current;
-        if (!Palette.Use(settings.Theme)) return;
-        foreach (Control? c in new Control?[] { window, popup, settingsWindow, backgroundWindow, menu })
-            if (c is { IsDisposed: false }) Palette.Recolor(c, old, Palette.Current);
+        bool recolor = Palette.Use();
+        var all = new List<Control?> { window, popup, settingsWindow, backgroundWindow, menu };
+        foreach (Form f in Application.OpenForms) all.Add(f);   // auch offene Dialoge
+        foreach (Control c in all.OfType<Control>().Distinct())
+        {
+            if (c.IsDisposed) continue;
+            if (recolor) Palette.Recolor(c, old, Palette.Current);
+            Skin.Refresh(c);   // Rahmen, Ecken und Bildlaufleisten (auch bei reinem Wechsel der Form)
+        }
     }
 
     /// <summary>Zweiter Programmstart (z. B. Knopf im Manager): Fenster nach vorn holen. Aus einem Fremd-Thread.</summary>
@@ -293,6 +312,7 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing)
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            Appearance.Changed -= OnAppearanceChanged;
             triggers.Dispose();
             tray.Visible = false;
             tray.Dispose();

@@ -34,6 +34,7 @@ internal sealed class SetupDialog : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(18);
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
+        Load += (_, _) => Skin.Apply(this);   // Form (Rund/Eckig) für alle Bedienelemente
 
         var column = new FlowLayoutPanel
         {

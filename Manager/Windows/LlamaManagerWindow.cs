@@ -46,7 +46,9 @@ internal sealed class LlamaManagerWindow : WindowBase
     private readonly Panel settingsArea, vramArea;
     private readonly TextBox name, additional, idField;
     private readonly ComboBox placement, context, cacheType, flash, mmproj;
-    private readonly NumericUpDown layers, cpuMoe, threads, ttl;
+    private readonly NumberBox layers, cpuMoe, threads, ttl;
+    /// <summary>Schichten des gewählten Modells (0 = unbekannt) – für den Text bei „GPU-Schichten“, wenn nicht einstellbar.</summary>
+    private int layerCount;
     private readonly Label layersHint, contextHint, moeHint;
     private readonly Label moeLabel;
     private readonly TableLayoutPanel middle;
@@ -68,7 +70,7 @@ internal sealed class LlamaManagerWindow : WindowBase
     private readonly Label hfTitle, hfInfo, hfStatus;
     private readonly FlowLayoutPanel hfChips;
     private readonly LinkLabel hfLink;
-    private readonly ProgressBar hfProgress;
+    private readonly ProgressLine hfProgress;
     private readonly Button hfLoad, hfCancel;
 
     // ------------------------------------------------------------------ Zustand
@@ -99,13 +101,19 @@ internal sealed class LlamaManagerWindow : WindowBase
         Size = new Size(Math.Min(S(1360), work.Width), Math.Min(S(880), work.Height));
         MinimumSize = new Size(Math.Min(S(1140), work.Width), Math.Min(S(740), work.Height));
         KeyPreview = true;
-        var tips = new ToolTip();
+        var tips = Skin.Tip(new ToolTip());
 
         // ---------------- oben: Titel + Grafikkarte
         var top2 = new Panel { Dock = DockStyle.Top, Height = S(48), Padding = new Padding(S(16), S(10), S(16), 0) };
-        gpuText = new Label { Dock = DockStyle.Right, AutoSize = true, ForeColor = ThemeColors.Dimmed, Padding = new Padding(0, S(4), 0, 0) };
+        // Füllt den Rest rechts vom Titel; zu lange Meldungen enden mit „…“ (voller Text als Tooltip), statt den Titel zu überdecken
+        gpuText = new Label
+        {
+            Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.TopRight, ForeColor = ThemeColors.Dimmed,
+            Padding = new Padding(S(16), S(4), 0, 0),
+        };
         top2.Controls.Add(new Label { Text = "llama.cpp-Modelle", Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f) });
         top2.Controls.Add(gpuText);
+        gpuText.BringToFront();   // zuletzt andocken: nimmt den Platz neben dem Titel
 
         // ---------------- links: Liste + zwei gleich breite Knöpfe nebeneinander
         var left = new Panel { Dock = DockStyle.Left, Width = S(360), Padding = new Padding(S(12), S(4), S(6), S(12)) };
@@ -160,7 +168,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         cpuMoe = Number(0, 999);
         moeHint = Dimmed("Schichten");
         tips.SetToolTip(cpuMoe, "Experten-Gewichte der ersten N Schichten bleiben im Arbeitsspeicher – spart viel VRAM, etwas langsamer");
-        context = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(100), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, FlatStyle = FlatStyle.Flat };
+        context = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(100), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text };
         contextHint = Dimmed("");
         cacheType = Dropdown(S(230), "f16 (genau, groß)", "q8_0 (halb so groß, empfohlen)", "q4_0 (klein, etwas ungenauer)");
         flash = Dropdown(S(100), "an", "aus", "auto");
@@ -179,9 +187,15 @@ internal sealed class LlamaManagerWindow : WindowBase
             Control cell = fieldControl;
             if (hint != null)
             {
-                var z = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Padding = Padding.Empty };
+                // Mindesthöhe = Feldhöhe: die Zeile springt nicht, wenn das Feld ausgeblendet ist (dann steht nur der Hinweis da)
+                var z = new FlowLayoutPanel
+                {
+                    FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Padding = Padding.Empty,
+                    MinimumSize = new Size(0, fieldControl.Height),
+                };
                 fieldControl.Margin = new Padding(0);
-                hint.Margin = hint is Label ? new Padding(S(8), S(4), 0, 0) : new Padding(S(8), 0, 0, 0);
+                hint.Margin = new Padding(S(8), 0, 0, 0);
+                hint.Anchor = AnchorStyles.Left;   // senkrecht mittig zum Feld
                 z.Controls.AddRange(new[] { fieldControl, hint });
                 cell = z;
             }
@@ -259,11 +273,13 @@ internal sealed class LlamaManagerWindow : WindowBase
         tune = MakeButton("Optimieren …", ThemeColors.Surface);
         tips.SetToolTip(tune, "Strata sucht die schnellsten Einstellungen für diesen PC (strata tune auto) und speichert sie beim Preset");
         tune.Visible = false;
+        // Wie in „Bilder & Rezepte“: Statuszeile über den Knöpfen, Knöpfe 38 px – so stehen sie auf einer Linie mit denen unter der Liste
+        foreach (Button b in new[] { save, discard, measure, tune, remove }) b.MinimumSize = new Size(0, S(38));
         var detailButtons = TextLine(save, discard, measure, tune, remove);
-        detailButtons.Margin = new Padding(0, S(10), 0, 0);
+        detailButtons.Margin = new Padding(0, S(6), 0, 0);
         detailStatus = new Label { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(8), 0, 0) };
         var bottom = Column();
-        bottom.Controls.AddRange(new Control[] { detailButtons, detailStatus });
+        bottom.Controls.AddRange(new Control[] { detailStatus, detailButtons });
 
         detailTable.Controls.Add(header, 0, 0);
         detailTable.Controls.Add(middle, 0, 1);
@@ -297,7 +313,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         hfContext = Dropdown(S(90));
         foreach (int k in ContextSteps.Where(k => k <= 256)) hfContext.Items.Add(k + "k");
         hfContext.SelectedItem = "32k";
-        hfProgress = new ProgressBar { Dock = DockStyle.Fill, Height = S(10), Visible = false, Margin = new Padding(0, S(10), 0, 0), Style = ProgressBarStyle.Continuous };
+        hfProgress = new ProgressLine { Dock = DockStyle.Fill, Height = S(10), Visible = false, Margin = new Padding(0, S(10), 0, 0), Style = ProgressBarStyle.Continuous };
         hfStatus = new Label { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(6), 0, 0) };
         hfLoad = MakeButton("Herunterladen && eintragen", ThemeColors.AccentDark);
         hfCancel = MakeButton("Abbrechen", ThemeColors.Surface);
@@ -348,7 +364,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         foreach (Control c in new Control[] { name, additional }) c.TextChanged += (_, _) => FormChanged();
         foreach (ComboBox c in new[] { placement, cacheType, flash, mmproj }) c.SelectedIndexChanged += (_, _) => FormChanged();
         context.TextChanged += (_, _) => FormChanged();
-        foreach (NumericUpDown n in new[] { layers, cpuMoe, threads, ttl }) n.ValueChanged += (_, _) => FormChanged();
+        foreach (NumberBox n in new[] { layers, cpuMoe, threads, ttl }) n.ValueChanged += (_, _) => FormChanged();
         save.Click += async (_, _) => await SaveAsync();
         discard.Click += (_, _) => { if (current != null) Display(current); };
         measure.Click += async (_, _) => await MeasureAsync();
@@ -512,7 +528,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         Rectangle r = e.Bounds;
         object item = list.Items[e.Index];
         bool selected = (e.State & DrawItemState.Selected) != 0 && item is not Header;
-        using (var hg = new SolidBrush(selected ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        Skin.FillItem(g, r, this, selected, ThemeColors.Surface);
         using var bold = new Font(Font, FontStyle.Bold);
         using var small = new Font(Font.FontFamily, Font.Size * 0.88f);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
@@ -830,7 +846,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         int n = info?.Layers ?? 0;
         layers.Maximum = n > 0 ? n : 999;
         layers.Value = Math.Clamp(e.Placement == Placement.Mixed ? e.GpuLayers : n > 0 ? n : 99, 0, (int)layers.Maximum);
-        layersHint.Text = n > 0 ? $"von {n}" : "";
+        layerCount = n;
         cpuMoe.Maximum = n > 0 ? n : 999;
         cpuMoe.Value = Math.Clamp(e.CpuMoe, 0, (int)cpuMoe.Maximum);
         moeLabel.Visible = cpuMoe.Parent!.Visible = info?.IsMoe == true || e.CpuMoe > 0;
@@ -863,8 +879,17 @@ internal sealed class LlamaManagerWindow : WindowBase
     private void AdjustVisibility()
     {
         bool mixed = placement.SelectedIndex == 1, cpu = placement.SelectedIndex == 2;
-        layers.Enabled = mixed;
-        cpuMoe.Enabled = !cpu;
+        // Nicht einstellbare Werte als Text statt als gesperrtes Feld
+        layers.Visible = mixed;
+        layersHint.Text = mixed ? (layerCount > 0 ? $"von {layerCount}" : "")
+            : cpu ? "keine – läuft ganz auf dem Prozessor"
+            : layerCount > 0 ? $"alle {layerCount}" : "alle";
+        layersHint.ForeColor = mixed ? ThemeColors.Dimmed : ThemeColors.Text;
+        layersHint.Margin = new Padding(mixed ? S(8) : 0, 0, 0, 0);
+        cpuMoe.Visible = !cpu;
+        moeHint.Text = cpu ? "entfällt – läuft ganz auf dem Prozessor" : "Schichten";
+        moeHint.ForeColor = cpu ? ThemeColors.Text : ThemeColors.Dimmed;
+        moeHint.Margin = new Padding(cpu ? 0 : S(8), 0, 0, 0);
         flash.Enabled = true;
     }
 
@@ -1338,7 +1363,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        using (var hg = new SolidBrush(selected ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        Skin.FillItem(g, r, this, selected, ThemeColors.Surface);
         using var bold = new Font(Font, FontStyle.Bold);
         using var small = new Font(Font.FontFamily, Font.Size * 0.88f);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
@@ -1462,7 +1487,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
         bool selected = (e.State & DrawItemState.Selected) != 0;
-        using (var hg = new SolidBrush(selected ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        Skin.FillItem(g, r, this, selected, ThemeColors.Surface);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
         bool exists = File.Exists(Path.Combine(LlamaModels.ModelFolder, v.FirstFile));
         TextRenderer.DrawText(g, v.Label + (exists ? "   (schon geladen)" : ""), Font, new Rectangle(r.X + S(10), r.Y, r.Width - S(360), r.Height), ThemeColors.Text, tf);
@@ -1611,7 +1636,9 @@ internal sealed class LlamaManagerWindow : WindowBase
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int h = S(18);
             var track = new Rectangle(0, S(2), Width - 1, h);
-            using (var b = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border)) g.FillRectangle(b, track);
+            // Rund: Balken als Pille (wie Fortschrittsbalken), Eckig: Rechteck
+            using var trackPath = Skin.RoundedRect(track, Skin.ControlRadius(this) > 0 ? h / 2f : 0);
+            using (var b = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border)) g.FillPath(b, trackPath);
             using var small = new Font(Font.FontFamily, Font.Size * 0.85f);
             if (s == null)
             {
@@ -1627,6 +1654,7 @@ internal sealed class LlamaManagerWindow : WindowBase
                 ("Puffer", s.Buffer, Color.FromArgb(0x8A, 0x84, 0x99)), ("Bild", s.Image, ThemeColors.Green),
             };
             float x = 0;
+            g.SetClip(trackPath);
             foreach (var (_, bytes, color) in parts)
             {
                 float w = (float)(bytes / scale * track.Width);
@@ -1644,11 +1672,13 @@ internal sealed class LlamaManagerWindow : WindowBase
                     using var red = new SolidBrush(Color.FromArgb(120, ThemeColors.Red));
                     g.FillRectangle(red, gx, track.Y, x - gx, h);
                 }
+                g.ResetClip();
                 using var borderColor = new Pen(ThemeColors.Text, S(2));
                 g.DrawLine(borderColor, gx, track.Y - S(2), gx, track.Bottom + S(2));
                 using var stroke = new Pen(ThemeColors.Dimmed, 1) { DashStyle = DashStyle.Dash };
                 g.DrawLine(stroke, rx, track.Y, rx, track.Bottom);
             }
+            g.ResetClip();
             if (measured is long m)
             {
                 float mx = (float)(m / scale * track.Width);
@@ -1661,7 +1691,9 @@ internal sealed class LlamaManagerWindow : WindowBase
             foreach (var (n, bytes, color) in parts)
             {
                 if (bytes <= 0) continue;
-                using (var b = new SolidBrush(color)) g.FillRectangle(b, lx, ly + S(5), S(10), S(10));
+                using (var b = new SolidBrush(color))
+                using (var dot = Skin.RoundedRect(new RectangleF(lx, ly + S(5), S(10), S(10)), Skin.ControlRadius(this) > 0 ? S(3) : 0))
+                    g.FillPath(b, dot);
                 string t = $"{n} {bytes / 1073741824.0:0.0}";
                 TextRenderer.DrawText(g, t, small, new Point(lx + S(14), ly + S(2)), ThemeColors.Dimmed);
                 lx += S(14) + TextRenderer.MeasureText(t, small).Width + S(10);

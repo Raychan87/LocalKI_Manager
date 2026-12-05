@@ -33,7 +33,7 @@ internal static class Ui
 
     public static ThemedComboBox NewCombo(params object[] items)
     {
-        var c = new ThemedComboBox();
+        var c = new ThemedComboBox { Font = BaseFont };
         c.Items.AddRange(items);
         if (items.Length > 0) c.SelectedIndex = 0;
         return c;
@@ -52,79 +52,29 @@ internal static class Ui
         Text = text, Font = BaseFont, AutoSize = true, ForeColor = color ?? Palette.Text, BackColor = Color.Transparent, UseMnemonic = false,
     };
 
-    public static TextBox NewInput(string placeholder = "") => new()
+    /// <summary>Einzeiliges Textfeld, so hoch wie Knöpfe (32 px); Rahmen rund oder eckig zeichnet <see cref="Skin"/>.</summary>
+    public static TextBox NewInput(string placeholder = "")
     {
-        PlaceholderText = placeholder, Font = BaseFont, BackColor = Palette.Surface, ForeColor = Palette.Text, BorderStyle = BorderStyle.FixedSingle,
-    };
+        var t = new TextBox
+        {
+            PlaceholderText = placeholder, Font = BaseFont, BackColor = Palette.Surface, ForeColor = Palette.Text, BorderStyle = BorderStyle.FixedSingle,
+            AutoSize = false,
+        };
+        t.Height = RowHeight(t);
+        return t;
+    }
 
     public static CheckBox NewCheckBox(string text) => new()
     {
         Text = text, Font = BaseFont, AutoSize = true, ForeColor = Palette.Text, FlatStyle = FlatStyle.Flat, Margin = Padding.Empty, UseMnemonic = false,
     };
 
-    public static NumericUpDown NewNumber(int min, int max, int value) => new()
+    /// <summary>Zahlenfeld (ohne Pfeilknöpfe: Pfeiltasten und Mausrad), so hoch wie Knöpfe.</summary>
+    public static NumberBox NewNumber(int min, int max, int value)
     {
-        Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max), Font = BaseFont,
-        BackColor = Palette.Surface, ForeColor = Palette.Text, BorderStyle = BorderStyle.FixedSingle,
-    };
-}
-
-/// <summary>
-/// Auswahlfeld in den Farben der Palette: Einträge selbst gezeichnet (keine blaue Systemmarkierung), Pfeil-Bereich übermalt,
-/// Höhe exakt einstellbar (<see cref="SetHeight"/>) – damit es so hoch ist wie die Knöpfe daneben.
-/// </summary>
-internal sealed class ThemedComboBox : ComboBox
-{
-    private const int WM_PAINT = 0x0F;
-
-    public ThemedComboBox()
-    {
-        DropDownStyle = ComboBoxStyle.DropDownList;
-        DrawMode = DrawMode.OwnerDrawFixed;
-        FlatStyle = FlatStyle.Flat;
-        Font = Ui.BaseFont;
-        BackColor = Palette.Surface;
-        ForeColor = Palette.Text;
-        Margin = Padding.Empty;
-        SetHeight(Ui.RowHeight(this));
-        HandleCreated += (_, _) => SetHeight(Ui.RowHeight(this));   // erst mit Handle ist der Rand sicher bekannt
-    }
-
-    /// <summary>Gesamthöhe in Pixeln (ItemHeight wird passend gewählt).</summary>
-    public void SetHeight(int height)
-    {
-        int border = Height - ItemHeight;
-        ItemHeight = Math.Max(Font.Height, height - border);
-    }
-
-    protected override void OnDrawItem(DrawItemEventArgs e)
-    {
-        if (e.Index < 0) return;
-        bool inEditField = (e.State & DrawItemState.ComboBoxEdit) != 0;
-        bool selected = !inEditField && (e.State & DrawItemState.Selected) != 0;
-        using (var bg = new SolidBrush(selected ? Palette.AccentDark : Palette.Surface))
-            e.Graphics.FillRectangle(bg, e.Bounds);
-        Rectangle r = Rectangle.Inflate(e.Bounds, -Ui.S(this, 4), 0);
-        TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, r, Enabled ? Palette.Text : Palette.Dimmed,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-    }
-
-    protected override void WndProc(ref Message m)
-    {
-        base.WndProc(ref m);
-        if (m.Msg != WM_PAINT || DropDownStyle == ComboBoxStyle.Simple) return;
-        using Graphics g = Graphics.FromHwnd(Handle);
-        int bw = SystemInformation.VerticalScrollBarWidth;
-        var button = new Rectangle(Width - bw - 1, 1, bw, Height - 2);
-        using (var bg = new SolidBrush(Palette.Surface)) g.FillRectangle(bg, button);
-        // Pfeil (Chevron)
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        float mx = button.Left + button.Width / 2f, my = button.Top + button.Height / 2f, s = Ui.S(this, 4);
-        using (var pen = new Pen(Enabled ? Palette.Dimmed : Palette.Border, Math.Max(1.5f, Ui.S(this, 2) * 0.75f)))
-            g.DrawLines(pen, new[] { new PointF(mx - s, my - s / 2), new PointF(mx, my + s / 2), new PointF(mx + s, my - s / 2) });
-        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
-        using var frame = new Pen(Focused || DroppedDown ? Palette.Accent : Palette.Border);
-        g.DrawRectangle(frame, 0, 0, Width - 1, Height - 1);
+        var n = new NumberBox { Font = BaseFont, AutoSize = false, Minimum = min, Maximum = max, Value = Math.Clamp(value, min, max) };
+        n.Height = RowHeight(n);
+        return n;
     }
 }
 
@@ -151,17 +101,42 @@ internal sealed class TextFrame : Panel
         Dwm.ThemedScrollBars(Box);
         Box.GotFocus += (_, _) => Invalidate();
         Box.LostFocus += (_, _) => Invalidate();
+        // Bildlaufleiste nur, wenn der Text nicht hineinpasst
+        Box.ScrollBars = ScrollBars.None;
+        Box.TextChanged += (_, _) => UpdateScrollBar();
+        Box.SizeChanged += (_, _) => UpdateScrollBar();
+        Box.FontChanged += (_, _) => UpdateScrollBar();
+        Box.HandleCreated += (_, _) => UpdateScrollBar();
         Controls.Add(Box);
         Padding = new Padding(Ui.S(this, 10), Ui.S(this, 8), Ui.S(this, 2), Ui.S(this, 8));
         Click += (_, _) => Box.Focus();
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnPaintBackground(PaintEventArgs e) =>
+        Skin.FillFrame(e.Graphics, ClientRectangle, Skin.SurfaceRadius(this), Skin.BackOf(Parent), Palette.Surface,
+            Box.Focused ? Palette.Accent : Palette.Border);
+
+    /// <summary>
+    /// Bildlaufleiste ein, sobald mehr Zeilen da sind als sichtbar, sonst aus. Stabil: Mit Leiste wird der Text schmaler und
+    /// hat eher mehr Zeilen – einmal nötig, bleibt sie nötig, bis wirklich genug Platz ist.
+    /// </summary>
+    private void UpdateScrollBar()
     {
-        base.OnPaint(e);
-        using var pen = new Pen(Box.Focused ? Palette.Accent : Palette.Border);
-        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        if (!Box.IsHandleCreated || updatingBars) return;
+        const int EM_GETLINECOUNT = 0xBA, EM_GETFIRSTVISIBLELINE = 0xCE;
+        int lines = (int)Native.SendMessage(Box.Handle, EM_GETLINECOUNT, 0, 0);
+        int first = (int)Native.SendMessage(Box.Handle, EM_GETFIRSTVISIBLELINE, 0, 0);
+        int visible = Math.Max(1, Box.ClientSize.Height / Math.Max(1, Box.Font.Height));
+        bool need = first > 0 || lines > visible;
+        var wanted = need ? ScrollBars.Vertical : ScrollBars.None;
+        if (Box.ScrollBars == wanted) return;
+        updatingBars = true;
+        Box.ScrollBars = wanted;   // erzeugt das Fenster nicht neu, ändert nur den Stil
+        Dwm.ThemedScrollBars(Box);
+        updatingBars = false;
     }
+
+    private bool updatingBars;
 }
 
 /// <summary>
@@ -215,13 +190,17 @@ internal sealed class HintBar : Panel
         message.SetBounds(S(16), p, Math.Max(50, TextWidth(Width)), Height - 2 * p);
     }
 
-    protected override void OnPaint(PaintEventArgs e)
+    protected override void OnPaintBackground(PaintEventArgs e)
     {
-        base.OnPaint(e);
-        using var pen = new Pen(Palette.Yellow);
-        e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        Graphics g = e.Graphics;
+        int radius = Skin.SurfaceRadius(this);
+        Skin.FillFrame(g, ClientRectangle, radius, Skin.BackOf(Parent), Palette.Surface, Palette.Yellow);
+        // gelber Streifen links, innerhalb der Rundung
+        using var path = Skin.RoundedRect(new RectangleF(0, 0, Width, Height), radius);
+        g.SetClip(path);
         using var brush = new SolidBrush(Palette.Yellow);
-        e.Graphics.FillRectangle(brush, 0, 0, S(4), Height);
+        g.FillRectangle(brush, 0, 0, S(4), Height);
+        g.ResetClip();
     }
 
     private int S(int px) => Ui.S(this, px);

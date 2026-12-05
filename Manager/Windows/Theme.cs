@@ -13,24 +13,34 @@ internal sealed record ColorScheme(
 }
 
 /// <summary>
-/// Farben für Hell und Dunkel mit Lila als Akzent (gleiche Werte wie Translate und Chat). Alle Fenster lesen die Farben
-/// über diese Klasse; <see cref="Recolor"/> färbt offene Fenster beim Wechsel um.
+/// Farben für Hell und Dunkel (gleiche Werte wie Translate und Chat); die Akzentfarben kommen aus der gemeinsamen
+/// Einstellung <see cref="Appearance"/> (Farbsatz oder „Wie Windows“). Alle Fenster lesen die Farben über diese Klasse;
+/// <see cref="Recolor"/> färbt offene Fenster beim Wechsel um.
 /// </summary>
 internal static class ThemeColors
 {
-    public static readonly ColorScheme DarkScheme = new(true,
+    /// <summary>Grundschema Dunkel mit Lila; daraus die festen Farben der Tray-LED.</summary>
+    private static readonly ColorScheme DarkScheme = new(true,
         Background: Color.FromArgb(0x1C, 0x1A, 0x22), Surface: Color.FromArgb(0x26, 0x23, 0x2E), Border: Color.FromArgb(0x3A, 0x35, 0x45),
         Text: Color.FromArgb(0xE8, 0xE6, 0xED), Dimmed: Color.FromArgb(0x9A, 0x95, 0xA6), Accent: Color.FromArgb(0xA6, 0x6B, 0xFF),
         AccentDark: Color.FromArgb(0x4A, 0x33, 0x75), AccentHover: Color.FromArgb(0x5A, 0x40, 0x8C),
         Red: Color.FromArgb(0xE5, 0x53, 0x4B), Yellow: Color.FromArgb(0xE8, 0xC1, 0x3E), Green: Color.FromArgb(0x3F, 0xC3, 0x80),
         Blue: Color.FromArgb(0x4B, 0x9B, 0xFF));
 
-    public static readonly ColorScheme LightScheme = new(false,
+    private static readonly ColorScheme LightScheme = new(false,
         Background: Color.FromArgb(0xF7, 0xF6, 0xFA), Surface: Color.FromArgb(0xFF, 0xFF, 0xFF), Border: Color.FromArgb(0xD6, 0xD2, 0xDE),
         Text: Color.FromArgb(0x1E, 0x1B, 0x24), Dimmed: Color.FromArgb(0x6B, 0x65, 0x77), Accent: Color.FromArgb(0x7B, 0x3F, 0xE4),
         AccentDark: Color.FromArgb(0xE9, 0xDF, 0xFC), AccentHover: Color.FromArgb(0xDC, 0xCB, 0xFA),
         Red: Color.FromArgb(0xC6, 0x2F, 0x28), Yellow: Color.FromArgb(0x8A, 0x61, 0x00), Green: Color.FromArgb(0x1E, 0x8A, 0x4C),
         Blue: Color.FromArgb(0x2F, 0x6F, 0xD6));
+
+    /// <summary>Schema für Hell oder Dunkel mit dem eingestellten Akzent. Statusfarben (Rot, Gelb, Grün, Blau) bleiben fest.</summary>
+    private static ColorScheme Scheme(bool dark)
+    {
+        AccentColors a = Appearance.AccentFor(dark);
+        static Color C(Rgb c) => Color.FromArgb(c.R, c.G, c.B);
+        return (dark ? DarkScheme : LightScheme) with { Accent = C(a.Accent), AccentDark = C(a.AccentDark), AccentHover = C(a.AccentHover) };
+    }
 
     public static ColorScheme Current { get; private set; } = DarkScheme;
     public static bool IsDark => Current.IsDark;
@@ -65,12 +75,15 @@ internal static class ThemeColors
         _ => DarkScheme.Green,
     };
 
-    /// <summary>Schema nach der Einstellung wählen. true = es hat sich geändert (offene Fenster dann mit <see cref="Recolor"/> umfärben).</summary>
-    public static bool Use(AppTheme theme)
+    /// <summary>
+    /// Schema nach der gemeinsamen Einstellung (<see cref="Appearance"/>: Design und Akzent) wählen. true = es hat sich geändert
+    /// (offene Fenster dann mit <see cref="Recolor"/> umfärben).
+    /// </summary>
+    public static bool Use()
     {
-        bool dark = theme switch { AppTheme.Light => false, AppTheme.Dark => true, _ => !SystemUsesLightTheme() };
-        ColorScheme next = dark ? DarkScheme : LightScheme;
-        if (ReferenceEquals(next, Current)) return false;
+        bool dark = Appearance.Theme switch { AppTheme.Light => false, AppTheme.Dark => true, _ => !SystemUsesLightTheme() };
+        ColorScheme next = Scheme(dark);
+        if (next == Current) return false;
         Current = next;
         return true;
     }
@@ -178,6 +191,28 @@ internal sealed class MenuRenderer : ToolStripProfessionalRenderer
 {
     public MenuRenderer() : base(new MenuColorTable()) { RoundedEdges = false; }
 
+    /// <summary>Aufklappmenüs: Ecken und Rahmen über DWM (rund oder eckig nach der Form).</summary>
+    protected override void Initialize(ToolStrip toolStrip)
+    {
+        base.Initialize(toolStrip);
+        if (toolStrip is ToolStripDropDown menu) Skin.Menu(menu);
+    }
+
+    /// <summary>Gewählter Eintrag: abgesetzte Markierung, rund oder eckig wie in Listen.</summary>
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (!e.Item.Selected || !e.Item.Enabled) return;
+        var r = new Rectangle(Skin.Scale(e.ToolStrip!, 4), 1, e.Item.Width - Skin.Scale(e.ToolStrip!, 8), e.Item.Height - 2);
+        Skin.FillFrame(e.Graphics, r, Skin.ControlRadius(e.ToolStrip!), ThemeColors.Surface, ThemeColors.AccentDark, Color.Empty);
+    }
+
+    /// <summary>Rahmen: bei „Rund“ zeichnet ihn Windows (mit runden Ecken), bei „Eckig“ hier.</summary>
+    protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+    {
+        if (e.ToolStrip is ToolStripDropDown && Appearance.Shape == AppShape.Round && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+        base.OnRenderToolStripBorder(e);
+    }
+
     protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
     {
         e.TextColor = e.Item.Enabled ? ThemeColors.Text : ThemeColors.Dimmed;
@@ -237,6 +272,9 @@ internal static class Dwm
     {
         int on = ThemeColors.IsDark ? 1 : 0;
         try { DwmSetWindowAttribute(hwnd, 20, ref on, sizeof(int)); } catch { }   // DWMWA_USE_IMMERSIVE_DARK_MODE
+        // Fensterecken nach der Form: „Eckig“ = eckig, „Rund“ = wie Windows 11 (ältere Windows-Fassungen ignorieren das)
+        int corners = Appearance.Shape == AppShape.Square ? 1 : 0;   // DWMWCP_DONOTROUND bzw. DWMWCP_DEFAULT
+        try { DwmSetWindowAttribute(hwnd, 33, ref corners, sizeof(int)); } catch { }   // DWMWA_WINDOW_CORNER_PREFERENCE
     }
 
     /// <summary>Bildlaufleisten (Listen, mehrzeilige Textfelder) passend zu <see cref="ThemeColors"/>, auch nachträglich beim Wechsel.</summary>
@@ -245,12 +283,5 @@ internal static class Dwm
         void Apply() { try { SetWindowTheme(c.Handle, ThemeColors.IsDark ? "DarkMode_Explorer" : "Explorer", null); } catch { } }
         if (c.IsHandleCreated) Apply();
         else c.HandleCreated += (_, _) => Apply();
-    }
-
-    /// <summary>Bildlaufleisten aller Listen und mehrzeiligen Textfelder in einem Fenster anpassen (beim Öffnen).</summary>
-    public static void ThemedScrollBarsIn(Control root)
-    {
-        if (root is ListBox or TextBoxBase { Multiline: true }) ThemedScrollBars(root);
-        foreach (Control child in root.Controls) ThemedScrollBarsIn(child);
     }
 }

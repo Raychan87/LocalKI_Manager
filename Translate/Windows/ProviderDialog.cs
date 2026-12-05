@@ -38,6 +38,7 @@ internal sealed class ProviderDialog : Form
         MinimumSize = new Size(S(640), S(480));
         Size = new Size(S(860), S(640));
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
+        Load += (_, _) => Skin.Apply(this);   // Form (Rund/Eckig) für alle Bedienelemente
 
         nameLabel = Ui.RowLabel("Name");
         urlLabel = Ui.RowLabel("Adresse");
@@ -57,7 +58,8 @@ internal sealed class ProviderDialog : Form
         status.AutoEllipsis = true;
         hint = Ui.RowLabel("Angehakte Modelle stehen in der Auswahl; neue sind oben und nicht angehakt. Bild und Kontext: " +
                            "„Automatisch“ bzw. leer = wie erkannt (Spalte „Erkannt“), sonst von Hand einstellen.", Palette.Dimmed);
-        hint.AutoEllipsis = true;
+        hint.AutoEllipsis = false;   // bricht um (Höhe in OnLayout)
+        hint.TextAlign = ContentAlignment.TopLeft;
         grid = NewGrid();
 
         Controls.AddRange(new Control[] { nameLabel, urlLabel, keyLabel, name, url, key, showKey, enabled, fetchButton, status, hint,
@@ -109,8 +111,7 @@ internal sealed class ProviderDialog : Form
         g.CellValueChanged += (_, _) => UpdateCount();
         g.CurrentCellDirtyStateChanged += (_, _) => { if (g.IsCurrentCellDirty && g.CurrentCell is DataGridViewCheckBoxCell) g.CommitEdit(DataGridViewDataErrorContexts.Commit); };
         g.DataError += (_, e) => e.ThrowException = false;
-        Dwm.ThemedScrollBars(g);
-        return g;
+        return g;   // Rahmen und Bildlaufleisten: Skin
     }
 
     protected override void OnLayout(LayoutEventArgs e)
@@ -138,8 +139,10 @@ internal sealed class ProviderDialog : Form
         fetchButton.SetBounds(r + lw, y, fw, h);
         status.SetBounds(fetchButton.Right + g, y, Math.Max(0, w - r - fetchButton.Right - g), h);
         y += h + g;
-        hint.SetBounds(r, y, w - 2 * r, h);
-        y += h;
+        int hintHeight = TextRenderer.MeasureText(hint.Text, hint.Font, new Size(w - 2 * r, int.MaxValue),
+            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+        hint.SetBounds(r, y, w - 2 * r, hintHeight);
+        y += hintHeight + g;
 
         int yBottom = ClientSize.Height - r - h;
         grid.SetBounds(r, y, w - 2 * r, Math.Max(S(80), yBottom - g - y));

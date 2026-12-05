@@ -583,6 +583,141 @@ function pasteText(text) {
   if (t.field.tagName !== "TEXTAREA") text = text.replace(/\r?\n/g, " ");
   document.execCommand("insertText", false, text);
 }
+// ------------------------------------------------------------------ Aufklapplisten
+// Die eingebaute Liste von <select> zeichnet Windows: immer rund und mit eigener Markierung. Darum öffnet ein Klick (oder
+// Alt+↓, F4, Leertaste, Enter) eine eigene Liste im Stil des Kontextmenüs – sie folgt Design, Form und Akzentfarbe.
+// Gewählt wird wie gewohnt: Maus, Pfeiltasten, Pos1/Ende, Bild↑/↓, Anfangsbuchstabe, Enter; Esc oder Tab schließt.
+const selectList = el("div"); selectList.id = "selectList"; selectList.hidden = true; document.body.append(selectList);
+let openSelect = null, selectActive = -1;
+
+const isDropdown = (t) => t instanceof HTMLSelectElement && !t.multiple && t.size <= 1;
+
+function openSelectList(s) {
+  if (s.disabled) return;
+  closeSelectList();
+  selectList.innerHTML = "";
+  for (const child of s.children) {
+    if (child.tagName === "OPTGROUP") {
+      selectList.append(el("div", "optGroup", child.label));
+      for (const o of child.children) addSelectOption(o);
+    } else if (child.tagName === "OPTION") addSelectOption(child);
+  }
+  openSelect = s;
+  s.classList.add("open");
+  s.focus();
+  selectList.hidden = false;
+  // Unter dem Feld, mindestens so breit; passt sie unten nicht, nach oben aufklappen
+  const r = s.getBoundingClientRect(), gap = 4, edge = 8;
+  selectList.style.minWidth = r.width + "px";
+  selectList.style.maxHeight = "none";
+  const below = innerHeight - r.bottom - gap - edge, above = r.top - gap - edge;
+  const up = selectList.offsetHeight > below && above > below;
+  selectList.style.maxHeight = Math.max(80, Math.min(up ? above : below, 420)) + "px";
+  selectList.style.left = Math.max(edge, Math.min(r.left, innerWidth - selectList.offsetWidth - edge)) + "px";
+  selectList.style.top = (up ? r.top - gap - selectList.offsetHeight : r.bottom + gap) + "px";
+  setSelectActive(s.selectedIndex);
+}
+
+function addSelectOption(o) {
+  const d = el("div", "option" + (o.selected ? " selected" : "") + (o.disabled ? " disabled" : ""), o.textContent);
+  d.dataset.index = o.index;
+  if (o.title) d.title = o.title;
+  selectList.append(d);
+}
+
+function closeSelectList() {
+  if (!openSelect) return;
+  openSelect.classList.remove("open");
+  openSelect = null;
+  selectList.hidden = true;
+}
+
+function setSelectActive(i) {
+  selectActive = i;
+  for (const d of selectList.querySelectorAll(".option")) {
+    const on = +d.dataset.index === i;
+    d.classList.toggle("active", on);
+    if (on) d.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function chooseSelect(i) {
+  const s = openSelect;
+  closeSelectList();
+  if (!s || i < 0 || s.options[i]?.disabled) return;
+  if (s.selectedIndex !== i) {
+    s.selectedIndex = i;
+    s.dispatchEvent(new Event("input", { bubbles: true }));
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+}
+
+/** Nächste wählbare Zeile ab i in Richtung step (überspringt ausgegraute). */
+function nextSelectable(i, step) {
+  const o = openSelect.options;
+  for (let k = i + step; k >= 0 && k < o.length; k += step) if (!o[k].disabled) return k;
+  return i;
+}
+
+selectList.addEventListener("mousedown", (e) => e.preventDefault());   // Fokus bleibt auf dem Feld
+selectList.addEventListener("mousemove", (e) => {
+  const d = e.target.closest(".option:not(.disabled)");
+  if (d && +d.dataset.index !== selectActive) setSelectActive(+d.dataset.index);
+});
+selectList.addEventListener("click", (e) => {
+  const d = e.target.closest(".option:not(.disabled)");
+  if (d) chooseSelect(+d.dataset.index);
+});
+document.addEventListener("mousedown", (e) => {
+  if (e.target.closest?.("#selectList")) return;
+  if (isDropdown(e.target) && e.button === 0) {
+    e.preventDefault();
+    if (openSelect === e.target) closeSelectList(); else openSelectList(e.target);
+    return;
+  }
+  closeSelectList();
+}, true);
+document.addEventListener("keydown", (e) => {
+  if (!openSelect) {
+    if (isDropdown(e.target) && (e.key === "F4" || e.key === " " || e.key === "Enter" || (e.altKey && (e.key === "ArrowDown" || e.key === "ArrowUp")))) {
+      e.preventDefault();
+      openSelectList(e.target);
+    }
+    return;
+  }
+  const n = openSelect.options.length, page = 8;
+  let i = selectActive;
+  switch (e.key) {
+    case "ArrowDown": i = nextSelectable(i, 1); break;
+    case "ArrowUp": i = nextSelectable(i, -1); break;
+    case "Home": i = nextSelectable(-1, 1); break;
+    case "End": i = nextSelectable(n, -1); break;
+    case "PageDown": i = nextSelectable(Math.min(n - 1, i + page) - 1, 1); break;
+    case "PageUp": i = nextSelectable(Math.max(0, i - page) + 1, -1); break;
+    case "Enter": case " ": e.preventDefault(); e.stopImmediatePropagation(); chooseSelect(selectActive); return;
+    case "Escape": case "F4": e.preventDefault(); e.stopImmediatePropagation(); closeSelectList(); return;
+    case "Tab": closeSelectList(); return;
+    default:
+      if (e.key.length === 1 && !e.ctrlKey && !e.altKey) {
+        // Anfangsbuchstabe: nächster Eintrag, der damit beginnt (Sinnbilder wie 👁 am Anfang zählen nicht)
+        const key = e.key.toLowerCase(), o = openSelect.options;
+        for (let k = 1; k <= n; k++) {
+          const j = (selectActive + k) % n;
+          if (!o[j].disabled && o[j].textContent.replace(/^[^\p{L}\p{N}]+/u, "").toLowerCase().startsWith(key)) { i = j; break; }
+        }
+        break;
+      }
+      return;
+  }
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  setSelectActive(i);
+}, true);
+// Seite rollt (nicht die Liste selbst), Fenstergröße ändert sich oder das Fenster verliert den Fokus: Liste zu
+document.addEventListener("scroll", (e) => { if (openSelect && e.target !== selectList) closeSelectList(); }, true);
+addEventListener("resize", closeSelectList);
+addEventListener("blur", closeSelectList);
+
 $("#lightbox").onclick = () => $("#lightbox").hidden = true;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#providerDialog").hidden) { $("#providerDialog").hidden = true; providerEdit = null; return; }
@@ -763,7 +898,10 @@ function openSettings() {
   $("#settingsMemoryCurate").checked = e.memoryCurate !== false;
   fillModelSelect($("#settingsMemoryModel"), e.memoryModel || "", "Wie der Chat");
   post({ type: "memoryLoad" });
-  $("#settingsTheme").value = e.theme || "system";
+  const a = state.appearance || {};
+  $("#settingsTheme").value = a.theme || "system"; $("#settingsShape").value = a.shape || "round";
+  state.preview = { theme: a.theme || "system", shape: a.shape || "round", accent: a.accent || "purple" };
+  buildSwatches();
   showSettingsPage("settingsConnection");
   $("#settings").hidden = false; $("#settingsServer").focus();
 }
@@ -774,25 +912,64 @@ function showSettingsPage(id) {
 for (const t of document.querySelectorAll("#settingsTabs .tab")) t.onclick = () => showSettingsPage(t.dataset.page);
 $("#settingsButton").onclick = openSettings;
 
-// Design: „system“ folgt dem Hell/Dunkel des Systems (auch bei einem Wechsel); das Fenster (Titelleiste) zieht über {type:"theme"} mit
+// Aussehen (gemeinsam für alle LokalKI-Programme, kommt über {type:"appearance"}): Design (Hell/Dunkel/System), Form (Rund/Eckig)
+// und Akzentfarbe. „system“ folgt dem Hell/Dunkel des Systems (auch bei einem Wechsel); das Fenster (Titelleiste) zieht über
+// {type:"theme"} mit. Solange die Einstellungen offen sind, gilt die Vorschau (state.preview); „Abbrechen“ stellt zurück.
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function currentLook() { return state.preview || state.appearance || { theme: "system", shape: "round", accent: "purple" }; }
+function isDark(theme) { return theme === "dark" || (theme === "system" && systemDark.matches); }
 function applyTheme() {
-  const theme = state.settings.theme || "system";
-  const dark = theme === "dark" || (theme === "system" && systemDark.matches);
+  const look = currentLook();
+  const dark = isDark(look.theme);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.shape = look.shape === "square" ? "square" : "round";
   $("#codeDark").disabled = !dark; $("#codeLight").disabled = dark;
+  applyAccent(look.accent);
   post({ type: "theme", dark });
 }
-systemDark.addEventListener("change", () => { if ((state.settings.theme || "system") === "system") applyTheme(); });
-$("#settingsCancel").onclick = () => $("#settings").hidden = true;
+/** Akzentfarben als eigene Regeln für Dunkel und Hell – so stimmen sie auch beim Druck (immer hell) und beim Systemwechsel. */
+function applyAccent(id) {
+  const set = state.appearance?.accents?.[id] || state.appearance?.accents?.purple;
+  if (!set) return;
+  const vars = (c, dark) => `--accent:${c.accent};--accentDark:${c.accentDark};--accentHover:${c.accentHover};--accentLine:${c.accentLine};` +
+    `--accentSoft:${c.accentSoft};--link:${c.link};--quote:${dark ? c.accentDark : c.accentLine};--dragOver:${c.accentSoft};`;
+  let style = $("#accentStyle");
+  if (!style) { style = document.createElement("style"); style.id = "accentStyle"; document.head.append(style); }
+  style.textContent = `:root{${vars(set.dark, true)}}:root[data-theme="light"]{${vars(set.light, false)}}`;
+}
+/** Farbfelder: „Wie Windows“ (nur Windows) und die zehn Farbsätze, jeweils im Ton des gerade gezeigten Designs. */
+function buildSwatches() {
+  const box = $("#settingsAccent"); box.innerHTML = "";
+  const a = state.appearance; if (!a) return;
+  const mode = isDark(currentLook().theme) ? "dark" : "light";
+  const add = (id, name, isWindows) => {
+    const colors = a.accents[id]; if (!colors) return;
+    const b = el("button", "swatch" + (isWindows ? " windows" : ""), isWindows ? name : "");
+    b.type = "button"; b.title = name; b.setAttribute("role", "radio");
+    if (isWindows) b.style.borderLeft = `6px solid ${colors[mode].accent}`; else b.style.background = colors[mode].accent;
+    const on = state.preview.accent === id;
+    b.classList.toggle("on", on); b.setAttribute("aria-checked", on);
+    b.onclick = () => { state.preview.accent = id; applyTheme(); buildSwatches(); };
+    box.append(b);
+  };
+  if (a.windowsAccent) add("windows", "Wie Windows", true);
+  for (const p of a.presets) add(p.id, p.name, false);
+}
+$("#settingsTheme").onchange = () => { state.preview.theme = $("#settingsTheme").value; applyTheme(); buildSwatches(); };
+$("#settingsShape").onchange = () => { state.preview.shape = $("#settingsShape").value; applyTheme(); };
+systemDark.addEventListener("change", () => { if (currentLook().theme === "system") { applyTheme(); if (state.preview) buildSwatches(); } });
+$("#settingsCancel").onclick = () => { $("#settings").hidden = true; state.preview = null; applyTheme(); };
 $("#settingsSave").onclick = () => {
+  const look = state.preview || currentLook();
   const e = { type: "saveSettings", server: $("#settingsServer").value.trim() || "127.0.0.1", swapPort: Number($("#settingsSwapPort").value) || 9292,
     mcpPort: Number($("#settingsMcpPort").value) || 9294, key: $("#settingsKey").value.trim(), deleteKey: $("#settingsDeleteKey").checked,
     memoryEnabled: $("#settingsMemoryEnabled").checked, memoryCurate: $("#settingsMemoryCurate").checked,
-    memoryModel: $("#settingsMemoryModel").value, theme: $("#settingsTheme").value };
+    memoryModel: $("#settingsMemoryModel").value, theme: look.theme, shape: look.shape, accent: look.accent };
   Object.assign(state.settings, { server: e.server, swapPort: e.swapPort, mcpPort: e.mcpPort, memoryEnabled: e.memoryEnabled, memoryCurate: e.memoryCurate,
-    memoryModel: e.memoryModel, theme: e.theme, keySet: state.settings.keySet || !!e.key });
-  applyTheme();
+    memoryModel: e.memoryModel, keySet: state.settings.keySet || !!e.key });
+  // gleich übernehmen; die Bestätigung (und andere Programme) kommt über {type:"appearance"}
+  if (state.appearance) Object.assign(state.appearance, { theme: e.theme, shape: e.shape, accent: e.accent });
+  state.preview = null; applyTheme();
   post(e); $("#settings").hidden = true; $("#connectionText").textContent = "verbinde …";
 };
 
@@ -2118,7 +2295,9 @@ function showAttachmentList() {
 // ---------------- Bilder des PCs (Bilder-Ordner von ComfyUI über den Bild-MCP; klappt auch vom Notebook)
 
 // selected: markierte Pfade (Mehrfachauswahl wie im Explorer: Strg = einzeln, Umschalt = Bereich ab anchor)
-const pcImages = { loaded: false, list: [], pending: new Map(), cache: new Map(), observer: null, counter: 0, selected: new Set(), anchor: null };
+// queue/active/tries: Vorschaubilder höchstens 4 gleichzeitig anfragen, Fehlschläge bis zu zweimal wiederholen
+const pcImages = { loaded: false, list: [], pending: new Map(), cache: new Map(), observer: null, counter: 0, selected: new Set(), anchor: null,
+  queue: [], active: 0, tries: new Map() };
 
 function loadPcImages() {
   pcImages.loaded = true;
@@ -2142,6 +2321,7 @@ function showPcImages(m) {
   for (const p of [...pcImages.selected]) if (!paths.has(p)) pcImages.selected.delete(p);
   if (!paths.has(pcImages.anchor)) pcImages.anchor = null;
   pcImages.observer?.disconnect();
+  pcImages.queue = []; pcImages.tries.clear();
   if (m.error) { z.append(el("div", "muted small", m.error)); pcImages.loaded = false; return; }
   if (!pcImages.list.length) { z.append(el("div", "muted small", "Noch keine fertigen Bilder auf dem PC.")); return; }
   pcImages.observer = new IntersectionObserver((entries) => {
@@ -2218,17 +2398,33 @@ function deletePcImages(images) {
   else post({ type: "pcImageAction", action: "delete", paths: images.map((i) => i.path) });
 }
 
-function requestThumb(t) {
-  const id = "t" + (++pcImages.counter);
-  pcImages.pending.set(id, t);
-  post({ type: "pcThumb", id, path: t.dataset.path });
+/** Vorschaubild anfragen – über eine Warteschlange: viele gleichzeitige Anfragen ließ der Bild-MCP teils scheitern („?“). */
+function requestThumb(t) { pcImages.queue.push(t); pumpThumbs(); }
+function pumpThumbs() {
+  while (pcImages.active < 4 && pcImages.queue.length) {
+    const t = pcImages.queue.shift();
+    if (!t.isConnected) continue;   // Liste wurde inzwischen neu aufgebaut
+    const id = "t" + (++pcImages.counter);
+    pcImages.pending.set(id, t);
+    pcImages.active++;
+    post({ type: "pcThumb", id, path: t.dataset.path });
+  }
 }
 function setThumb(t, data) { const i = el("img"); i.src = data; i.alt = ""; i.draggable = false; t.append(i); }
 function pcThumb(m) {
   const t = pcImages.pending.get(m.id); pcImages.pending.delete(m.id);
-  if (!t) return;
-  if (m.data) { pcImages.cache.set(t.dataset.path, m.data); setThumb(t, m.data); }
-  else t.append(el("span", "muted small", "?"));
+  if (t) pcImages.active = Math.max(0, pcImages.active - 1);
+  if (t?.isConnected) {
+    if (m.data) { pcImages.cache.set(t.dataset.path, m.data); setThumb(t, m.data); }
+    else {
+      // Fehlgeschlagen: nach kurzer Pause noch zweimal versuchen, erst dann „?“
+      const n = (pcImages.tries.get(t.dataset.path) || 0) + 1;
+      pcImages.tries.set(t.dataset.path, n);
+      if (n < 3) setTimeout(() => { if (t.isConnected) requestThumb(t); }, 1000 * n);
+      else { t.append(el("span", "muted small", "?")); t.title += "\nVorschau nicht geladen – Liste mit ⟳ neu laden"; }
+    }
+  }
+  pumpThumbs();
 }
 
 function openPcImage(image) {
@@ -2266,6 +2462,8 @@ bridge.listen((m) => {
     case "init": state.settings = m.settings; applyTheme();
       $("#toggleWeb").classList.toggle("on", m.settings.webTools);
       $("#toggleImages").classList.toggle("on", m.settings.imageTools); break;
+    case "appearance":   // auch, wenn ein anderes LokalKI-Programm das Aussehen ändert
+      state.appearance = m; applyTheme(); if (state.preview) buildSwatches(); break;
     case "connection":
       state.models = m.models; state.tools = m.tools; state.lastModel = m.lastModel;
       state.settings.keySet = m.keySet;

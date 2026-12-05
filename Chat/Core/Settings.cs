@@ -67,7 +67,10 @@ internal sealed class Settings
     public List<string> DisabledSkills { get; set; } = new();
     public bool ImageToolsEnabled { get; set; } = true;
     public bool WebToolsEnabled { get; set; } = true;
-    /// <summary>Design der Oberfläche: "system" (folgt Hell/Dunkel des Systems), "light" oder "dark".</summary>
+    /// <summary>
+    /// Früheres Design dieses Programms ("system", "light", "dark"). Gilt jetzt gemeinsam für alle Programme in
+    /// appearance.json (<see cref="Appearance"/>); hier nur noch als Vorgabe, solange es die Datei nicht gibt.
+    /// </summary>
     public string Theme { get; set; } = "system";
     public int WindowWidth { get; set; } = 1200;
     public int WindowHeight { get; set; } = 820;

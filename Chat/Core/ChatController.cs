@@ -29,6 +29,9 @@ internal interface IChatHost
     /// <summary>Die Oberfläche ist jetzt hell bzw. dunkel: Fenster (Titelleiste, Hintergrund) anpassen.</summary>
     void SetDarkMode(bool dark);
 
+    /// <summary>Form „Eckig“ bzw. „Rund“: Fensterecken anpassen (Windows 11; unter Linux entscheidet der Fenstermanager).</summary>
+    void SetSquareCorners(bool square);
+
     /// <summary>Ordner wählen; null = abgebrochen.</summary>
     Task<string?> PickFolderAsync(string title);
 
@@ -72,6 +75,49 @@ internal sealed class ChatController : IDisposable
         this.host = host;
         this.settings = settings;
         agents = AgentStore.Load(settings.SystemPrompt);
+        // Gemeinsames Aussehen aller LokalKI-Programme; ändert es ein anderes Programm, zieht der Chat sofort nach
+        Appearance.Load(Appearance.ParseTheme(settings.Theme));
+        Appearance.Watch();
+        Appearance.Changed += OnAppearanceChanged;
+        host.SetSquareCorners(Appearance.Shape == AppShape.Square);
+    }
+
+    private void OnAppearanceChanged()
+    {
+        host.SetSquareCorners(Appearance.Shape == AppShape.Square);
+        if (ready) Post(AppearanceMessage());
+    }
+
+    /// <summary>
+    /// Design, Form und Akzent für die Oberfläche; die Farben aller Farbsätze (und „Wie Windows“) fertig berechnet für Hell und
+    /// Dunkel – so zeigt die Oberfläche beim Auswählen sofort die Vorschau.
+    /// </summary>
+    private static JsonObject AppearanceMessage()
+    {
+        static JsonObject Colors(bool dark, string id)
+        {
+            AccentColors c = Appearance.AccentFor(dark, id);
+            Rgb a = c.Accent;
+            return new JsonObject
+            {
+                ["accent"] = a.Hex, ["accentDark"] = c.AccentDark.Hex, ["accentHover"] = c.AccentHover.Hex, ["accentLine"] = c.AccentLine.Hex,
+                ["link"] = c.Link.Hex, ["accentSoft"] = $"rgba({a.R},{a.G},{a.B},{c.SoftAlpha.ToString(System.Globalization.CultureInfo.InvariantCulture)})",
+            };
+        }
+        var presets = new JsonArray();
+        var accents = new JsonObject();
+        foreach (AccentPreset p in Appearance.Presets)
+        {
+            presets.Add(new JsonObject { ["id"] = p.Id, ["name"] = p.Name });
+            accents[p.Id] = new JsonObject { ["dark"] = Colors(true, p.Id), ["light"] = Colors(false, p.Id) };
+        }
+        if (Appearance.WindowsAccentAvailable)
+            accents[Appearance.WindowsAccent] = new JsonObject { ["dark"] = Colors(true, Appearance.WindowsAccent), ["light"] = Colors(false, Appearance.WindowsAccent) };
+        return new JsonObject
+        {
+            ["type"] = "appearance", ["theme"] = Appearance.ThemeText(Appearance.Theme), ["shape"] = Appearance.ShapeText(Appearance.Shape),
+            ["accent"] = Appearance.Accent, ["windowsAccent"] = Appearance.WindowsAccentAvailable, ["presets"] = presets, ["accents"] = accents,
+        };
     }
 
     private void Post(JsonObject o) => host.Post(o);
@@ -86,6 +132,7 @@ internal sealed class ChatController : IDisposable
 
     public void Dispose()
     {
+        Appearance.Changed -= OnAppearanceChanged;
         llm.Dispose();
         mcp.Dispose();
     }
@@ -248,10 +295,11 @@ internal sealed class ChatController : IDisposable
                             ["keySet"] = settings.Key.Length > 0, ["systemPrompt"] = settings.SystemPrompt,
                             ["defaultSystemPrompt"] = Settings.DefaultSystemPrompt,
                             ["imageTools"] = settings.ImageToolsEnabled, ["webTools"] = settings.WebToolsEnabled,
-                            ["theme"] = settings.Theme, ["memoryEnabled"] = settings.MemoryEnabled, ["lastAgent"] = settings.LastAgent,
+                            ["memoryEnabled"] = settings.MemoryEnabled, ["lastAgent"] = settings.LastAgent,
                             ["memoryCurate"] = settings.MemoryCurate, ["memoryModel"] = settings.MemoryModel,
                         },
                     });
+                    Post(AppearanceMessage());
                     PostAgents();
                     PostSkills();
                     PostLocations();
@@ -272,8 +320,10 @@ internal sealed class ChatController : IDisposable
                     if (m["memoryEnabled"] is JsonValue me && me.TryGetValue(out bool memoryOn)) settings.MemoryEnabled = memoryOn;
                     if (m["memoryCurate"] is JsonValue mc && mc.TryGetValue(out bool curateOn)) settings.MemoryCurate = curateOn;
                     if (m["memoryModel"] is JsonValue mm && mm.TryGetValue(out string? memoryModel)) settings.MemoryModel = memoryModel ?? "";
-                    settings.Theme = m["theme"]?.GetValue<string>() is "light" or "dark" ? m["theme"]!.GetValue<string>() : "system";
                     settings.Save();
+                    // Design, Form und Akzent gelten für alle LokalKI-Programme
+                    Appearance.Save(Appearance.ParseTheme(m["theme"]?.GetValue<string>()), Appearance.ParseShape(m["shape"]?.GetValue<string>()),
+                                    m["accent"]?.GetValue<string>() ?? Appearance.Accent);
                     await ConnectAsync(providerMaxAge: Providers.RecentAge);
                     break;
                 case "connect":

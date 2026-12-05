@@ -18,7 +18,7 @@ internal abstract class WindowBase : Form
         Font = new Font("Segoe UI", 10f);
         KeyPreview = true;
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
-        Load += (_, _) => Dwm.ThemedScrollBarsIn(this);
+        Load += (_, _) => Skin.Apply(this);   // Form (Rund/Eckig) und Bildlaufleisten für alle Bedienelemente
     }
 
     /// <summary>
@@ -47,14 +47,36 @@ internal abstract class WindowBase : Form
         FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = new Padding(0),
     };
 
-    /// <summary>Elemente nebeneinander; das erste beginnt bündig links, Knöpfe mit gleichem Abstand.</summary>
+    /// <summary>
+    /// Elemente nebeneinander; das erste beginnt bündig links, Knöpfe mit gleichem Abstand. Alle senkrecht mittig in der Zeile
+    /// (Beschriftungen, Häkchen, Felder und Knöpfe auf einer Linie) – außer in Zeilen mit einem Abschnittstitel.
+    /// </summary>
     protected FlowLayoutPanel TextLine(params Control[] c)
     {
         var z = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Margin = new Padding(0, S(6), 0, 0) };
+        bool center = !c.Any(x => x is Label { Font.Size: > 11 });
+        bool fields = c.Any(x => x is TextBox or ComboBox);
         for (int i = 0; i < c.Length; i++)
+        {
+            if (fields && c[i] is Button { AutoSize: true } b) FieldHeight(b);   // Knöpfe neben Feldern gleich hoch (32 px)
             if (c[i] is not Label) c[i].Margin = new Padding(i == 0 ? 0 : S(8), 0, 0, 0);
+            else if (center) c[i].Margin = new Padding(i == 0 ? 0 : c[i].Margin.Left, 0, c[i].Margin.Right, 0);
+            if (center) c[i].Anchor = AnchorStyles.Left;   // im FlowLayoutPanel: senkrecht mittig in der Zeile
+        }
         z.Controls.AddRange(c);
         return z;
+    }
+
+    /// <summary>Knopf so hoch wie Felder und Auswahlfelder (32 px), Breite aus dem Text – folgt Schrift und Text.</summary>
+    protected static void FieldHeight(Button b)
+    {
+        b.AutoSize = false;
+        b.Padding = Padding.Empty;
+        b.TextAlign = ContentAlignment.MiddleCenter;
+        void Adjust() => b.Size = new Size(TextRenderer.MeasureText(b.Text, b.Font).Width + Skin.Scale(b, 28), Skin.Scale(b, 32));
+        Adjust();
+        b.FontChanged += (_, _) => Adjust();
+        b.TextChanged += (_, _) => Adjust();
     }
 
     protected Label Section(string t) => new()
@@ -64,23 +86,33 @@ internal abstract class WindowBase : Form
 
     protected static Label Dimmed(string t) => new() { Text = t, AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, 6, 8, 0) };
 
-    protected static TextBox Input(string hint, int width) => new()
+    /// <summary>Einzeiliges Textfeld, so hoch wie Knöpfe (32 px); Rahmen rund oder eckig zeichnet <see cref="Skin"/>.</summary>
+    protected static TextBox Input(string hint, int width)
     {
-        PlaceholderText = hint, Width = width, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, BorderStyle = BorderStyle.FixedSingle,
-    };
+        var t = new TextBox
+        {
+            PlaceholderText = hint, Width = width, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, BorderStyle = BorderStyle.FixedSingle,
+            AutoSize = false,
+        };
+        t.Height = Skin.Scale(t, 32);
+        return t;
+    }
 
-    protected static ComboBox Dropdown(int width, params string[] entryList)
+    protected static ThemedComboBox Dropdown(int width, params string[] entryList)
     {
-        var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = width, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, FlatStyle = FlatStyle.Flat };
+        var c = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = width };
         c.Items.AddRange(entryList);
         if (entryList.Length > 0) c.SelectedIndex = 0;
         return c;
     }
 
-    protected NumericUpDown Number(int min, int max) => new()
+    /// <summary>Zahlenfeld (ohne Pfeilknöpfe: Pfeiltasten und Mausrad), so hoch wie Knöpfe.</summary>
+    protected NumberBox Number(int min, int max)
     {
-        Minimum = min, Maximum = max, Width = S(90), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, BorderStyle = BorderStyle.FixedSingle,
-    };
+        var n = new NumberBox { Minimum = min, Maximum = max, Width = S(90), AutoSize = false };
+        n.Height = S(32);
+        return n;
+    }
 
     protected static Button MakeButton(string text, Color color)
     {
@@ -108,11 +140,9 @@ internal abstract class WindowBase : Form
         {
             if (sets) return;
             sets = true;
-            // etwas kleinere Schrift, damit der Text in die Höhe des Eingabefelds passt
-            b.Font = new Font(fieldControl.Font.FontFamily, fieldControl.Font.Size * 0.9f);
-            b.Height = fieldControl.Height + 2;
-            b.Width = TextRenderer.MeasureText(text, b.Font).Width + 24;
-            b.Margin = new Padding(b.Margin.Left, Math.Max(0, (fieldControl.Height - b.Height) / 2), 0, 0);
+            b.Height = fieldControl.Height;
+            b.Width = TextRenderer.MeasureText(text, b.Font).Width + Skin.Scale(b, 28);
+            b.Margin = new Padding(b.Margin.Left, 0, 0, 0);
             sets = false;
         }
         Adjust();
@@ -128,7 +158,7 @@ internal abstract class WindowBase : Form
             Text = text, AutoSize = true, ForeColor = color, BackColor = ThemeColors.Surface, Padding = new Padding(S(8), S(3), S(8), S(3)),
             Margin = new Padding(0, 0, S(6), S(6)),
         };
-        if (tip != null) new ToolTip().SetToolTip(l, tip);
+        if (tip != null) Skin.Tip(new ToolTip()).SetToolTip(l, tip);
         return l;
     }
 
@@ -165,7 +195,7 @@ internal abstract class WindowBase : Form
     {
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
-        using (var hg = new SolidBrush(selected ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        Skin.FillItem(g, r, this, selected, ThemeColors.Surface);
         using var bold = new Font(Font, FontStyle.Bold);
         using var small = new Font(Font.FontFamily, Font.Size * 0.88f);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;

@@ -18,9 +18,6 @@ internal enum ModifierKey { Alt, Ctrl, Shift }
 
 internal enum ClickButton { Right, Middle }
 
-/// <summary>Design: wie das System, hell oder dunkel (bisher nur unter Linux umgesetzt).</summary>
-internal enum AppTheme { System, Light, Dark }
-
 /// <summary>
 /// Schützt den API-Key in settings.json. Jedes Programm setzt seine Fassung in <see cref="Settings.KeyProtector"/>
 /// (Windows: DPAPI, lesbar nur für diesen Windows-Benutzer).
@@ -38,14 +35,15 @@ internal interface IKeyProtector
 internal sealed class Settings
 {
     /// <summary>
-    /// Kopie für das Mini-Fenster: <see cref="Model"/> und <see cref="OcrModel"/> durch die eigenen Modelle des Mini-Fensters
-    /// ersetzt (sofern eingestellt). Nur zum Lesen – nicht speichern.
+    /// Kopie für das Mini-Fenster: <see cref="Model"/> durch das eigene Modell des Mini-Fensters ersetzt (sofern eingestellt),
+    /// Sprache und Bildmodell der Texterkennung durch die des Ausschnitts. Nur zum Lesen – nicht speichern.
     /// </summary>
     public Settings ForPopup()
     {
         var copy = (Settings)MemberwiseClone();
         if (PopupModel.Length > 0) copy.Model = PopupModel;
-        if (PopupOcrModel.Length > 0) copy.OcrModel = PopupOcrModel;
+        copy.OcrModel = SnipOcrModel ?? OcrModel;
+        copy.OcrLanguage = SnipOcrLanguage ?? OcrLanguage;
         return copy;
     }
 
@@ -92,10 +90,18 @@ internal sealed class Settings
     public OcrMethod ImageOcr { get; set; } = OcrMethod.System;
     /// <summary>Bildfähiges Modell für <see cref="OcrMethod.SystemAndModel"/> und <see cref="OcrMethod.Model"/>; leer = das erste bildfähige der Liste.</summary>
     public string OcrModel { get; set; } = "";
-    /// <summary>Bildmodell für den Ausschnitt im Mini-Fenster; leer = wie <see cref="OcrModel"/>.</summary>
-    public string PopupOcrModel { get; set; } = "";
     /// <summary>Sprache der System-Texterkennung (Windows: z. B. „de-DE“, Tesseract: z. B. „jpn“); leer = automatisch.</summary>
     public string OcrLanguage { get; set; } = "";
+    /// <summary>
+    /// Bildmodell für den Ausschnitt (eigene Einstellung, unabhängig vom Hauptfenster); leer = das erste bildfähige der Liste,
+    /// null = nie eingestellt, dann wie <see cref="OcrModel"/>.
+    /// </summary>
+    public string? SnipOcrModel { get; set; }
+    /// <summary>Sprache der System-Texterkennung für den Ausschnitt; leer = automatisch, null = nie eingestellt (wie <see cref="OcrLanguage"/>).</summary>
+    public string? SnipOcrLanguage { get; set; }
+    /// <summary>Veraltet (bis 05.12.2026: Bildmodell des Ausschnitts, leer = wie Hauptfenster) – wird beim Laden nach <see cref="SnipOcrModel"/> übernommen.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PopupOcrModel { get; set; }
     /// <summary>Gefundene Textstellen im Original umranden (grün übersetzt, grau unverändert, rot fehlgeschlagen).</summary>
     public bool ShowRegionFrames { get; set; } = true;
 
@@ -108,6 +114,7 @@ internal sealed class Settings
     public bool TrayHintShown { get; set; }
     public int WindowWidth { get; set; } = 1000;
     public int WindowHeight { get; set; } = 620;
+    /// <summary>Bisheriges Design; gilt nur noch als Vorgabe, solange es die gemeinsame appearance.json (<see cref="Appearance"/>) nicht gibt.</summary>
     public AppTheme Theme { get; set; } = AppTheme.System;
 
     /// <summary>Schutz für den API-Key; vom Programm vor dem ersten Zugriff auf <see cref="Key"/> gesetzt.</summary>
@@ -164,7 +171,14 @@ internal sealed class Settings
     {
         try
         {
-            if (File.Exists(FilePath)) return JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Options) ?? new();
+            if (File.Exists(FilePath))
+            {
+                Settings s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath), Options) ?? new();
+                // Alte Einstellung übernehmen: eigenes Bildmodell des Ausschnitts (leer hieß „wie Hauptfenster“)
+                if (s.SnipOcrModel == null && !string.IsNullOrEmpty(s.PopupOcrModel)) s.SnipOcrModel = s.PopupOcrModel;
+                s.PopupOcrModel = null;
+                return s;
+            }
         }
         catch { }
         return new Settings();

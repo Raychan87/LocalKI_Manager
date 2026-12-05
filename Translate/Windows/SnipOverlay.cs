@@ -173,7 +173,7 @@ internal static class SnipOverlay
                 var local = new Rectangle(sel.X - screen.X, sel.Y - screen.Y, sel.Width, sel.Height);
                 var shotPart = new Rectangle(sel.X - session.VirtualScreen.X, sel.Y - session.VirtualScreen.Y, sel.Width, sel.Height);
                 g.DrawImage(session.Shot, local, shotPart, GraphicsUnit.Pixel);
-                using var pen = new Pen(Palette.DarkScheme.Accent, Math.Max(2, DeviceDpi / 48)) { Alignment = PenAlignment.Outset };
+                using var pen = new Pen(Palette.Accent, Math.Max(2, DeviceDpi / 48)) { Alignment = PenAlignment.Outset };
                 g.DrawRectangle(pen, local);
                 string size = $"{sel.Width} × {sel.Height}";
                 using var font = new Font("Segoe UI", 9f);

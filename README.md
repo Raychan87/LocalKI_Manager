@@ -115,7 +115,7 @@ Tray → *Einstellungen …* (settings), two tabs:
 
 | Tab | Content |
 |---|---|
-| **Allgemein** (general) | design (Wie System / Hell / Dunkel – like the system / light / dark), start with Windows, desktop shortcut |
+| **Allgemein** (general) | appearance for all LokalKI programs (Design (design) Wie System / Hell / Dunkel – like the system / light / dark; Form (shape) Rund / Eckig – round / square; Akzentfarbe (accent color) Wie Windows (like Windows) or one of ten color sets), start with Windows, desktop shortcut |
 | **Zugangsschlüssel** (access keys) | Civitai and Hugging Face – both free and only needed for downloads that require a login |
 
 Copy the API key of the local AI with tray → *API-Key kopieren* (copy API key).
@@ -140,7 +140,7 @@ If an optional part or a model file is missing, the Manager hides the affected m
 
 - **Input bar:** choose a model (👁 = understands images), attach files and images (📎, drag and drop or **Ctrl+V**), switches for **Web** and **Bilder** (images). Enter sends, Shift+Enter = new line, Esc stops.
 - **Tools:** the model can search the web (DuckDuckGo, no key) and read pages, and create or edit images with the image MCP – images appear in the chat; right click: save (full size), copy, attach.
-- **Display:** Markdown, tables, code with highlighting, diagrams (` ```mermaid `), "thoughts" collapsed; below each answer tokens/s, prompt speed, tokens and duration. Status line below the input: live tokens/s and token count while an answer is running; on the right the loaded models as in the Manager and „🗂 Dateien“ (files). The Chat and Bilder (images) tabs sit at the top of the sidebar. Image jobs with a progress bar (step x/y, part, queue – from the Manager via the image MCP, also over the network). Light, dark or system design (Einstellungen → Allgemein → Design (settings → general → design)), matching title bar.
+- **Display:** Markdown, tables, code with highlighting, diagrams (` ```mermaid `), "thoughts" collapsed; below each answer tokens/s, prompt speed, tokens and duration. Status line below the input: live tokens/s and token count while an answer is running; on the right the loaded models as in the Manager and „🗂 Dateien“ (files). The Chat and Bilder (images) tabs sit at the top of the sidebar. Image jobs with a progress bar (step x/y, part, queue – from the Manager via the image MCP, also over the network). Light, dark or system design, round or square shape and accent color (Einstellungen → Allgemein (settings → general); shared by all LokalKI programs), matching title bar.
 - **Image attached, model cannot see images:** the chat suggests a model with image understanding (`metadata: {vision: true}` in `config.yaml`).
 - **„Bilder“ tab (images):** image tools directly, without a language model – recipe, prompt, format, character, style, input image; gallery of results.
 - **Edit:** „✎ Bearbeiten“ (edit) on your last message (e.g. after stopping) – change the text, „Neu senden“ (send again); everything after it is replaced. „↻ Neu generieren“ (regenerate) asks the same message again.

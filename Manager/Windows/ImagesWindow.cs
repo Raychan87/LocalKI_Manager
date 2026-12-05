@@ -68,7 +68,7 @@ internal sealed class ImagesWindow : WindowBase
     private readonly FlowLayoutPanel fLoras;
     private readonly PictureBox fImage;
     private readonly Button fSave, fDiscard, fFolder, fRemove;
-    private readonly List<(CatalogLora L, NumericUpDown Strength, TextBox Trigger, TextBox Source)> loraFields = new();
+    private readonly List<(CatalogLora L, NumberBox Strength, TextBox Trigger, TextBox Source)> loraFields = new();
 
     // Extra
     private readonly TableLayoutPanel extraPanel;
@@ -77,12 +77,12 @@ internal sealed class ImagesWindow : WindowBase
     private readonly ComboBox xKind;
     private readonly FlowLayoutPanel xLoras;
     private readonly Button xSave, xDiscard, xFolder, xRemove;
-    private readonly List<(CatalogLora L, NumericUpDown Strength, TextBox Trigger, TextBox Source)> extraFields = new();
+    private readonly List<(CatalogLora L, NumberBox Strength, TextBox Trigger, TextBox Source)> extraFields = new();
 
     // Lade-Leiste
     private readonly Panel loadStrip;
     private readonly Label loadText;
-    private readonly ProgressBar loadBar;
+    private readonly ProgressLine loadBar;
     private readonly Button loadStop;
     private readonly Queue<WorkItem> queue = new();
     private CancellationTokenSource? running;
@@ -97,13 +97,19 @@ internal sealed class ImagesWindow : WindowBase
         Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
         Size = new Size(Math.Min(S(1400), work.Width), Math.Min(S(900), work.Height));
         MinimumSize = new Size(Math.Min(S(1180), work.Width), Math.Min(S(740), work.Height));
-        var tips = new ToolTip();
+        var tips = Skin.Tip(new ToolTip());
 
         // ---------------- oben
         var top2 = new Panel { Dock = DockStyle.Top, Height = S(48), Padding = new Padding(S(16), S(10), S(16), 0) };
-        headerInfo = new Label { Dock = DockStyle.Right, AutoSize = true, ForeColor = ThemeColors.Dimmed, Padding = new Padding(0, S(4), 0, 0) };
+        // Füllt den Rest rechts vom Titel; zu lange Meldungen enden mit „…“ (voller Text als Tooltip), statt den Titel zu überdecken
+        headerInfo = new Label
+        {
+            Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.TopRight, ForeColor = ThemeColors.Dimmed,
+            Padding = new Padding(S(16), S(4), 0, 0),
+        };
         top2.Controls.Add(new Label { Text = "Bilder & Rezepte", UseMnemonic = false, Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f) });
         top2.Controls.Add(headerInfo);
+        headerInfo.BringToFront();   // zuletzt andocken: nimmt den Platz neben dem Titel
 
         // ---------------- links: Reiter, Suche, Liste, zwei Knöpfe
         var left = new Panel { Dock = DockStyle.Left, Width = S(380), Padding = new Padding(S(12), S(4), S(6), S(12)) };
@@ -125,7 +131,7 @@ internal sealed class ImagesWindow : WindowBase
         }
         filter = Input("Suchen …", S(100));
         filter.Dock = DockStyle.Top;
-        var filterMargin = new Panel { Dock = DockStyle.Top, Height = filter.PreferredHeight + S(8), Padding = new Padding(0, 0, 0, S(8)) };
+        var filterMargin = new Panel { Dock = DockStyle.Top, Height = filter.Height + S(8), Padding = new Padding(0, 0, 0, S(8)) };
         filterMargin.Controls.Add(filter);
         list = new ListBox
         {
@@ -352,7 +358,7 @@ internal sealed class ImagesWindow : WindowBase
         // ================= Lade-Leiste (unten, nur während eines Auftrags) =================
         loadStrip = new Panel { Dock = DockStyle.Bottom, Height = S(44), Padding = new Padding(S(16), S(6), S(16), S(8)), Visible = false, BackColor = ThemeColors.Surface };
         loadText = new Label { Dock = DockStyle.Top, AutoSize = false, Height = S(20), ForeColor = ThemeColors.Text };
-        loadBar = new ProgressBar { Dock = DockStyle.Bottom, Height = S(8), Maximum = 1000, Style = ProgressBarStyle.Continuous };
+        loadBar = new ProgressLine { Dock = DockStyle.Bottom, Height = S(8), Maximum = 1000, Style = ProgressBarStyle.Continuous };
         loadStop = MakeButton("Abbrechen", ThemeColors.Surface);
         loadStop.Dock = DockStyle.Right;
         loadStop.AutoSize = false;
@@ -758,7 +764,7 @@ internal sealed class ImagesWindow : WindowBase
             // Haupt-Workflow ohne Vorsilbe, Varianten (workflow_photo.json) mit "photo: "
             string name = (multipleWf && s.Workflow != "workflow.json" ? Path.GetFileNameWithoutExtension(s.Workflow).Replace("workflow_", "") + ": " : "") + Short(s.NodeType) + " " + s.Id;
             var l = new Label { Text = name, AutoSize = true, ForeColor = ThemeColors.Text, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(3), S(10), S(3)) };
-            new ToolTip().SetToolTip(l, $"{s.NodeType} (Knoten {s.Id} in {s.Workflow})");
+            Skin.Tip(new ToolTip()).SetToolTip(l, $"{s.NodeType} (Knoten {s.Id} in {s.Workflow})");
             rSampler.Controls.Add(l, 0, textLine);
             int column = 1;
             foreach (string fieldControl in new[] { "steps", "cfg", "sampler_name", "scheduler", "denoise" })
@@ -770,7 +776,7 @@ internal sealed class ImagesWindow : WindowBase
                     c.Anchor = AnchorStyles.Left;
                     c.Margin = new Padding(0, S(2), S(6), S(2));
                     Mark(c, s, fieldControl);
-                    if (c is NumericUpDown n) n.ValueChanged += (_, _) => { Mark(c, s, fieldControl); MarkChanged(); };
+                    if (c is NumberBox n) n.ValueChanged += (_, _) => { Mark(c, s, fieldControl); MarkChanged(); };
                     else c.TextChanged += (_, _) => { Mark(c, s, fieldControl); MarkChanged(); };
                     rSampler.Controls.Add(c, column, textLine);
                     samplerFields.Add((s, fieldControl, c));
@@ -814,7 +820,7 @@ internal sealed class ImagesWindow : WindowBase
             }
             default:
             {
-                var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(fieldControl == "sampler_name" ? 120 : 100), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, FlatStyle = FlatStyle.Flat };
+                var c = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(fieldControl == "sampler_name" ? 120 : 100), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, FlatStyle = FlatStyle.Flat };
                 c.Items.AddRange(fieldControl == "sampler_name" ? ImageCatalog.Sampler : ImageCatalog.Scheduler);
                 c.Text = val.ToString();
                 return c;
@@ -822,7 +828,7 @@ internal sealed class ImagesWindow : WindowBase
         }
     }
 
-    private static object FieldValue(string fieldControl, Control c) => c is NumericUpDown n ? (object)(double)n.Value : c.Text.Trim();
+    private static object FieldValue(string fieldControl, Control c) => c is NumberBox n ? (object)(double)n.Value : c.Text.Trim();
 
     private static bool Same(object a, object b) =>
         a is double x && b is double y ? Math.Abs(x - y) < 1e-6 : string.Equals(a.ToString(), b.ToString(), StringComparison.Ordinal);
@@ -836,7 +842,7 @@ internal sealed class ImagesWindow : WindowBase
         foreach (var (s, fieldControl, c) in samplerFields)
         {
             object o = s.Values[fieldControl];
-            if (c is NumericUpDown n) n.Value = Math.Clamp((decimal)(o is double d ? d : 0), n.Minimum, n.Maximum);
+            if (c is NumberBox n) n.Value = Math.Clamp((decimal)(o is double d ? d : 0), n.Minimum, n.Maximum);
             else c.Text = o.ToString();
         }
     }
@@ -1017,7 +1023,7 @@ internal sealed class ImagesWindow : WindowBase
         if (e.Index < 0 || rFiles.Items[e.Index] is not CatalogFile d) return;
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
-        using (var hg = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        Skin.FillItem(g, r, this, (e.State & DrawItemState.Selected) != 0, ThemeColors.Surface);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
         TextRenderer.DrawText(g, d.Exists ? "✓" : "✗", Font, new Rectangle(r.X + S(8), r.Y + S(5), S(20), S(22)), d.Exists ? ThemeColors.Green : ThemeColors.Red, tf);
         using var small = new Font(Font.FontFamily, Font.Size * 0.88f);
@@ -1074,7 +1080,7 @@ internal sealed class ImagesWindow : WindowBase
     {
         if (e.Index < 0) return;
         object o = dUsers.Items[e.Index];
-        using (var hg = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? ThemeColors.AccentDark : ThemeColors.Surface)) e.Graphics.FillRectangle(hg, e.Bounds);
+        Skin.FillItem(e.Graphics, e.Bounds, this, (e.State & DrawItemState.Selected) != 0, ThemeColors.Surface);
         (string a, string b) = o switch
         {
             CatalogRecipe r => ("Rezept", $"{r.Title}  ({r.Name})"),
@@ -1160,7 +1166,7 @@ internal sealed class ImagesWindow : WindowBase
     }
 
     /// <summary>Je LoRA: Datei (✓/✗), Stärke, Auslöser und Quelle mit Link „Seite öffnen“ bzw. „Auf Civitai suchen“.</summary>
-    private void BuildLoras(FlowLayoutPanel target, List<CatalogLora> loras, string searchName, List<(CatalogLora, NumericUpDown, TextBox, TextBox)> fields, double _)
+    private void BuildLoras(FlowLayoutPanel target, List<CatalogLora> loras, string searchName, List<(CatalogLora, NumberBox, TextBox, TextBox)> fields, double _)
     {
         target.Controls.Clear();
         fields.Clear();
@@ -1201,7 +1207,7 @@ internal sealed class ImagesWindow : WindowBase
         }
     }
 
-    private static void ApplyLoras(JsonObject j, List<(CatalogLora L, NumericUpDown Strength, TextBox Trigger, TextBox Source)> fields)
+    private static void ApplyLoras(JsonObject j, List<(CatalogLora L, NumberBox Strength, TextBox Trigger, TextBox Source)> fields)
     {
         if (j["loras"] is not JsonObject loras) return;
         foreach (var (l, st, tr, qu) in fields)
@@ -1568,7 +1574,7 @@ internal sealed class ImagesWindow : WindowBase
             Padding = new Padding(S(18));
             address = Input("https://huggingface.co/…/resolve/main/datei.safetensors oder civitai.com/models/…?modelVersionId=…", S(560));
             name = Input("leer = Name aus der Adresse", S(300));
-            folder = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(240), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, FlatStyle = FlatStyle.Flat };
+            folder = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(240), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, FlatStyle = FlatStyle.Flat };
             folder.Items.AddRange(folderList.ToArray());
             folder.Text = folderList.Contains("loras") ? "loras" : folderList.FirstOrDefault() ?? "";
             var ok = MakeButton(folderOnly ? "Übernehmen" : "Laden", ThemeColors.AccentDark);

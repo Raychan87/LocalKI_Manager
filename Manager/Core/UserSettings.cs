@@ -4,9 +4,6 @@ using System.Text.Json.Nodes;
 
 namespace Local_KI_Manager;
 
-/// <summary>Design: wie das System, hell oder dunkel.</summary>
-internal enum AppTheme { System, Light, Dark }
-
 /// <summary>
 /// Einstellungen des Managers für diesen Benutzer in settings.json (Windows: %APPDATA%\Local_KI_Manager,
 /// Linux: ~/.config/Local_KI_Manager). Beim Schreiben bleiben die übrigen Schlüssel der Datei erhalten
@@ -19,7 +16,10 @@ internal static class UserSettings
     private static string SettingsFile => Path.Combine(Folder, "settings.json");
     private static readonly object fileLock = new();
 
-    /// <summary>Design; Standard „Wie System“. In der Datei als "system", "light" oder "dark".</summary>
+    /// <summary>
+    /// Bisheriges Design; Standard „Wie System“. In der Datei als "system", "light" oder "dark". Gilt unter Windows nur noch als
+    /// Vorgabe, solange es die gemeinsame appearance.json (<see cref="Appearance"/>) nicht gibt.
+    /// </summary>
     public static AppTheme Theme
     {
         get => GetString("theme") switch { "light" => AppTheme.Light, "dark" => AppTheme.Dark, _ => AppTheme.System };

@@ -177,6 +177,9 @@ public partial class MainWindow : Window, IChatHost
     /// <summary>Mindestbreite aus MainWindow.axaml, bis die Oberfläche ihre eigene meldet.</summary>
     private const double BaseMinimumWidth = 760;
 
+    /// <summary>Fensterecken bestimmt unter Linux der Fenstermanager.</summary>
+    public void SetSquareCorners(bool square) { }
+
     public void SetDarkMode(bool dark)
     {
         if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(() => SetDarkMode(dark)); return; }

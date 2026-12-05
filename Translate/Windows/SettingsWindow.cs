@@ -25,13 +25,14 @@ internal sealed class SettingsWindow : Form
     private readonly int h;
 
     private readonly TextBox server, key;
-    private readonly NumericUpDown port, ccTime;
+    private readonly NumberBox port, ccTime;
     private const string SameAsMain = "Wie Hauptfenster";
     private readonly ComboBox popupModel, popupOcrModel;
-    private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme, snipMethod, imageMethod, ocrLanguage, ocrModel;
+    private readonly ComboBox model, format, primary, secondary, clickModifier, clickButton, theme, shape, snipMethod, imageMethod, ocrLanguage, ocrModel, snipLanguage;
     private readonly CheckBox ccEnabled, hotkeyEnabled, clickEnabled, joinLines, translateWhileTyping, autostart, showKey, snipEnabled, showFrames,
         documentText, explorerMenu;
     private readonly HotkeyBox hotkey, snipHotkey;
+    private readonly AccentPicker accent;
     private readonly TextBox exclusions;
     private readonly Label connection, formatHint, status;
     private readonly ListBox providerList;
@@ -57,6 +58,7 @@ internal sealed class SettingsWindow : Form
         MinimumSize = new Size(S(680), S(420));
         Size = new Size(S(760), S(560));
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
+        Load += (_, _) => Skin.Apply(this);   // Form (Rund/Eckig) für alle Bedienelemente
 
         // Steuerelemente
         model = Ui.NewCombo();
@@ -84,6 +86,8 @@ internal sealed class SettingsWindow : Form
         clickModifier = Ui.NewCombo("Alt", "Strg", "Umschalt");
         clickButton = Ui.NewCombo("Rechtsklick", "Mittelklick");
         theme = Ui.NewCombo("Wie System", "Hell", "Dunkel");   // Reihenfolge wie AppTheme
+        shape = Ui.NewCombo("Rund", "Eckig");   // Reihenfolge wie AppShape
+        accent = new AccentPicker();
         snipEnabled = Ui.NewCheckBox("Tastenkürzel");
         snipHotkey = new HotkeyBox();
         // Reihenfolge wie OcrMethod
@@ -92,6 +96,8 @@ internal sealed class SettingsWindow : Form
         ocrLanguage = Ui.NewCombo();
         ocrLanguage.Items.Add(new OcrLanguage("", "Automatisch (beste installierte Sprache)"));
         ocrLanguage.Items.AddRange(systemOcr.Languages.Cast<object>().ToArray());
+        snipLanguage = Ui.NewCombo();
+        snipLanguage.Items.AddRange(ocrLanguage.Items.Cast<object>().ToArray());
         ocrModel = Ui.NewCombo();
         ocrModel.DropDownStyle = ComboBoxStyle.DropDown;
         popupModel = Ui.NewCombo();
@@ -106,7 +112,7 @@ internal sealed class SettingsWindow : Form
         documentText = Ui.NewCheckBox("Zusätzlich den übersetzten Text als TXT speichern");
         explorerMenu = Ui.NewCheckBox("Im Explorer: Rechtsklick auf eine PDF oder ein Textdokument → „Mit Local KI übersetzen“");
 
-        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, snipHotkey, snipMethod, imageMethod, ocrLanguage, ocrModel, popupModel, popupOcrModel })
+        foreach (Control c in new Control[] { server, port, key, model, format, primary, secondary, ccTime, hotkey, clickModifier, clickButton, exclusions, theme, shape, snipHotkey, snipMethod, imageMethod, ocrLanguage, snipLanguage, ocrModel, popupModel, popupOcrModel })
             c.Margin = new Padding(0, S(3), S(8), S(3));
         server.Width = S(220);
         port.Width = S(90);
@@ -118,10 +124,10 @@ internal sealed class SettingsWindow : Form
         hotkey.Width = S(240);
         clickModifier.Width = S(120);
         clickButton.Width = S(150);
-        theme.Width = S(200);
+        theme.Width = shape.Width = S(200);
         snipHotkey.Width = S(240);
         snipMethod.Width = imageMethod.Width = S(330);
-        ocrLanguage.Width = S(300);
+        ocrLanguage.Width = snipLanguage.Width = S(330);
         ocrModel.Width = popupModel.Width = popupOcrModel.Width = S(330);
         exclusions.Width = S(380);
         providerList = new ListBox
@@ -184,26 +190,28 @@ internal sealed class SettingsWindow : Form
              "Aus Programmen, die als Administrator laufen, kann Windows keinen Text holen.");
 
         NewPage();   // Texterkennung
+        // Jeder Bereich hat alle seine Einstellungen selbst (Verfahren, Sprache, Bildmodell) – nichts gilt für beide
         Section("Ausschnitt");
         Hint("Bildschirmausschnitt aufziehen (Tastenkürzel oder Tray → „Ausschnitt übersetzen“) – die Übersetzung erscheint " +
              "als Text im Popup am Ausschnitt.");
         Field(snipEnabled, snipHotkey, Caption("(hineinklicken, Kürzel drücken)"));
         Field("Erkennung", snipMethod);
-        Field("Bildmodell", popupOcrModel, Caption("(„Wie Hauptfenster“ = Bildmodell unten)"));
+        Field("Sprache", snipLanguage, Caption("(für " + systemOcr.Name + ")"));
+        Field("Bildmodell", popupOcrModel, Caption("(für Verfahren mit Bildmodell)"));
 
         Section("Bild im Hauptfenster");
         Hint("Bild im Fenster mit Strg+V einfügen oder hineinziehen – die Übersetzung erscheint im Bild an Stelle des Textes.");
         Field("Erkennung", imageMethod);
+        Field("Sprache", ocrLanguage, Caption("(für " + systemOcr.Name + ")"));
+        Field("Bildmodell", ocrModel, Caption("(für Verfahren mit Bildmodell)"));
         Field("", showFrames);
         Hint("Im linken Bild: grün = übersetzt, grau = unverändert gelassen (Lautmalerei, nur Zahlen, schon in der Zielsprache), " +
              "rot = Übersetzung fehlgeschlagen. Was nicht umrandet ist, wurde nicht gefunden.");
 
-        Section("Für beide");
-        Field("Sprache", ocrLanguage, Caption("(für " + systemOcr.Name + ")"));
-        Hint(systemOcr.LanguageHint);
-        Field("Bildmodell", ocrModel, Caption("(für Verfahren mit Bildmodell; Ausschnitt: siehe oben)"));
-        Hint("Bildfähige Modelle tragen im Manager (config.yaml) „metadata: vision: true“ und brauchen eine mmproj-Datei. " +
-             "Langsamer als " + systemOcr.Name + ", liest aber auch schwierige Schrift und Sprachen ohne Sprachpaket.");
+        Section("Gut zu wissen");
+        Hint("Sprache: " + systemOcr.LanguageHint);
+        Hint("Bildmodell: Bildfähige Modelle tragen im Manager (config.yaml) „metadata: vision: true“ und brauchen eine " +
+             "mmproj-Datei. Langsamer als " + systemOcr.Name + ", liest aber auch schwierige Schrift und Sprachen ohne Sprachpaket.");
 
         NewPage();   // Dokumente
         Hint("PDF ins Hauptfenster ziehen oder mit Strg+O öffnen: links das Original, rechts die Übersetzung. „Seite übersetzen“ " +
@@ -226,9 +234,14 @@ internal sealed class SettingsWindow : Form
         NewPage();   // Allgemein
         Field("", translateWhileTyping);
         Field("", autostart);
+        Section("Aussehen");
+        Hint("Design, Form und Akzentfarbe gelten für alle LokalKI-Programme (Manager, Chat, Translate); die anderen übernehmen sie sofort.");
         Field("Design", theme);
+        Field("Form", shape);
+        Field("Akzentfarbe", accent);
 
-        content.Resize += (_, _) => WrapHints();
+        content.Resize += (_, _) => { WrapHints(); FitHeight(); };
+        Load += (_, _) => FitHeight();
 
         // Reiterleiste oben
         var tabBar = new TableLayoutPanel
@@ -389,6 +402,13 @@ internal sealed class SettingsWindow : Form
     {
         leftSide.Anchor = AnchorStyles.Left;   // in einer Tabellenzelle: links und senkrecht mittig
         leftSide.Margin = new Padding(0, S(3), S(8), S(3));
+        if (rightSide is [AccentPicker picker])
+        {
+            // mehrzeilig: Beschriftung auf Höhe der ersten Reihe (Auswahlrahmen 3 px um die Felder)
+            leftSide.Anchor = AnchorStyles.Left | AnchorStyles.Top;
+            leftSide.Margin = new Padding(0, S(3) + S(3) + Math.Max(0, (h - leftSide.PreferredSize.Height) / 2), S(8), S(3));
+            picker.Margin = Padding.Empty;
+        }
         table.Controls.Add(leftSide, 0, table.RowCount);
 
         // Alle Elemente der Zeile in einer Reihe mit fester Höhe h, jedes senkrecht mittig darin
@@ -440,6 +460,28 @@ internal sealed class SettingsWindow : Form
         connection.Width = Math.Max(S(100), column2 - S(180));
     }
 
+    /// <summary>
+    /// Fenster mindestens so hoch, dass die längste Seite bei der aktuellen Breite ganz hineinpasst – keine Bildlaufleiste
+    /// (die Seiten wachsen nicht mit Nutzereinträgen). Nur auf sehr kleinen Bildschirmen bleibt die Bildlaufleiste als Notlösung.
+    /// </summary>
+    private void FitHeight()
+    {
+        if (fitting || !IsHandleCreated || content.ClientSize.Width <= 0) return;
+        fitting = true;
+        try
+        {
+            int page = tables.Max(t => t.GetPreferredSize(new Size(content.ClientSize.Width, 0)).Height);
+            int need = page + (Height - content.ClientSize.Height);
+            int screen = Screen.FromControl(this).WorkingArea.Height;
+            need = Math.Min(Math.Max(need, S(420)), screen);
+            if (MinimumSize.Height != need) MinimumSize = new Size(MinimumSize.Width, need);
+            if (Height < need) Height = need;
+        }
+        finally { fitting = false; }
+    }
+
+    private bool fitting;
+
     private void ArrangeBar()
     {
         int r = S(16), g = S(8), y = (bar.Height - h) / 2;
@@ -470,7 +512,9 @@ internal sealed class SettingsWindow : Form
         exclusions.Text = settings.Exclusions;
         joinLines.Checked = settings.JoinLines;
         translateWhileTyping.Checked = settings.TranslateWhileTyping;
-        theme.SelectedIndex = (int)settings.Theme;
+        theme.SelectedIndex = (int)Appearance.Theme;
+        shape.SelectedIndex = (int)Appearance.Shape;
+        accent.Selected = Appearance.Accent;
         autostart.Checked = Autostart.IsEnabled;
         documentText.Checked = settings.DocumentTextFile;
         explorerMenu.Checked = ExplorerMenu.IsEnabled;
@@ -480,6 +524,8 @@ internal sealed class SettingsWindow : Form
         imageMethod.SelectedIndex = (int)settings.ImageOcr;
         showFrames.Checked = settings.ShowRegionFrames;
         ocrLanguage.SelectedItem = ocrLanguage.Items.Cast<OcrLanguage>().FirstOrDefault(l => l.Code == settings.OcrLanguage) ?? ocrLanguage.Items[0];
+        string snipCode = settings.SnipOcrLanguage ?? settings.OcrLanguage;
+        snipLanguage.SelectedItem = snipLanguage.Items.Cast<OcrLanguage>().FirstOrDefault(l => l.Code == snipCode) ?? snipLanguage.Items[0];
         UpdateEnabled();
         UpdateFormatHint();
     }
@@ -506,7 +552,6 @@ internal sealed class SettingsWindow : Form
         model.SelectionLength = 0;
         FillVisionModels();
         FillChoice(popupModel, ModelList.Items, settings.PopupModel);
-        FillChoice(popupOcrModel, ModelList.Items.Where(x => x.Vision), settings.PopupOcrModel);
         FillProviders();
         if (ModelList.Error != null) SetConnection("Keine Verbindung: " + ModelList.Error, Palette.Red);
         else if (ModelList.Items.Count > 0) SetConnection($"Verbunden – {ModelList.Items.Count} Modelle.", Palette.Green);
@@ -515,16 +560,22 @@ internal sealed class SettingsWindow : Form
     /// <summary>Bildmodell-Auswahl: „Automatisch“ und die bildfähigen Modelle; ein eingetipptes Modell bleibt erhalten.</summary>
     private void FillVisionModels()
     {
-        string current = ocrModel.Items.Count == 0 ? settings.OcrModel : SelectedVisionModel();
-        ocrModel.BeginUpdate();
-        ocrModel.Items.Clear();
-        ocrModel.Items.Add(AutoVisionModel);
-        ocrModel.Items.AddRange(ModelList.Items.Where(m => m.Vision).Cast<object>().ToArray());
-        ocrModel.EndUpdate();
-        if (current.Length == 0) ocrModel.SelectedIndex = 0;
-        else if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match && ocrModel.Items.Contains(match)) ocrModel.SelectedItem = match;
-        else ocrModel.Text = current;
-        ocrModel.SelectionLength = 0;
+        FillVisionBox(ocrModel, settings.OcrModel);
+        FillVisionBox(popupOcrModel, settings.SnipOcrModel ?? settings.OcrModel);
+    }
+
+    private void FillVisionBox(ComboBox box, string saved)
+    {
+        string current = box.Items.Count == 0 ? saved : SelectedVision(box);
+        box.BeginUpdate();
+        box.Items.Clear();
+        box.Items.Add(AutoVisionModel);
+        box.Items.AddRange(ModelList.Items.Where(m => m.Vision).Cast<object>().ToArray());
+        box.EndUpdate();
+        if (current.Length == 0) box.SelectedIndex = 0;
+        else if (ModelList.Items.FirstOrDefault(x => x.Id == current) is ModelInfo match && box.Items.Contains(match)) box.SelectedItem = match;
+        else box.Text = current;
+        box.SelectionLength = 0;
     }
 
     /// <summary>Auswahl fürs Mini-Fenster: „Wie Hauptfenster“ und die Modelle; ein eingetipptes Modell bleibt erhalten.</summary>
@@ -551,10 +602,12 @@ internal sealed class SettingsWindow : Form
     }
 
     /// <summary>ID des gewählten Bildmodells; leer = automatisch.</summary>
-    private string SelectedVisionModel()
+    private string SelectedVisionModel() => SelectedVision(ocrModel);
+
+    private string SelectedVision(ComboBox box)
     {
-        if (ocrModel.SelectedItem is ModelInfo m) return m.Id;
-        string text = ocrModel.Text.Trim();
+        if (box.SelectedItem is ModelInfo m) return m.Id;
+        string text = box.Text.Trim();
         return text.Length == 0 || text == AutoVisionModel ? "" : ModelId(text);
     }
 
@@ -669,7 +722,6 @@ internal sealed class SettingsWindow : Form
         settings.Exclusions = exclusions.Text.Trim();
         settings.JoinLines = joinLines.Checked;
         settings.TranslateWhileTyping = translateWhileTyping.Checked;
-        settings.Theme = (AppTheme)Math.Max(0, theme.SelectedIndex);
         settings.SnipHotkeyEnabled = snipEnabled.Checked && snipHotkey.Value != Keys.None;
         if (snipHotkey.Value != Keys.None) settings.SnipHotkeyKeys = snipHotkey.Value;
         settings.SnipOcr = (OcrMethod)Math.Max(0, snipMethod.SelectedIndex);
@@ -680,8 +732,11 @@ internal sealed class SettingsWindow : Form
         settings.OcrModel = SelectedVisionModel();
         // Vor dem ersten Laden der Modellliste sind die Felder leer: dann bleibt der gespeicherte Wert
         if (popupModel.Items.Count > 0) settings.PopupModel = SelectedChoice(popupModel);
-        if (popupOcrModel.Items.Count > 0) settings.PopupOcrModel = SelectedChoice(popupOcrModel);
+        if (popupOcrModel.Items.Count > 0) settings.SnipOcrModel = SelectedVision(popupOcrModel);
+        settings.SnipOcrLanguage = (snipLanguage.SelectedItem as OcrLanguage)?.Code ?? "";
         settings.Save();
+        // Gemeinsames Aussehen: wirkt sofort hier (über Appearance.Changed) und in den anderen LokalKI-Programmen
+        Appearance.Save((AppTheme)Math.Max(0, theme.SelectedIndex), (AppShape)Math.Max(0, shape.SelectedIndex), accent.Selected);
 
         var problems = new List<string>();
         try { if (autostart.Checked != Autostart.IsEnabled) Autostart.Set(autostart.Checked); }
@@ -689,7 +744,7 @@ internal sealed class SettingsWindow : Form
         try { if (explorerMenu.Checked != ExplorerMenu.IsEnabled) ExplorerMenu.Set(explorerMenu.Checked); }
         catch (Exception ex) { problems.Add("Kontextmenü: " + ex.Message); }
         if (settings.PrimaryLanguage == settings.SecondaryLanguage) problems.Add("Haupt- und Zweitsprache sind gleich.");
-        settings.NotifyChanged();   // Tray richtet die Auslöser neu ein, wechselt ggf. das Design und meldet ein belegtes Kürzel
+        settings.NotifyChanged();   // Tray richtet die Auslöser neu ein und meldet ein belegtes Kürzel
         if (settings.HotkeyEnabled && !Triggers.HotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.HotkeyKeys)} ist schon belegt.");
         if (settings.SnipHotkeyEnabled && !Triggers.SnipHotkeyOk) problems.Add($"Kürzel {HotkeyBox.Describe(settings.SnipHotkeyKeys)} ist schon belegt.");
         else if (settings.HotkeyEnabled && settings.SnipHotkeyEnabled && settings.HotkeyKeys == settings.SnipHotkeyKeys)

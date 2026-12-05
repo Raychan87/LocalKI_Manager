@@ -186,7 +186,13 @@
         <div class="bar"><input id="memoryNew" class="grow" placeholder="Eintrag hinzufügen …"><button id="memoryAdd" class="btn">Hinzufügen</button></div>
       </section>
       <section id="settingsGeneral" class="settingsPage">
-        <label>Design<select id="settingsTheme"><option value="system">Wie System</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></label>
+        <p class="muted small">Design, Form und Akzentfarbe gelten für alle LokalKI-Programme (Manager, Chat, Translate) und werden in den anderen sofort übernommen.</p>
+        <div class="row">
+          <label>Design<select id="settingsTheme"><option value="system">Wie System</option><option value="light">Hell</option><option value="dark">Dunkel</option></select></label>
+          <label>Form<select id="settingsShape"><option value="round">Rund</option><option value="square">Eckig</option></select></label>
+        </div>
+        <label>Akzentfarbe</label>
+        <div id="settingsAccent" class="swatches" role="radiogroup" aria-label="Akzentfarbe"></div>
       </section>
     </div>
     <div class="bar">

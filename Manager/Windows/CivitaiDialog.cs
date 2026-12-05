@@ -12,13 +12,13 @@ internal sealed class CivitaiDialog : WindowBase
     private readonly ComboBox kind, family, sorting, createAs;
     private readonly CheckBox nsfw;
     private readonly ListBox results;
-    private readonly CheckedListBox versions;
+    private readonly CheckList versions;
     private readonly Label title, info, status, triggerText;
     private readonly TextBox description;
     private readonly PictureBox image;
     private readonly LinkLabel page;
     private readonly Button searchButton, more, load, close;
-    private readonly ProgressBar bar;
+    private readonly ProgressLine bar;
     private string? nextCursor;
     private CivitaiModel? model;
     private CancellationTokenSource? searchCts, loadCts;
@@ -37,7 +37,7 @@ internal sealed class CivitaiDialog : WindowBase
         Size = new Size(Math.Min(S(1240), work.Width), Math.Min(S(840), work.Height));
         MinimumSize = new Size(Math.Min(S(1000), work.Width), Math.Min(S(640), work.Height));
         Padding = new Padding(S(14));
-        var tips = new ToolTip();
+        var tips = Skin.Tip(new ToolTip());
 
         // ---------------- Suchzeile
         search = Input("Suchbegriff oder Civitai-Adresse (civitai.com/models/…)", S(360));
@@ -81,10 +81,7 @@ internal sealed class CivitaiDialog : WindowBase
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None,
             BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Dimmed,
         };
-        versions = new CheckedListBox
-        {
-            Dock = DockStyle.Fill, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, BorderStyle = BorderStyle.None, CheckOnClick = true, IntegralHeight = false,
-        };
+        versions = new CheckList { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None };
         triggerText = Dimmed("");
         var header = Column();
         header.Controls.AddRange(new Control[] { title, info, page });
@@ -113,16 +110,12 @@ internal sealed class CivitaiDialog : WindowBase
         load = MakeButton("Herunterladen && anlegen", ThemeColors.AccentDark);
         close = MakeButton("Schließen", ThemeColors.Surface);
         load.Enabled = false;
-        bar = new ProgressBar { Dock = DockStyle.Top, Height = S(8), Maximum = 1000, Visible = false, Style = ProgressBarStyle.Continuous };
+        bar = new ProgressLine { Dock = DockStyle.Top, Height = S(8), Maximum = 1000, Visible = false, Style = ProgressBarStyle.Continuous };
         status = new Label { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(6), 0, 0) };
         var bottom = Column();
-        bottom.Controls.AddRange(new Control[]
-        {
-            TextLine(new Label { Text = "Anlegen als", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(5), S(8), 0) }, createAs,
-                  new Label { Text = "Name", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(12), S(5), S(8), 0) }, name),
-            TextLine(load, close),
-            status,
-        });
+        var createLine = TextLine(new Label { Text = "Anlegen als", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(5), S(8), 0) }, createAs,
+                  new Label { Text = "Name", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(12), S(5), S(8), 0) }, name);
+        bottom.Controls.AddRange(new Control[] { createLine, TextLine(load, close), status });
         triggerText.MaximumSize = new Size(S(560), 0);
         status.MaximumSize = new Size(S(700), 0);
         var detail = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(0, S(10), 0, 0) };
@@ -138,6 +131,17 @@ internal sealed class CivitaiDialog : WindowBase
         Controls.Add(detail);
         Controls.Add(left);
         Controls.Add(textLine);
+        // Mindestbreite aus dem Inhalt (endgültige Schrift erst beim Laden): Suchzeile ganz, links die Liste und rechts die
+        // Zeile „Anlegen als … Name …“ bzw. die Abschnittstitel – sonst wird rechts abgeschnitten
+        Load += (_, _) =>
+        {
+            int frame = Width - ClientSize.Width + Padding.Horizontal;
+            using Label probe = Section("Versionen (je Familie eine)");   // rechte Spalte hat 55 % der Breite
+            int right = Math.Max(createLine.PreferredSize.Width, 2 * (probe.PreferredSize.Width + S(12)));
+            int need = Math.Max(textLine.PreferredSize.Width, left.Width + right) + frame;
+            MinimumSize = new Size(Math.Min(work.Width, Math.Max(MinimumSize.Width, need)), MinimumSize.Height);
+            if (Width < MinimumSize.Width) Width = MinimumSize.Width;
+        };
 
         // ---------------- Ereignisse
         searchButton.Click += async (_, _) => await SearchAsync(false);
@@ -196,7 +200,7 @@ internal sealed class CivitaiDialog : WindowBase
         if (e.Index < 0 || results.Items[e.Index] is not CivitaiModel m) return;
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
-        using (var hg = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? ThemeColors.AccentDark : ThemeColors.Surface)) g.FillRectangle(hg, r);
+        Skin.FillItem(g, r, this, (e.State & DrawItemState.Selected) != 0, ThemeColors.Surface);
         using var bold = new Font(Font, FontStyle.Bold);
         using var small = new Font(Font.FontFamily, Font.Size * 0.88f);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;

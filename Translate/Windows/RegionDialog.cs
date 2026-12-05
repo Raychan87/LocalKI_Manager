@@ -13,7 +13,7 @@ internal sealed class RegionDialog : Form
     private readonly Func<string, CancellationToken, Task<string>> translate;
     private readonly TextFrame original, translation;
     private readonly CheckBox autoSize, keepOriginal;
-    private readonly NumericUpDown size;
+    private readonly NumberBox size;
     private readonly Label sizeUnit, status, originalTitle, translationTitle;
     private readonly Button retranslateButton, deleteButton, resetButton, cancelButton, applyButton;
     private readonly string startOriginal;
@@ -50,6 +50,7 @@ internal sealed class RegionDialog : Form
         MinimumSize = new Size(S(460), S(440));
         Size = new Size(S(560), S(520));
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
+        Load += (_, _) => Skin.Apply(this);   // Form (Rund/Eckig) für alle Bedienelemente
 
         originalTitle = Ui.RowLabel("Erkannter Text (Original) – korrigieren, falls falsch gelesen", Palette.Dimmed);
         original = new TextFrame(false);

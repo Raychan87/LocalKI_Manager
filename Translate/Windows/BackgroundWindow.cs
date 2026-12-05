@@ -33,6 +33,7 @@ internal sealed class BackgroundWindow : Form
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
         HandleCreated += (_, _) => Dwm.TitleBar(Handle);
+        Load += (_, _) => Skin.Apply(this);   // Form (Rund/Eckig) für alle Bedienelemente
 
         fileTitle = Section("");
         pageLine = Ui.RowLabel("", Palette.Text);
@@ -326,11 +327,13 @@ internal sealed class BackgroundWindow : Form
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            using (var back = new SolidBrush(Palette.Surface)) e.Graphics.FillRectangle(back, ClientRectangle);
-            using (var fill = new SolidBrush(Palette.Accent))
-                e.Graphics.FillRectangle(fill, 0, 0, (int)Math.Round(Width * value), Height);
-            using var border = new Pen(Palette.Border);
-            e.Graphics.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            // Spur und Füllung wie ProgressLine: rund = Pille, eckig = Rechteck
+            Graphics g = e.Graphics;
+            int radius = Appearance.Shape == AppShape.Square ? 0 : Height / 2;
+            Skin.FillFrame(g, ClientRectangle, radius, Skin.BackOf(Parent), Palette.IsDark ? Palette.Surface : Palette.Border, Color.Empty);
+            int w = (int)Math.Round(Width * value);
+            if (w > 0)
+                Skin.FillFrame(g, new Rectangle(0, 0, Math.Max(w, Math.Min(Width, 2 * radius)), Height), radius, Color.Transparent, Palette.Accent, Color.Empty);
         }
     }
 }

@@ -113,7 +113,7 @@ Tray → *Einstellungen …*, zwei Reiter:
 
 | Reiter | Inhalt |
 |---|---|
-| **Allgemein** | Design (Wie System / Hell / Dunkel), mit Windows starten, Verknüpfung auf dem Desktop |
+| **Allgemein** | Aussehen für alle LokalKI-Programme (Design Wie System / Hell / Dunkel, Form Rund / Eckig, Akzentfarbe Wie Windows oder einer von zehn Farbsätzen), mit Windows starten, Verknüpfung auf dem Desktop |
 | **Zugangsschlüssel** | Civitai und Hugging Face – beide kostenlos und nur für Downloads nötig, die eine Anmeldung verlangen |
 
 Den API-Key der lokalen KI kopierst du mit Tray → *API-Key kopieren*.
@@ -138,7 +138,7 @@ Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroff
 
 - **Eingabeleiste:** Modell wählen (👁 = versteht Bilder), Dateien und Bilder anhängen (📎, Ziehen oder **Strg+V**), Schalter für **Web** und **Bilder**. Enter sendet, Umschalt+Enter = neue Zeile, Esc stoppt.
 - **Werkzeuge:** Das Modell kann im Web suchen (DuckDuckGo, ohne Key) und Seiten lesen, und mit dem Bild-MCP Bilder erzeugen oder bearbeiten – Bilder erscheinen im Chat; Rechtsklick: speichern (volle Größe), kopieren, anhängen.
-- **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer. Statuszeile unter der Eingabe: live Token/s und Token-Anzahl, solange eine Antwort läuft; rechts die geladenen Modelle wie im Manager und „🗂 Dateien“. Die Reiter Chat und Bilder stehen oben in der Seitenleiste. Bildaufträge mit Fortschrittsbalken (Schritt x/y, Teil, Warteschlange – vom Manager über den Bild-MCP, auch übers Netz). Design hell, dunkel oder wie das System (Einstellungen → Allgemein → Design), Titelleiste passend.
+- **Anzeige:** Markdown, Tabellen, Code mit Hervorhebung, Diagramme (` ```mermaid `), „Gedanken“ eingeklappt; unter jeder Antwort Token/s, Prompt-Tempo, Token und Dauer. Statuszeile unter der Eingabe: live Token/s und Token-Anzahl, solange eine Antwort läuft; rechts die geladenen Modelle wie im Manager und „🗂 Dateien“. Die Reiter Chat und Bilder stehen oben in der Seitenleiste. Bildaufträge mit Fortschrittsbalken (Schritt x/y, Teil, Warteschlange – vom Manager über den Bild-MCP, auch übers Netz). Design hell, dunkel oder wie das System, Form rund oder eckig und Akzentfarbe (Einstellungen → Allgemein; gilt für alle LokalKI-Programme), Titelleiste passend.
 - **Bild angehängt, Modell sieht keine Bilder:** Der Chat schlägt ein Modell mit Bildverständnis vor (`metadata: {vision: true}` in `config.yaml`).
 - **Reiter „Bilder“:** Bild-Werkzeuge direkt, ohne Sprachmodell – Rezept, Prompt, Format, Figur, Stil, Eingabebild; Galerie der Ergebnisse.
 - **Bearbeiten:** „✎ Bearbeiten“ an der letzten eigenen Nachricht (z. B. nach Stopp) – Text ändern, „Neu senden“; alles danach wird ersetzt. „↻ Neu generieren“ fragt dieselbe Nachricht noch einmal.

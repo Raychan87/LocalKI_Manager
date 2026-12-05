@@ -141,11 +141,13 @@ internal sealed class Popup : Form
     {
         base.OnHandleCreated(e);
         Dwm.TitleBar(Handle);
+        Skin.Apply(this);
     }
 
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        if (Dwm.DrawsPopupBorder) return;   // runde Ecken und Rahmen kommen von Windows
         using var pen = new Pen(Palette.Accent);
         e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
     }

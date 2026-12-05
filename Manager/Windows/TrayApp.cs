@@ -24,7 +24,10 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     public TrayApp(EventWaitHandle show, string? newKey = null)
     {
         Autostart.Relocate();
-        ThemeColors.Use(UserSettings.Theme);   // vor dem Anlegen von Menü und Fenstern: sie übernehmen die Farben beim Erstellen
+        // Gemeinsames Aussehen aller LokalKI-Programme; ohne appearance.json gilt das bisherige Design des Managers
+        Appearance.Load(UserSettings.Theme);
+        Appearance.Watch();
+        ThemeColors.Use();   // vor dem Anlegen von Menü und Fenstern: sie übernehmen die Farben beim Erstellen
         controller = new ManagerController(this);
         basis = Icons.Base();
         foreach (Led l in Enum.GetValues<Led>())
@@ -84,7 +87,8 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
 
         Microsoft.Win32.SystemEvents.SessionEnding += OnSessionEnding;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-        SettingsWindow.ThemeSaved += ApplyTheme;
+        // Aussehen geändert (hier, in Chat oder Translate): Ereignis kommt aus einem anderen Thread
+        Appearance.Changed += OnAppearanceChanged;
 
         // Eigene ComfyUI-Knoten verknüpfen (auch nach Verschieben/Kopieren des LokalKI-Ordners)
         controller.CheckCustomNodes();
@@ -282,23 +286,34 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
 
     // ------------------------------------------------------------------ Design
 
-    /// <summary>Design aus den Einstellungen übernehmen und alle offenen Fenster samt Menü umfärben.</summary>
+    /// <summary>
+    /// Aussehen nach der gemeinsamen Einstellung: alle offenen Fenster samt Menü umfärben, Titelleisten und Fensterecken
+    /// anpassen und neu zeichnen (die Form wirkt beim Zeichnen).
+    /// </summary>
     private void ApplyTheme()
     {
         ColorScheme old = ThemeColors.Current;
-        if (!ThemeColors.Use(UserSettings.Theme)) return;
+        bool recolor = ThemeColors.Use();
         var all = new List<Control> { menu };
         foreach (Form f in Application.OpenForms) all.Add(f);
         foreach (Form? f in new Form?[] { window, llamaWindow, imagesWindow, settingsWindow })
             if (f != null) all.Add(f);
         foreach (Control c in all.Distinct())
-            if (!c.IsDisposed) ThemeColors.Recolor(c, old, ThemeColors.Current);
+        {
+            if (c.IsDisposed) continue;
+            if (recolor) ThemeColors.Recolor(c, old, ThemeColors.Current);
+            Skin.Refresh(c);   // Rahmen, Ecken und Bildlaufleisten (auch bei reinem Wechsel der Form)
+        }
     }
 
-    /// <summary>Bei „Wie System“: Windows wurde zwischen Hell und Dunkel umgestellt.</summary>
+    private void OnAppearanceChanged() => ui.Post(_ => ApplyTheme(), null);
+
+    /// <summary>Windows wurde zwischen Hell und Dunkel umgestellt („Wie System“) oder die Akzentfarbe geändert („Wie Windows“).</summary>
     private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
-        if (e.Category == Microsoft.Win32.UserPreferenceCategory.General && UserSettings.Theme == AppTheme.System) ApplyTheme();
+        if (e.Category is not (Microsoft.Win32.UserPreferenceCategory.General or Microsoft.Win32.UserPreferenceCategory.Color)) return;
+        Appearance.SystemAccentChanged();   // bei „Wie Windows“ → OnAppearanceChanged
+        if (Appearance.Theme == AppTheme.System) ApplyTheme();
     }
 
     /// <summary>API-Key von llama-swap (LLAMA_SWAP_KEY) kopieren – für VS Code, den Chat auf dem Notebook usw.</summary>
@@ -337,7 +352,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     {
         Microsoft.Win32.SystemEvents.SessionEnding -= OnSessionEnding;
         Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
-        SettingsWindow.ThemeSaved -= ApplyTheme;
+        Appearance.Changed -= OnAppearanceChanged;
         tick.Stop();
         waitForShow.Unregister(null);
         controller.Dispose();

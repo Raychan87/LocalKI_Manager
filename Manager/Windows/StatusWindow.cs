@@ -20,14 +20,7 @@ internal sealed class StatusWindow : Form
 
     // Leiste unten: Modell auswählen und vorladen
     private readonly Panel strip = new() { Dock = DockStyle.Bottom, BackColor = ThemeColors.Background };
-    private readonly ComboBox selection = new()
-    {
-        DropDownStyle = ComboBoxStyle.DropDownList,
-        FlatStyle = FlatStyle.Flat,
-        DrawMode = DrawMode.OwnerDrawFixed,
-        BackColor = ThemeColors.Surface,
-        ForeColor = ThemeColors.Text,
-    };
+    private readonly ThemedComboBox selection = new();
     private readonly Button load = new() { Text = "Laden" };
     private readonly Button unload = new() { Text = "Entladen" };
 
@@ -100,19 +93,20 @@ internal sealed class StatusWindow : Form
         strip.Controls.AddRange(new Control[] { selection, load, unload });
         Controls.Add(strip);
         ArrangeStrip();
+        Skin.Apply(this);   // Form (Rund/Eckig) für Knöpfe und Auswahl
     }
 
     private void ArrangeStrip()
     {
-        int margin = S(16), gap = S(8), bb = S(76), h = S(28);
-        strip.Height = h + S(20);
-        selection.ItemHeight = S(20);
+        int margin = S(16), gap = S(8), bb = S(84), h = S(32);
+        strip.Height = h + S(24);
         selection.Font = fText;
+        selection.SetHeight(h);
         load.Font = unload.Font = fText;
         int w = ClientSize.Width;
         unload.SetBounds(w - margin - bb, S(8), bb, h);
         load.SetBounds(w - margin - 2 * bb - gap, S(8), bb, h);
-        selection.SetBounds(margin, S(9), Math.Max(S(80), load.Left - gap - margin), h);
+        selection.SetBounds(margin, S(8), Math.Max(S(80), load.Left - gap - margin), h);
 
         // "Chat", "Modelle", "Bilder" und "Translate" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
         // senkrecht mittig zum Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)
@@ -153,8 +147,7 @@ internal sealed class StatusWindow : Form
     {
         if (e.Index < 0) return;
         bool marked = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-        using (var hg = new SolidBrush(marked ? ThemeColors.AccentDark : ThemeColors.Surface))
-            e.Graphics.FillRectangle(hg, e.Bounds);
+        Skin.FillItem(e.Graphics, e.Bounds, this, marked, ThemeColors.Surface);
         if (selection.Items[e.Index] is not ModelEntry m) return;
         bool loaded = z.Models.Any(x => x.Id == m.Id);
         Rectangle r = Rectangle.Inflate(e.Bounds, -S(4), 0);
@@ -529,10 +522,13 @@ internal sealed class StatusWindow : Form
         int x0 = S(16) + nameWidth, x1 = width - S(16) - valueWidth - S(10);
         int bh = S(8), by = y + (h - bh) / 2;
         Color c = color ?? (share >= 0.92 ? ThemeColors.Red : share >= 0.75 ? ThemeColors.Yellow : ThemeColors.Accent);
-        using (var hint = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border))
-            g!.FillRectangle(hint, x0, by, x1 - x0, bh);
-        using (var full = new SolidBrush(c))
-            g!.FillRectangle(full, x0, by, (int)Math.Round((x1 - x0) * share), bh);
+        // Spur und Füllung: rund = Pille, eckig = Rechteck (wie ProgressLine)
+        int radius = Appearance.Shape == AppShape.Square ? 0 : bh / 2;
+        Skin.FillFrame(g!, new Rectangle(x0, by, x1 - x0, bh), radius, ThemeColors.Background,
+            ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border, Color.Empty);
+        int fill = (int)Math.Round((x1 - x0) * share);
+        if (fill > 0)
+            Skin.FillFrame(g!, new Rectangle(x0, by, Math.Max(fill, Math.Min(x1 - x0, 2 * radius)), bh), radius, Color.Transparent, c, Color.Empty);
         y += h;
     }
 }

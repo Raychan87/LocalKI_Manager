@@ -2,7 +2,8 @@ namespace Local_KI_Manager;
 
 /// <summary>
 /// Einstellungen des Managers in einem Fenster mit Reitern (Knopfleiste wie im Fenster „Bilder &amp; Rezepte“):
-///   Allgemein        – Design (Wie System / Hell / Dunkel), mit Windows starten, Verknüpfung auf dem Desktop
+///   Allgemein        – Aussehen (Design, Form, Akzentfarbe; gemeinsam für alle LokalKI-Programme), mit Windows starten,
+///                      Verknüpfung auf dem Desktop
 ///   Zugangsschlüssel – Civitai (CIVITAI_TOKEN) und Hugging Face (HF_TOKEN) setzen, LLAMA_SWAP_KEY anzeigen/kopieren
 /// Ein „Speichern“ unten gilt für alle Reiter; die Desktop-Verknüpfung wirkt sofort.
 /// </summary>
@@ -10,13 +11,12 @@ internal sealed class SettingsWindow : WindowBase
 {
     private static readonly string[] TabNames = { "Allgemein", "Zugangsschlüssel" };
     private static readonly string[] ThemeNames = { "Wie System", "Hell", "Dunkel" };   // Reihenfolge wie AppTheme
-
-    /// <summary>Design wurde gespeichert: der Tray übernimmt es und färbt alle offenen Fenster um.</summary>
-    public static event Action? ThemeSaved;
+    private static readonly string[] ShapeNames = { "Rund", "Eckig" };   // Reihenfolge wie AppShape
 
     private readonly List<Button> tabs = new();
     private readonly List<Panel> pages = new();
-    private readonly ComboBox theme;
+    private readonly ComboBox theme, shape;
+    private readonly AccentPicker accent;
     private readonly CheckBox autostart;
     private readonly List<(string Name, TextBox Field)> keyFields = new();
     private readonly Label status;
@@ -33,9 +33,22 @@ internal sealed class SettingsWindow : WindowBase
         // ---------------- Reiter „Allgemein“
         var general = NewPage();
         theme = Dropdown(S(200), ThemeNames);
+        shape = Dropdown(S(200), ShapeNames);
+        accent = new AccentPicker();
+        // Beschriftungen gleich breit, damit die Felder untereinander bündig stehen
+        int captionWidth = new[] { "Design", "Form", "Akzentfarbe" }.Max(t => TextRenderer.MeasureText(t, Font).Width) + S(12);
+        Label Caption(string text) => new() { Text = text, AutoSize = false, Width = captionWidth, Height = S(32), TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty };
         general.Controls.Add(Section("Aussehen"));
-        general.Controls.Add(TextLine(new Label { Text = "Design", AutoSize = true, Margin = new Padding(0, S(5), S(12), 0) }, theme));
-        general.Controls.Add(HintLabel("„Wie System“ folgt der Windows-Einstellung „Standard-App-Modus“ (Einstellungen → Personalisierung → Farben).", width));
+        general.Controls.Add(TextLine(Caption("Design"), theme));
+        general.Controls.Add(TextLine(Caption("Form"), shape));
+        var accentCaption = Caption("Akzentfarbe");
+        general.Controls.Add(TextLine(accentCaption, accent));
+        // zweizeilig: Beschriftung auf Höhe der ersten Reihe; Felder (ohne den 3-px-Auswahlrahmen) bündig mit den Auswahlfeldern darüber
+        accentCaption.Anchor = accent.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        accentCaption.Margin = new Padding(0, S(3), 0, 0);
+        accent.Margin = new Padding(S(8) - S(3), 0, 0, 0);
+        general.Controls.Add(HintLabel("Gilt für alle LokalKI-Programme (Manager, Chat, Translate); die anderen übernehmen es sofort. " +
+            "„Wie System“ folgt der Windows-Einstellung „Standard-App-Modus“, „Wie Windows“ der Windows-Akzentfarbe.", width));
 
         autostart = new CheckBox { Text = "Mit Windows starten", AutoSize = true, Margin = new Padding(0, S(6), 0, 0) };
         general.Controls.Add(Section("Start"));
@@ -63,7 +76,7 @@ internal sealed class SettingsWindow : WindowBase
         key.Text = swapKey;
         key.ReadOnly = true;
         key.UseSystemPasswordChar = true;
-        var keyShow = new CheckBox { Text = "anzeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(8), S(4), 0, 0) };
+        var keyShow = new CheckBox { Text = "anzeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(8), 0, 0, 0) };
         keyShow.CheckedChanged += (_, _) => key.UseSystemPasswordChar = !keyShow.Checked;
         var keyCopy = FieldButton("Kopieren", key);
         keyCopy.Click += (_, _) => { if (swapKey.Length > 0) Clipboard.SetText(swapKey); };
@@ -123,6 +136,13 @@ internal sealed class SettingsWindow : WindowBase
             }
         };
 
+        // Fenster so hoch wie die längste Seite: keine Bildlaufleiste (die Seiten wachsen nicht mit Nutzereinträgen)
+        Load += (_, _) =>
+        {
+            int page = pages.Max(p => p.Controls[0].GetPreferredSize(Size.Empty).Height);
+            ClientSize = new Size(ClientSize.Width, Math.Min(tabBar.Height + page + bar.Height, Screen.FromControl(this).WorkingArea.Height - S(60)));
+        };
+
         Fill();
         ShowTab(Math.Clamp(startTab, 0, pages.Count - 1));
         Shown += (_, _) => ActiveControl = null;   // kein vorausgewähltes (blau markiertes) Feld
@@ -161,7 +181,7 @@ internal sealed class SettingsWindow : WindowBase
     {
         var field = Input("nicht gesetzt", S(440));
         field.UseSystemPasswordChar = true;
-        var show = new CheckBox { Text = "anzeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(8), S(4), 0, 0) };
+        var show = new CheckBox { Text = "anzeigen", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(8), 0, 0, 0) };
         show.CheckedChanged += (_, _) => field.UseSystemPasswordChar = !show.Checked;
         var copy = FieldButton("Kopieren", field);
         copy.Click += (_, _) => { if (field.Text.Trim().Length > 0) Clipboard.SetText(field.Text.Trim()); };
@@ -177,7 +197,9 @@ internal sealed class SettingsWindow : WindowBase
     /// <summary>Gespeicherte Werte in die Felder.</summary>
     private void Fill()
     {
-        theme.SelectedIndex = (int)UserSettings.Theme;
+        theme.SelectedIndex = (int)Appearance.Theme;
+        shape.SelectedIndex = (int)Appearance.Shape;
+        accent.Selected = Appearance.Accent;
         autostart.Checked = Autostart.Active;
         foreach (var (name, field) in keyFields) field.Text = AccessKeys.Read(name) ?? "";
     }
@@ -187,8 +209,8 @@ internal sealed class SettingsWindow : WindowBase
         var problems = new List<string>();
         try
         {
-            UserSettings.Theme = (AppTheme)Math.Max(0, theme.SelectedIndex);
-            ThemeSaved?.Invoke();
+            // gemeinsam für alle LokalKI-Programme; der Tray färbt über Appearance.Changed um
+            Appearance.Save((AppTheme)Math.Max(0, theme.SelectedIndex), (AppShape)Math.Max(0, shape.SelectedIndex), accent.Selected);
         }
         catch (Exception ex) { problems.Add("Design: " + ex.Message); }
         try

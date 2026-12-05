@@ -184,8 +184,7 @@ internal sealed class ImageView : Control, IRegionView
                 else selection.Paint(g, b => new RectangleF(dest.X + (float)b.X * s, dest.Y + (float)b.Y * s, (float)b.Width * s, (float)b.Height * s));
             }
         }
-        using var pen = new Pen(Palette.Border);
-        g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        Skin.FrameOver(g, ClientRectangle, Skin.SurfaceRadius(this), Skin.BackOf(Parent), Palette.Border);
     }
 
     private void OpenExternally()
