@@ -1015,13 +1015,14 @@ internal sealed class ChatController : IDisposable
         try
         {
             byte[] data = await mcp.ImageAsync(path, CancellationToken.None);
+            bool video = path.EndsWith(".webm", StringComparison.OrdinalIgnoreCase);
             Post(new JsonObject
             {
                 ["type"] = "file", ["source"] = "pcImage", ["path"] = path, ["name"] = path.Split('/')[^1], ["text"] = null,
                 ["size"] = FileTools.Size(data.Length), ["writable"] = false,
                 ["preview"] = new JsonObject
                 {
-                    ["kind"] = "image", ["data"] = $"data:{ImageMime(path)};base64,{Convert.ToBase64String(data)}",
+                    ["kind"] = video ? "video" : "image", ["data"] = $"data:{(video ? "video/webm" : ImageMime(path))};base64,{Convert.ToBase64String(data)}",
                     ["modified"] = m["modified"]?.GetValue<string>(),
                 },
             });
@@ -1048,6 +1049,11 @@ internal sealed class ChatController : IDisposable
                 Post(ChatRunner.Notice("In den Papierkorb (auf dem PC): " + name));
                 RemoveFromGallery(new[] { path });
                 await PostPcImagesAsync();
+                return;
+            }
+            if (action is "attach" or "input" or "copy" && path.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+            {
+                Post(ChatRunner.Notice("WEBM ist ein Video und kann nicht als Bild verwendet werden: " + name));
                 return;
             }
             byte[] data = await mcp.ImageAsync(path, CancellationToken.None);

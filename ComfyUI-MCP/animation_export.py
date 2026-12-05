@@ -3,11 +3,11 @@ animation_export.py - fertige Einzelbilder (RGBA, freigestellt) als animierter S
 
 Wird vom Bild-MCP (comfy_mcp.py, Werkzeug animation_sticker) aufgerufen.
 
-Ausgaben (alle 512 x 512 px, transparent, Endlosschleife):
+Ausgabe: genau eine Datei (512 x 512 px, transparent, Endlosschleife) in einem dieser Formate; die Angaben fuer
+"Prompt anzeigen" im Chat stehen als Textmarke in der Datei.
   webm  Telegram-Videosticker: VP9 mit Alpha, hoechstens 3 s, 30 Bilder/s und 256 KB (braucht ffmpeg)
   webp  animiertes WebP, z. B. WhatsApp (hoechstens 500 KB)
   gif   ueberall abspielbar, harte Kanten
-  png   erstes Bild als Standbild (traegt die Angaben fuer "Prompt anzeigen" im Chat)
 """
 import os
 import shutil
@@ -59,7 +59,7 @@ def _durations(n, fps):
     return [max(step, marks[i + 1] - marks[i]) for i in range(n)]
 
 
-def _webm(frames, fps, target, ffmpeg):
+def _webm(frames, fps, target, ffmpeg, tag=None):
     """VP9 mit Alpha; Qualitaet schrittweise senken, bis die Datei unter 256 KB liegt. Gibt den CRF zurueck (None = zu gross)."""
     with tempfile.TemporaryDirectory() as tmp:
         for i, fr in enumerate(frames):
@@ -67,20 +67,20 @@ def _webm(frames, fps, target, ffmpeg):
         for crf in (24, 30, 36, 42, 48, 54, 63):
             cmd = [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", os.path.join(tmp, "%04d.png"),
                    "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-b:v", "0", "-crf", str(crf),
-                   "-auto-alt-ref", "0", "-an", target]
+                   "-auto-alt-ref", "0", "-an"] + (["-metadata", "comment=" + tag] if tag else []) + [target]
             subprocess.run(cmd, check=True)
             if os.path.getsize(target) <= TELEGRAM_MAX:
                 return crf
     return None
 
 
-def _webp(frames, fps, target):
+def _webp(frames, fps, target, extra=None):
     """Animiertes WebP unter 500 KB: erst Qualitaet (Farbe und Transparenz) senken, notfalls jedes zweite Bild weglassen."""
     for use in (frames, frames[::2]):
         rate = fps * len(use) / len(frames)
         for q, qa in ((85, 90), (70, 75), (55, 60), (40, 50), (25, 40)):
             use[0].save(target, "WEBP", save_all=True, append_images=use[1:], duration=_durations(len(use), rate),
-                        loop=0, quality=q, alpha_quality=qa, method=4)
+                        loop=0, quality=q, alpha_quality=qa, method=4, **(extra or {}))
             if os.path.getsize(target) <= WEBP_MAX:
                 return q, len(use) < len(frames)
     return None, True
@@ -94,40 +94,44 @@ def _gif_frame(fr):
     return p
 
 
-def export(frames, fps, formats, folder, base, ffmpeg=None, pnginfo=None):
-    """frames: Liste RGBA-Bilder einer Schleife (ohne doppeltes Endbild). Gibt ({format: pfad}, [Hinweise]) zurueck."""
+def export(frames, fps, fmt, folder, base, ffmpeg=None, tag=None):
+    """frames: Liste RGBA-Bilder einer Schleife (ohne doppeltes Endbild), fmt: "webp", "webm" oder "gif".
+    Gibt (pfad, [Hinweise], (mime, bytes) als Vorschau fuer den Chat) zurueck."""
     if not frames:
         raise ValueError("keine Einzelbilder")
     frames = fit_frames(frames)
     os.makedirs(folder, exist_ok=True)
     seconds = len(frames) / float(fps)
-    result, notes = {}, [f"{len(frames)} Bilder, {fps} Bilder/s, {seconds:.1f} s, {SIZE} x {SIZE} px"]
-    target = os.path.join(folder, base + ".png")
-    frames[0].save(target, pnginfo=pnginfo)
-    result["png"] = target
-    if "webm" in formats:
-        ff = find_ffmpeg(ffmpeg)
-        if not ff:
-            notes.append("WEBM uebersprungen: ffmpeg fehlt (Local KI Manager -> Updates; Linux: sudo apt install ffmpeg).")
-        else:
-            target = os.path.join(folder, base + ".webm")
-            crf = _webm(frames, min(30, fps), target, ff)
-            result["webm"] = target
-            kb = os.path.getsize(target) // 1024
-            notes.append(f"WEBM {kb} KB" + ("" if crf else " - UEBER 256 KB, fuer Telegram zu gross")
-                         + (" - laenger als 3 s, fuer Telegram zu lang" if seconds > 3.0 else ""))
-    if "webp" in formats:
-        target = os.path.join(folder, base + ".webp")
-        q, halved = _webp(frames, fps, target)
-        result["webp"] = target
+    notes = [f"{len(frames)} Bilder, {fps} Bilder/s, {seconds:.1f} s, {SIZE} x {SIZE} px"]
+    if fmt == "webm" and not find_ffmpeg(ffmpeg):
+        notes.append("ffmpeg fehlt (Local KI Manager -> Updates; Linux: sudo apt install ffmpeg), daher WebP statt WEBM.")
+        fmt = "webp"
+    target = os.path.join(folder, base + "." + fmt)
+    extra = {}
+    if tag:
+        exif = Image.Exif()
+        exif[0x010E] = tag
+        extra["exif"] = exif.tobytes()
+    if fmt == "webm":
+        crf = _webm(frames, min(30, fps), target, find_ffmpeg(ffmpeg), tag)
+        kb = os.path.getsize(target) // 1024
+        notes.append(f"WEBM {kb} KB" + ("" if crf else " - UEBER 256 KB, fuer Telegram zu gross")
+                     + (" - laenger als 3 s, fuer Telegram zu lang" if seconds > 3.0 else ""))
+        # der Chat kann WEBM nicht als Bild zeigen: bewegte WebP-Vorschau, wird nicht gespeichert
+        with tempfile.TemporaryDirectory() as tmp:
+            view = os.path.join(tmp, "preview.webp")
+            _webp(frames, fps, view)
+            with open(view, "rb") as f:
+                return target, notes, ("image/webp", f.read())
+    if fmt == "gif":
+        gif = [_gif_frame(x) for x in frames]
+        gif[0].save(target, save_all=True, append_images=gif[1:], duration=_durations(len(gif), fps), loop=0,
+                    transparency=255, disposal=2, optimize=False, **({"comment": tag.encode("ascii")} if tag else {}))
+        notes.append(f"GIF {os.path.getsize(target) // 1024} KB")
+    else:
+        q, halved = _webp(frames, fps, target, extra)
         kb = os.path.getsize(target) // 1024
         notes.append(f"WebP {kb} KB" + (" (jedes zweite Bild)" if halved and q else "")
                      + ("" if q else " - UEBER 500 KB, fuer WhatsApp zu gross"))
-    if "gif" in formats:
-        target = os.path.join(folder, base + ".gif")
-        gif = [_gif_frame(x) for x in frames]
-        gif[0].save(target, save_all=True, append_images=gif[1:], duration=_durations(len(gif), fps), loop=0,
-                    transparency=255, disposal=2, optimize=False)
-        result["gif"] = target
-        notes.append(f"GIF {os.path.getsize(target) // 1024} KB")
-    return result, notes
+    with open(target, "rb") as f:
+        return target, notes, ("image/" + fmt, f.read())

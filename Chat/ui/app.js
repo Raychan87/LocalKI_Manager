@@ -747,6 +747,7 @@ let lightboxPc = false;
 function openPcLightbox(m) { lightboxPc = true; lightboxList = []; showPcLightbox(m); }
 function showPcLightbox(m) {
   const l = $("#lightbox"), n = pcImages.list.length;
+  if (m.preview?.kind === "video") { l.hidden = true; return; }   // Videos laufen nur in der Ansicht rechts
   l.querySelector("img").src = m.preview?.data || "";
   const i = pcImages.list.findIndex((x) => x.path === m.path);
   $("#lightboxPrev").hidden = $("#lightboxNext").hidden = n < 2;
@@ -1279,6 +1280,7 @@ const ENUM_LABELS = {
   lines: { on: "mitdrucken", off: "ohne" },
   smooth: { off: "16 Bilder/s", on: "ca. 30 Bilder/s (RIFE, flüssiger)" },
   anime_style: { off: "aus", on: "an" },
+  output: { png: "PNG (volle Auflösung)", webp: "WebP", webm: "WEBM (Telegram-Video)", gif: "GIF", emoji: "Telegram-Emoji (100 px)" },
 };
 
 function showImageFields() {
@@ -2466,6 +2468,10 @@ function fileSaved(m) {
 function previewView(p) {
   const box = el("div", "filePreview");
   if (p.kind === "image") { const i = el("img"); i.src = p.data; i.alt = ""; box.append(i); }
+  else if (p.kind === "video") {   // WEBM-Sticker: stumm in Endlosschleife
+    const v = el("video"); v.muted = true; v.autoplay = true; v.loop = true; v.controls = true; v.src = p.data;
+    v.style.maxWidth = "100%"; box.append(v);
+  }
   else if (p.kind === "pdf") {
     const bytes = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
     const f = el("iframe"); f.src = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));

@@ -58,6 +58,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
         menu.Items.Add(Item("Bild-MCP neu starten", (_, _) => controller.RestartImageMcp()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("API-Key kopieren", (_, _) => CopyKey()));
+        menu.Items.Add(Item("VS-Code-Konfiguration …", (_, _) => OpenVsCode()));
         menu.Items.Add(Item("Nach Updates suchen", async (_, _) => await controller.CheckUpdatesAsync()));
         menu.Items.Add(Item("Einstellungen …", (_, _) => OpenSettings()));
         menu.Items.Add(new ToolStripSeparator());
@@ -262,6 +263,17 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     // ------------------------------------------------------------------ Befehle
 
     private SettingsWindow? settingsWindow;
+    private VsCodeWindow? vsCodeWindow;
+
+    /// <summary>Modell-Einträge für VS Code anzeigen; ein offenes Fenster wird neu erzeugt (aktueller Stand).</summary>
+    private void OpenVsCode()
+    {
+        if (!File.Exists(Paths.SwapConfig)) { Hint("config.yaml fehlt: " + Paths.SwapConfig, HintKind.Error); return; }
+        vsCodeWindow?.Close();
+        vsCodeWindow = new VsCodeWindow(basis);
+        vsCodeWindow.FormClosed += (s, _) => { if (ReferenceEquals(s, vsCodeWindow)) vsCodeWindow = null; };
+        vsCodeWindow.Show();
+    }
 
     /// <summary>Einstellungen: Design, Autostart, Desktop-Verknüpfung, Zugangsschlüssel.</summary>
     private void OpenSettings()

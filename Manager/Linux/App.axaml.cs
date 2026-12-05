@@ -27,6 +27,7 @@ internal partial class App : Application, IManagerHost
     private readonly DispatcherTimer tick = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private StatusWindow? window;
     private SettingsWindow? settingsWindow;
+    private VsCodeWindow? vsCodeWindow;
     private Led? currentLed;
     private bool hasTray;
     private bool exiting;
@@ -116,6 +117,7 @@ internal partial class App : Application, IManagerHost
             ("Bild-MCP neu starten", c.RestartImageMcp, null),
             (null, null, null),
             ("API-Key kopieren", () => _ = CopyKeyAsync(), null),
+            ("VS-Code-Konfiguration …", OpenVsCode, null),
             ("Nach Updates suchen", () => _ = c.CheckUpdatesAsync(), null),
             ("Einstellungen …", OpenSettings, null),
             (null, null, null),
@@ -293,6 +295,17 @@ internal partial class App : Application, IManagerHost
         string? exe = Setup.FindInPath(command);
         if (exe == null) { Hint($"{name} ist nicht installiert (Paket {command}, gebaut mit {name}/build.sh).", HintKind.Warning); return; }
         if (!Shell.Start(exe)) Hint($"{name} startet nicht.", HintKind.Error);
+    }
+
+    /// <summary>Modell-Einträge für VS Code anzeigen; ein offenes Fenster wird neu erzeugt (aktueller Stand).</summary>
+    private void OpenVsCode()
+    {
+        if (!File.Exists(Paths.SwapConfig)) { Hint("config.yaml fehlt: " + Paths.SwapConfig, HintKind.Error); return; }
+        vsCodeWindow?.Close();
+        var window = new VsCodeWindow();
+        window.Closed += (_, _) => { if (vsCodeWindow == window) vsCodeWindow = null; };
+        vsCodeWindow = window;
+        window.ShowAndFocus();
     }
 
     /// <summary>Einstellungen: Design, Autostart, Datenordner, Zugangsschlüssel.</summary>

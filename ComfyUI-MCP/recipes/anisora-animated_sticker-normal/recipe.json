@@ -6,7 +6,7 @@
   "tier": "normal",
   "status": "untested",
   "post_processing": "animation",
-  "default_output": "webm,webp,gif",
+  "default_output": "webp",
   "aliases": [
     "anisora",
     "anime",

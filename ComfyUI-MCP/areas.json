@@ -20,7 +20,7 @@
   },
   "sticker": {
     "tool": "image_sticker",
-    "description": "Sticker (freigestellt, PNG + WebP 512 px fuer Telegram/WhatsApp), Druck-Aufkleber (cm), Programm-Icons (ICO) und Sticker-Sets aus einem Hauptbild. Animierte Sticker macht das Werkzeug animation_sticker.",
+    "description": "Sticker (freigestellt; ein Format: PNG, WebP 512 px fuer Telegram/WhatsApp oder Telegram-Emoji), Druck-Aufkleber (cm), Programm-Icons (ICO) und Sticker-Sets aus einem Hauptbild. Animierte Sticker macht das Werkzeug animation_sticker.",
     "selection": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: bekannter Charakter -> illustrious-sticker, Druck -> anima-sticker-high, Icon mit Figur -> anima-icon, modernes Symbol-Icon -> zimage-icon, mehrere Sticker derselben Figur (Set, Gefuehle) -> flux2klein-sticker_set, sonst anima-sticker-normal. Soll sich der Sticker bewegen: Werkzeug animation_sticker."
   },
   "photo": {

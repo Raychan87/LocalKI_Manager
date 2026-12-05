@@ -250,6 +250,9 @@ internal sealed class ChatRunner
         // Downloads in derselben Reihenfolge wie die Bilder, ohne Zusatzformate (webp/ico/emoji) bevorzugt
         var originals = e.Downloads.Where(u => u.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || u.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)
                                                || u.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase)).ToList();
+        // Sticker nur als WebP/WEBM: dann ist diese Datei das Original
+        if (originals.Count == 0)
+            originals = e.Downloads.Where(u => u.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) || u.EndsWith(".webm", StringComparison.OrdinalIgnoreCase)).ToList();
         for (int i = 0; i < e.Images.Count; i++)
         {
             string extension = e.Images[i].Mime switch { "image/gif" => ".gif", "image/jpeg" => ".jpg", "image/webp" => ".webp", _ => ".png" };

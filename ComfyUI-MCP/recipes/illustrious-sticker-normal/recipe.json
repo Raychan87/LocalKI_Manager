@@ -12,7 +12,7 @@
     "sticker"
   ],
   "title": "Sticker bekannter Charaktere",
-  "usage": "freigestellter Sticker bekannter Anime-/Game-Charaktere, komplett transparent ohne weissen Rand (PNG + WebP 512 px)",
+  "usage": "freigestellter Sticker bekannter Anime-/Game-Charaktere, komplett transparent ohne weissen Rand (PNG oder WebP 512 px)",
   "prompt_hint": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, laughing, waving, thumbs up). KEINEN Hintergrund und KEINEN Bildausschnitt in den Prompt schreiben: Ausschnitt ueber den Parameter crop (z. B. Emoji/bis zur Schulter = shoulders). 'Emoji' meint meist einen normalen Sticker (512 px, immer dabei); output emoji (100x100) nur fuer ein ausdrueckliches Telegram-Emoji-Set. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
   "styles": {
     "modern": {

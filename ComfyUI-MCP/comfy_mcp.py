@@ -1411,8 +1411,50 @@ def _sticker_border(im, color):
     return out
 
 
+STICKER_FORMATS = ("png", "webp", "emoji")       # erstes = Standard
+ANIMATION_FORMATS = ("webp", "webm", "gif")
+META_PREFIX = "lokalki:"
+
+
+def _one_format(value, allowed):
+    """Genau ein Ausgabeformat; bei mehreren Angaben zaehlt die erste gueltige."""
+    for x in str(value or "").lower().split(","):
+        if x.strip() in allowed:
+            return x.strip()
+    return allowed[0]
+
+
+def _meta_tag(im):
+    """Angaben "lokalki" eines PNG als Textmarke fuer Formate ohne PNG-Textbloecke."""
+    text = (getattr(im, "text", None) or {}).get("lokalki")
+    return META_PREFIX + base64.b64encode(text.encode("utf-8")).decode("ascii") + "!" if text else None
+
+
+def _meta_exif(tag):
+    from PIL import Image
+    exif = Image.Exif()
+    exif[0x010E] = tag   # ImageDescription
+    return exif.tobytes()
+
+
+def _read_meta_tag(path):
+    """Textmarke aus WebP (EXIF), WEBM (Kommentar) oder GIF (Kommentar) lesen; None wenn keine da ist."""
+    from PIL import Image
+    if path.lower().endswith(".gif"):
+        with Image.open(path) as im:
+            data = im.info.get("comment") or b""
+    else:
+        with open(path, "rb") as f:
+            data = f.read()
+    m = re.search(META_PREFIX.encode() + rb"([A-Za-z0-9+/=]+)!", data)   # "!" = Ende (WEBM haengt direkt Daten an)
+    try:
+        return json.loads(base64.b64decode(m.group(1)).decode("utf-8")) if m else None
+    except ValueError:
+        return None
+
+
 def post_process(r, args, pngs):
-    """Sticker/Icons: zusaetzliche Formate (WebP 512, ICO). output = z. B. 'png,webp,ico'."""
+    """Sticker: genau eine Ausgabedatei (output = png, webp oder emoji). Icons: zusaetzliche Formate (z. B. 'png,ico')."""
     kind = r.get("post_processing")
     if not kind or not pngs:
         return []
@@ -1420,6 +1462,8 @@ def post_process(r, args, pngs):
         return finish_animation(r, args, pngs)
     from PIL import Image
     wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "png,webp")).split(",")]
+    if kind == "sticker":
+        wanted = [_one_format(args.get("output"), STICKER_FORMATS)]
     new = []
     border = BORDER_ALIAS.get(str(args.get("border") or "none").strip().lower(), "none") if kind == "sticker" else "none"
     for p in pngs:
@@ -1436,6 +1480,13 @@ def post_process(r, args, pngs):
         if bbox:
             im = im.crop(bbox)
         base = os.path.splitext(p)[0]
+        extra = {}
+        if kind == "sticker":   # Prompt/Seed auch in WebP mitschreiben ("Prompt anzeigen")
+            tag = _meta_tag(src)
+            if tag:
+                extra["exif"] = _meta_exif(tag)
+            if wanted != ["png"]:
+                args.setdefault("_drop_png", []).append(p)   # erst nach der Chat-Vorschau loeschen
         if "webp" in wanted:
             w = im.copy()
             if kind == "sticker" and r.get("tier") != "high":
@@ -1443,16 +1494,15 @@ def post_process(r, args, pngs):
                 if max(w.size) < 512:
                     f = 512 / max(w.size)
                     w = w.resize((round(w.width * f), round(w.height * f)), Image.LANCZOS)
-            w.save(base + ".webp", "WEBP", quality=90, method=4)
+            w.save(base + ".webp", "WEBP", quality=90, method=4, **extra)
             new.append(base + ".webp")
         if "emoji" in wanted:   # Telegram-Emoji: 100 x 100 px, transparent
             q = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
             e = im.copy()
             e.thumbnail((100, 100), Image.LANCZOS)
             q.alpha_composite(e, ((100 - e.width) // 2, (100 - e.height) // 2))
-            q.save(base + "_emoji.webp", "WEBP", lossless=True)
-            q.save(base + "_emoji.png")
-            new += [base + "_emoji.webp", base + "_emoji.png"]
+            q.save(base + "_emoji.webp", "WEBP", lossless=True, **extra)
+            new.append(base + "_emoji.webp")
         if "ico" in wanted:
             q = Image.new("RGBA", (max(im.size),) * 2, (0, 0, 0, 0))
             q.alpha_composite(im, ((q.width - im.width) // 2, (q.height - im.height) // 2))
@@ -1712,17 +1762,18 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
     if anim:
         # in den Chat das animierte WebP (weiche Kanten), sonst das GIF
         saved = extra
-        show = next((p for p in extra if p.lower().endswith(".webp")), None)             or next((p for p in extra if p.lower().endswith(".gif")), None)
-        if show:
-            with open(show, "rb") as fh:
-                content = [{"type": "image", "mimeType": "image/webp" if show.lower().endswith(".webp") else "image/gif",
-                            "data": base64.b64encode(fh.read()).decode("ascii")}]
+        preview = args.pop("_preview", None)   # (Mime, Bytes) - auch bei WEBM ein bewegtes Bild fuer den Chat
+        if preview:
+            content = [{"type": "image", "mimeType": preview[0], "data": base64.b64encode(preview[1]).decode("ascii")}]
     else:
         saved += extra
         for target in images:   # erst nach der Nachbearbeitung lesen: der Chat bekommt das freigestellte Bild
             with open(target, "rb") as fh:
                 content.append({"type": "image", "mimeType": "image/png",
                                 "data": base64.b64encode(_chat_image(fh.read())).decode("ascii")})
+        for p in args.pop("_drop_png", []):   # anderes Format gewaehlt: nur diese Datei bleibt
+            os.remove(p)
+            saved.remove(p)
     args["_saved"] = saved   # fuer Aufrufer im Bild-MCP (Startbild einer Animation)
     write_status(state="done", end=time.time(), files=saved, **stat)
     lines = [f"Fertig nach {int(time.time() - started)}s.",
@@ -1953,7 +2004,7 @@ def run_animation(area, args):
 
 
 def finish_animation(r, args, pngs):
-    """Einzelbilder von ComfyUI (mit ToonOut-Maske) -> freigestellt -> WEBM/WebP/GIF + Standbild im Bilder-Ordner."""
+    """Einzelbilder von ComfyUI (mit ToonOut-Maske) -> freigestellt -> eine Datei (WebP, WEBM oder GIF) im Bilder-Ordner."""
     if HERE not in sys.path:   # Python laeuft mit -I, daher Pfad selbst eintragen
         sys.path.insert(0, HERE)
     import animation_export as ae
@@ -1962,12 +2013,12 @@ def finish_animation(r, args, pngs):
     pngs = sorted(pngs)
     if len(pngs) > 2:
         pngs = pngs[:-1]   # letztes Bild = erstes (Schleife), sonst stockt sie an der Naht
-    meta = None
+    tag = None
     frames = []
     for p in pngs:
         im = Image.open(p)
-        if meta is None:
-            meta = _png_text(im)   # Prompt/Seed (lokalki) fuers Standbild
+        if tag is None:
+            tag = _meta_tag(im)   # Prompt/Seed (lokalki) fuer die fertige Datei
         im = im.convert("RGBA")
         if info.get("chroma"):
             # ToonOut grenzt die Figur grob ab (2 px erweitert), das Chroma-Keying macht Kanten und Luecken zwischen
@@ -1975,13 +2026,13 @@ def finish_animation(r, args, pngs):
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
             im = _chroma_cutout(im)
         frames.append(im)
-    wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "webm,webp,gif")).split(",")
-              if x.strip()]
+    wanted = _one_format(args.get("output") or r.get("default_output"), ANIMATION_FORMATS)
     base = r["name"] + time.strftime("_%Y%m%d-%H%M%S")
-    result, notes = ae.export(frames, info.get("fps", ANIM_FPS), wanted, args.get("save_to") or OUTPUT_DIR, base,
-                              ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"), pnginfo=meta)
+    target, notes, args["_preview"] = ae.export(
+        frames, info.get("fps", ANIM_FPS), wanted, args.get("save_to") or OUTPUT_DIR, base,
+        ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"), tag=tag)
     args["_animation_hints"] = notes
-    return list(result.values())
+    return [target]
 
 
 # ---------------------------------------------------------------- Rezeptliste
@@ -2038,10 +2089,7 @@ OPT_PROPS = {
     "orientation": {"type": "string", "enum": ["auto", "portrait", "landscape"], "description": "Malen nach Zahlen: hoch (portrait), quer (landscape) oder wie das Bild (auto)"},
     "lines": {"type": "string", "enum": ["on", "off"], "description": "Malen nach Zahlen: dunkle Linien des Originals mitdrucken (Standard on)"},
     "image2": {"type": "string", "description": "Zweites Bild (Mehrfach-Referenz), Angabe wie bei image"},
-    "output": {"type": "string", "description": "Zusatzformate, kommagetrennt: png, webp, ico, emoji. Sticker "
-                                                 "haben immer PNG + WebP 512 px (normaler Telegram-Sticker, auch wenn "
-                                                 "der Nutzer 'Emoji' sagt). emoji (100x100 px) NUR, wenn ausdruecklich ein "
-                                                 "Telegram-Emoji-Set bzw. Premium-Emoji verlangt wird."},
+    "output": {"type": "string", "description": "Zusatzformate, kommagetrennt: png, ico"},
     "crop": {"type": "string", "enum": ["full_body", "upper_body", "shoulders", "head"],
              "description": "Bildausschnitt: full_body (Standard), upper_body (ab Taille), shoulders "
                             "(Kopf und Schultern, z. B. Emoji-Sticker/Profilbild), head (nur Gesicht). Den Ausschnitt "
@@ -2054,6 +2102,12 @@ OPT_PROPS = {
     "variants": {"type": "string", "description": "Sticker-Set: Gefuehle/Posen kommagetrennt, z. B. 'happy, sad, "
                                                    "angry, thumbs up' (je Variante ein Sticker, max. 16)"},
 }
+
+
+STICKER_OUTPUT = {"type": "string", "enum": ["png", "webp", "emoji"],
+                  "description": "Genau ein Format: png (volle Aufloesung, Standard), webp (512 px, normaler Sticker fuer "
+                                 "Telegram/WhatsApp, auch wenn der Nutzer 'Emoji' sagt), emoji (100x100 px) NUR, wenn "
+                                 "ausdruecklich ein Telegram-Emoji-Set bzw. Premium-Emoji verlangt wird."}
 
 
 def recipe_ready(r):
@@ -2095,8 +2149,8 @@ def animation_tool(key, b, recipes, tools):
         "smooth": {"type": "string", "enum": ["off", "on"],
                    "description": "off = 16 Bilder/s wie von Wan (Standard, anime-typisch, kleine Dateien); "
                                   "on = Zwischenbilder per RIFE, ca. 30 Bilder/s (fluessiger, groessere Dateien)"},
-        "output": {"type": "string", "description": "Formate, kommagetrennt: webm (Telegram-Videosticker), webp "
-                                                    "(animiert, WhatsApp), gif. Standard alle drei; dazu immer ein PNG als Standbild."},
+        "output": {"type": "string", "enum": list(ANIMATION_FORMATS),
+                   "description": "Genau ein Format: webp (animiert, WhatsApp; Standard), webm (Telegram-Videosticker), gif"},
         "seed": BASE_PROPS["seed"],
         "save_to": BASE_PROPS["save_to"],
     }
@@ -2163,7 +2217,7 @@ def build_tools():
             if "%IMAGE2%" in text:
                 props["image2"] = OPT_PROPS["image2"]
             if r.get("post_processing"):
-                props["output"] = OPT_PROPS["output"]
+                props["output"] = STICKER_OUTPUT if r.get("post_processing") == "sticker" else OPT_PROPS["output"]
             if r.get("print"):
                 props["cm"] = OPT_PROPS["cm"]
             if r.get("variants"):
@@ -2372,7 +2426,7 @@ def _progress_text(f, sec):
     return f"bereitet vor … ({sec} s)"
 
 
-IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".webm")
 THUMB_DIR = ".thumbs"   # Vorschaubilder im Bilder-Ordner (versteckt, wird nicht aufgelistet)
 
 
@@ -2392,7 +2446,17 @@ def image_info(rel):
     aus dem Workflow, den ComfyUI mitschreibt (Text-Block "prompt": Seed, Texte, Rezept aus dem Dateinamen).
     Zusatzformate (.webp, .ico ...) lesen das PNG gleichen Namens."""
     p = image_path(rel)
-    if p and not p.lower().endswith(".png"):
+    if p and p.lower().endswith((".webp", ".webm", ".gif")):
+        meta = _read_meta_tag(p)
+        if meta:
+            from PIL import Image
+            if p.lower().endswith(".webm"):
+                size = (512, 512)
+            else:
+                with Image.open(p) as im:
+                    size = im.size
+            return {"file": os.path.basename(p), "image_width": size[0], "image_height": size[1], **meta, "source": "lokalki"}
+    if p and not p.lower().endswith(".png"):   # aeltere Zusatzformate: das PNG gleichen Namens
         p = image_path(os.path.splitext(rel)[0] + ".png") or image_path(re.sub(r"_emoji$", "", os.path.splitext(rel)[0]) + ".png")
     if not p or not p.lower().endswith(".png"):
         return None
@@ -2505,7 +2569,21 @@ def image_thumb(p, size=320):
     if os.path.isfile(cache):
         with open(cache, "rb") as f:
             return f.read()
-    with Image.open(p) as im:
+    source = p
+    if p.lower().endswith(".webm"):   # erstes Bild per ffmpeg; libvpx-vp9 liest die Transparenz mit
+        import io as _io
+        import subprocess
+        if HERE not in sys.path:
+            sys.path.insert(0, HERE)
+        import animation_export as ae
+        ff = ae.find_ffmpeg(_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
+        if not ff:
+            raise RuntimeError("ffmpeg fehlt")
+        out = subprocess.run([ff, "-loglevel", "error", "-c:v", "libvpx-vp9", "-i", p, "-frames:v", "1", "-f", "image2pipe",
+                              "-c:v", "png", "-"], check=True, capture_output=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        source = _io.BytesIO(out.stdout)
+    with Image.open(source) as im:
         im = ImageOps.exif_transpose(im)
         im.thumbnail((size, size))
         if im.mode in ("RGBA", "LA", "P"):
