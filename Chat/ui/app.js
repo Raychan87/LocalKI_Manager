@@ -1286,7 +1286,7 @@ function showImageFields() {
   const { recipes, styles } = choicesFrom(w.description);
   const required = new Set(w.schema.required || []);
   // Parameternamen des Bild-MCP (englisch, siehe oben)
-  const order = ["recipe", "format", "target_size", "image", "image2", "prompt", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
+  const order = ["recipe", "format", "target_size", "seed", "image", "image2", "prompt", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
   // Mit Prompt-Karten (cards.js) laufen Figur, Outfit, Rezept-Stil, Extras und der Bildausschnitt (Karten „Bildausschnitt“,
   // der Bild-MCP macht daraus crop) über die Szene; Stärke und Beschreibung (Nachschliff) stellt nur der Assistent ein
   const viaCards = new Set(w.schema.properties.prompt ? ["character", "character_details", "outfit", "style", "extras", "crop"] : []);
@@ -1304,7 +1304,8 @@ function showImageFields() {
     l.append(el("span", null, (FIELD_LABELS[k] || k) + (required.has(k) ? " *" : "")));
     let f;
     if (k === "image" || k === "image2") {
-      f = el("div", "dropZone", "Bild hierher ziehen, Strg+V oder klicken"); f.dataset.field = k; f.tabIndex = 0;
+      f = el("div", "dropZone", DROP_HINT); f.dataset.field = k; f.tabIndex = 0;
+      f.onkeydown = (e) => { if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); clearImageInput(k); } };
       f.onclick = () => { const i = el("input"); i.type = "file"; i.accept = "image/*"; i.onchange = () => i.files[0] && setImageInput(k, i.files[0]); i.click(); };
       f.onfocus = () => state.dropField = k;
       l.append(f); target.append(l); continue;
@@ -1334,6 +1335,7 @@ function showImageFields() {
       l.title = "Lange Bildseite des fertigen Bildes. Gilt für Rezepte der Stufe „high“; ist ein Wert kleiner als das Rezept mindestens erzeugt, nimmt der Bild-MCP das Minimum.";
     } else if (p.type === "integer" || p.type === "number") { f = el("input"); f.type = "number"; f.step = p.type === "integer" ? "1" : "any"; f.placeholder = p.description || ""; }
     else { f = el("input"); f.placeholder = p.description || ""; }
+    if (k === "seed") f.placeholder = "leer = zufällig";
     f.dataset.field = k; f.dataset.type = p.type || "string";
     if (keep[k]) f.value = keep[k];
     l.append(f); target.append(l);
@@ -1343,13 +1345,27 @@ function showImageFields() {
 }
 
 function activeDropField() { return state.dropField || "image"; }
+const DROP_HINT = "Bild hierher ziehen, Strg+V oder klicken";
+
+/** Eingabebild wieder herausnehmen. */
+function clearImageInput(field) {
+  delete state.imageInputs[field];
+  const zone = document.querySelector(`.dropZone[data-field="${field}"]`);
+  if (zone) zone.textContent = DROP_HINT;
+}
+
 async function setImageInput(field, file) {
   const zone = document.querySelector(`.dropZone[data-field="${field}"]`);
   if (!zone) { toast("Dieses Werkzeug nimmt kein Eingabebild."); return; }
   try {
     const a = await readFile(file);
     state.imageInputs[field] = a;
-    zone.innerHTML = ""; const img = el("img"); img.src = a.preview; zone.append(img, el("span", null, a.name + " – klicken zum Ändern"));
+    zone.innerHTML = ""; const img = el("img"); img.src = a.preview;
+    // kein <button>: das umgebende <label> würde jeden Klick auf das Feld an ihn weiterreichen
+    const x = el("span", "dropClear", "× Bild entfernen"); x.setAttribute("role", "button"); x.tabIndex = 0;
+    x.onclick = (e) => { e.preventDefault(); e.stopPropagation(); clearImageInput(field); };
+    x.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") x.onclick(e); };
+    zone.append(img, el("span", null, a.name + " – klicken zum Ändern"), x);
   } catch (e) { toast(e.message); }
 }
 

@@ -6,6 +6,7 @@
   "tier": "normal",
   "status": "untested",
   "post_processing": "icon",
+  "cutout": "chroma",
   "default_output": "png,ico",
   "aliases": [
     "icon",
