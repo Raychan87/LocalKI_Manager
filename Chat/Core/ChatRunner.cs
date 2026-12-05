@@ -283,7 +283,7 @@ internal sealed class ChatRunner
                       "web_read öffnen; nenne die Quellen als Links.");
         if (o.Images)
             hints.Add(mcp.Connected
-                ? "Bilder erzeugst oder bearbeitest du mit den image_-Werkzeugen – sie erscheinen automatisch im Chat, beschreibe sie danach " +
+                ? "Bilder erzeugst oder bearbeitest du mit den image_-Werkzeugen, animierte Sticker mit animation_sticker – sie erscheinen automatisch im Chat, beschreibe sie danach " +
                   "nur kurz (Rezept, Modell, Seed). Angehängte Bilder haben einen Wert upload:…, den du bei Bild-Werkzeugen als Parameter image angibst."
                 : "Der Bild-MCP ist gerade nicht erreichbar – keine Bilder möglich.");
         if (o.Files.Active) hints.Add(o.Files.Prompt());

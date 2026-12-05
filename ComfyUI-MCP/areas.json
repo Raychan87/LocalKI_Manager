@@ -20,8 +20,8 @@
   },
   "sticker": {
     "tool": "image_sticker",
-    "description": "Sticker (freigestellt, PNG + WebP 512 px fuer Telegram/WhatsApp), Druck-Aufkleber (cm), Programm-Icons (ICO), Sticker-Sets aus einem Hauptbild und per KI animierte Sticker (WEBM/GIF/WebP). Einfache Bewegungen ohne KI mit animate_sticker.",
-    "selection": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: bekannter Charakter -> illustrious-sticker, Druck -> anima-sticker-high, Icon mit Figur -> anima-icon, modernes Symbol-Icon -> zimage-icon, mehrere Sticker derselben Figur (Set, Gefuehle) -> flux2klein-sticker_set, vorhandenen Sticker per KI bewegen (winken, blinzeln) -> wan-sticker_animated, sonst anima-sticker-normal."
+    "description": "Sticker (freigestellt, PNG + WebP 512 px fuer Telegram/WhatsApp), Druck-Aufkleber (cm), Programm-Icons (ICO) und Sticker-Sets aus einem Hauptbild. Animierte Sticker macht das Werkzeug animation_sticker.",
+    "selection": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst: bekannter Charakter -> illustrious-sticker, Druck -> anima-sticker-high, Icon mit Figur -> anima-icon, modernes Symbol-Icon -> zimage-icon, mehrere Sticker derselben Figur (Set, Gefuehle) -> flux2klein-sticker_set, sonst anima-sticker-normal. Soll sich der Sticker bewegen: Werkzeug animation_sticker."
   },
   "photo": {
     "tool": "image_photo",
@@ -41,5 +41,12 @@
   "paint_by_numbers": {
     "tool": "image_paint_by_numbers",
     "description": "Erzeugt ein Bild UND daraus eine Malen-nach-Zahlen-Vorlage (Vorlage mit Zahlen, Farbpalette, Vorschau, PDF in A4). Gute Motive: ein Hauptmotiv umgeben von vielen Blumen, Blaettern, Ornamenten und Mustern."
+  },
+  "animation_sticker": {
+    "tool": "animation_sticker",
+    "kind": "animation",
+    "image_area": "sticker",
+    "description": "Animierte Sticker fuer Messenger: WEBM (Telegram-Videosticker), animiertes WebP (WhatsApp) und GIF, 512 px, transparent, nahtlose Schleife bis 3 s. Eine KI (Wan 2.2 14B bzw. AniSora) bewegt die Figur aufwendig - Gesten, Mimik, Haare, Ohren - und endet wieder in der Ausgangshaltung. Mit Eingabebild (image) wird dieses Bild animiert, sonst erzeugt zuerst ein Sticker-Rezept das Startbild aus prompt, Figur und Stil.",
+    "selection": "Nennt der Nutzer ein Rezept, genau das nehmen. Sonst wan-animated_sticker (Standard); anisora-animated_sticker fuer besonders Anime-typische Bewegung oder zum Vergleichen."
   }
 }

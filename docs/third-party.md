@@ -14,6 +14,13 @@ Zusatzknoten ComfyUI-MooshieTiledDiffusion und ComfyUI_UltimateSDUpscale – bei
 nicht zum Repo und nicht zum Paket: Sie kommen direkt von ihren Anbietern (GitHub-Releases, PyPI bzw. unter Linux
 ffmpeg aus dem Systempaket) und stehen unter deren eigenen Lizenzen.
 
+Bildmodelle (ComfyUI) lädt der Manager nur auf Wunsch, direkt von ihren Quellen; welche Datei woher kommt und unter
+welcher Lizenz steht, steht in `ComfyUI-MCP/models.json` (Felder `url`, `page`, `license`). Für animierte Sticker sind das
+u. a. Wan 2.2 I2V 14B, Lightning-LoRAs und RIFE 4.26 (Apache-2.0 bzw. MIT, Comfy-Org), AniSora V3.2 (Apache-2.0, Bilibili;
+fp8-Fassung von Kijai), ToonOut (MIT, BiRefNet nachtrainiert auf Anime) und die Anime-LoRA „Anime Style [WAN 2.2 I2V]“
+von Civitai (**nur nicht-kommerziell**). Der eigene Knoten `comfyui-toonout` (`ComfyUI-MCP/custom_nodes`) enthält keinen
+fremden Code; er lädt nur die ToonOut-Gewichte in ComfyUIs eingebautes BiRefNet.
+
 ## Local KI Chat
 
 ### Oberfläche (Windows und Linux)

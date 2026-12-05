@@ -143,7 +143,10 @@ const toolStyles = () => (toolHas("style") ? choicesFrom(currentImageTool().desc
 /** Modellfamilie des gewählten Rezepts (bei „automatisch“ des Standard-Rezepts); null = unbekannt (alles zeigen). */
 function currentFamily() {
   const w = currentImageTool(); if (!w || !cards.recipeFamilies) return null;
-  let recipe = $('#imageFields [data-field="recipe"]')?.value;
+  // Animation: die Karten beschreiben das Startbild – maßgeblich ist dessen Sticker-Rezept (Feld image_recipe)
+  const start = $('#imageFields [data-field="image_recipe"]');
+  let recipe = start ? start.value || currentImageTool()?.schema?.properties?.image_recipe?.description?.match(/Standard: ([\w.-]+)/)?.[1]
+    : $('#imageFields [data-field="recipe"]')?.value;
   if (!recipe) recipe = choicesFrom(w.description).recipes.find((r) => r.isDefault)?.name;
   return (recipe && cards.recipeFamilies[recipe]) || null;
 }
@@ -796,6 +799,7 @@ function cardsToolChanged() {
   const negLabel = negativeField()?.closest("label");
   if (negLabel) negLabel.firstChild.textContent = "Negativ-Prompt (frei, zusätzlich zu „Ausschließen“)";
   $('#imageFields [data-field="recipe"]')?.addEventListener("change", () => { showImageLeft(); });
+  $('#imageFields [data-field="image_recipe"]')?.addEventListener("change", () => { showImageLeft(); });
   // Figuren, die das neue Werkzeug nicht kennt (z. B. NSFW-Werkzeug), fallen weg
   const allowed = toolFigures();
   cards.scene.figures = allowed ? cards.scene.figures.filter((f) => allowed.has(f.name)) : cards.scene.figures;

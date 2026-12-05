@@ -249,11 +249,14 @@ const TOOL_LABELS = { web_search: "🔎 Websuche", web_read: "🌐 Seite lesen",
   files_replace: "✏️ Datei ändern", files_create_folder: "📁 Ordner anlegen", files_move: "↔️ Umbenennen/Verschieben", files_delete: "🗑 Löschen",
   run_command: "⌨️ Befehl", memory_save: "🧠 Gemerkt", memory_update: "🧠 Gedächtnis geändert", memory_delete: "🧠 Vergessen",
   delegate_task: "🤝 Sub-Agent", paint_by_numbers_from_image: "🖼 Malen nach Zahlen aus Bild",
-  animate_sticker: "🖼 Sticker animieren", list_characters: "🖼 Figuren-Liste", list_recipes: "🖼 Rezepte-Liste" };
+  list_characters: "🖼 Figuren-Liste", list_recipes: "🖼 Rezepte-Liste" };
 const AREA_LABELS = { anime: "Anime", scene: "Szene", background: "Hintergrund", manga: "Manga", sticker: "Sticker", photo: "Foto",
   gui_text: "GUI-Text", edit: "Bearbeiten", paint_by_numbers: "Malen nach Zahlen", nsfw: "NSFW" };
 function toolLabel(n) {
   if (TOOL_LABELS[n]) return TOOL_LABELS[n];
+  // animierte Werkzeuge (animation_sticker …) heißen „Animation: …“
+  const anim = n.match(/^animation_(.+)$/)?.[1];
+  if (anim) return "🎞 Animation: " + (AREA_LABELS[anim] || anim.replace(/_/g, " "));
   const area = n.match(/^image_(.+)$/)?.[1];
   return "🖼 " + (area ? "Bild: " + (AREA_LABELS[area] || area.replace(/_/g, " ")) : n.replace(/_/g, " "));
 }
@@ -791,7 +794,7 @@ function showImageInfo(m) {
   };
   for (const [k, label] of INFO_FIELDS) {
     if (meta[k] == null || meta[k] === "") continue;
-    row(body, label, k === "tool" ? toolLabel(meta[k]).replace(/^🖼 /, "") : meta[k], k === "prompt" || k === "negative");
+    row(body, label, k === "tool" ? toolLabel(meta[k]).replace(/^(🖼|🎞) /u, "") : meta[k], k === "prompt" || k === "negative");
   }
   if (meta.full_prompt || meta.full_negative) {
     const d = el("details"); d.append(el("summary", "muted small", "Komplett gesendet (mit den festen Tags des Rezepts)"));
@@ -1245,7 +1248,7 @@ $("#providerSave").onclick = () => {
 function showImageTools() {
   const s = $("#imageTool"); const previous = s.value; s.innerHTML = "";
   for (const w of state.tools.filter((w) => w.schema?.properties && !["list_recipes", "list_characters"].includes(w.name))) {
-    const o = el("option", null, toolLabel(w.name).replace(/^🖼 /, "")); o.value = w.name; s.append(o);
+    const o = el("option", null, toolLabel(w.name).replace(/^(🖼|🎞) /u, "")); o.value = w.name; s.append(o);
   }
   if (!s.options.length) { const o = el("option", null, "Bild-MCP nicht verbunden"); o.value = ""; s.append(o); }
   if ([...s.options].some((o) => o.value === previous)) s.value = previous;
@@ -1264,8 +1267,8 @@ function choicesFrom(description) {
 
 // Beschriftung der Eingabefelder (Parameternamen des Bild-MCP → deutsch)
 const FIELD_LABELS = { prompt: "Prompt", image: "Bild", image2: "Bild 2", recipe: "Rezept", format: "Format", character: "Figur",
-  outfit: "Outfit", style: "Stil", crop: "Ausschnitt", variants: "Varianten", output: "Ausgabe", motion: "Bewegung", duration: "Dauer",
-  formats: "Formate", negative: "Negativ-Prompt", width: "Breite", height: "Höhe", seed: "Seed", target_size: "Auflösung",
+  outfit: "Outfit", style: "Stil", crop: "Ausschnitt", variants: "Varianten", output: "Ausgabe", motion: "Bewegung", duration: "Dauer (s)",
+  smooth: "Bildrate", anime_style: "Anime-LoRA", image_recipe: "Rezept fürs Startbild", negative: "Negativ-Prompt", width: "Breite", height: "Höhe", seed: "Seed", target_size: "Auflösung",
   strength: "Stärke", description: "Beschreibung", extras: "Extras", cm: "cm", refine: "Nachschliff", type: "Art", colors: "Farben",
   detail: "Detail", palette: "Palette", title: "Titel", area: "Bereich", paper: "Papier", orientation: "Ausrichtung", lines: "Linien" };
 
@@ -1274,6 +1277,8 @@ const ENUM_LABELS = {
   detail: { coarse: "grob", medium: "mittel", fine: "fein", very_fine: "sehr fein" },
   orientation: { auto: "wie das Bild", portrait: "hoch", landscape: "quer" },
   lines: { on: "mitdrucken", off: "ohne" },
+  smooth: { off: "16 Bilder/s", on: "ca. 30 Bilder/s (RIFE, flüssiger)" },
+  anime_style: { off: "aus", on: "an" },
 };
 
 function showImageFields() {
@@ -1286,7 +1291,8 @@ function showImageFields() {
   const { recipes, styles } = choicesFrom(w.description);
   const required = new Set(w.schema.required || []);
   // Parameternamen des Bild-MCP (englisch, siehe oben)
-  const order = ["recipe", "format", "target_size", "seed", "image", "image2", "prompt", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
+  const order = ["recipe", "format", "target_size", "seed", "image", "image2", "prompt", "character", "outfit", "style", "crop",
+    "motion", "duration", "smooth", "anime_style", "image_recipe", "variants", "output"];
   // Mit Prompt-Karten (cards.js) laufen Figur, Outfit, Rezept-Stil, Extras und der Bildausschnitt (Karten „Bildausschnitt“,
   // der Bild-MCP macht daraus crop) über die Szene; Stärke und Beschreibung (Nachschliff) stellt nur der Assistent ein
   const viaCards = new Set(w.schema.properties.prompt ? ["character", "character_details", "outfit", "style", "extras", "crop"] : []);
@@ -1311,6 +1317,7 @@ function showImageFields() {
       l.append(f); target.append(l); continue;
     }
     if (k === "prompt") { f = el("textarea"); f.rows = 4; f.placeholder = p.description || ""; }
+    else if (k === "motion") { f = el("textarea"); f.rows = 3; f.placeholder = "Bewegung, englisch – z. B. She waves her hand happily and winks, then returns to the starting pose."; }
     else if (k === "recipe" && recipes.length) {
       f = el("select"); f.append(Object.assign(el("option", null, "(automatisch wählen)"), { value: "" }));
       for (const r of recipes) { const o = el("option", null, r.name + (r.isDefault ? " ★" : "")); o.value = r.name; o.title = r.text; f.append(o); }

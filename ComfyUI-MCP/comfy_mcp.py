@@ -23,7 +23,9 @@ Zwei Betriebsarten:
 Aufbau neben diesem Skript:
   settings.json        Weg zu ComfyUI (route: llama-swap oder direct), Ordner, Zeitlimits
                        (rechner-eigene Werte/Key optional in settings.local.json, nicht im Repo)
-  areas.json           Bereiche = ein MCP-Werkzeug je Bereich (image_anime, image_photo, ...)
+  areas.json           Bereiche = ein MCP-Werkzeug je Bereich (image_anime, image_photo, ...; "kind": "animation"
+                       = animierte Sticker, Werkzeug animation_sticker)
+  animation_export.py  Einzelbilder einer Animation -> WEBM (Telegram), WebP (WhatsApp), GIF
   recipes/<name>/      ein Ordner je Rezept: recipe.json + workflow.json (ComfyUI-API-Format)
   characters/<name>/   Figuren (Charakter-LoRAs): character.json, optional reference.png
   extras/<name>/       Zusatz-LoRAs (Stil, Kleidung, Pose ...): extra.json
@@ -40,6 +42,7 @@ Platzhalter in workflow.json (Werte als String):
   %EDIT_W% %EDIT_H%                   Bearbeitungsgroesse fuer Edit-Modelle (ca. 2 MP)
   %STRENGTH:0.3%                      Denoise des Nachschliffs, Zahl = Standard
   %CROP% %BACKGROUND%                 Bildausschnitt bzw. Hintergrundfarbe zum Freistellen
+  %LENGTH%                            Animationen: Anzahl Bilder (4n+1, erstes = letztes Bild)
   seed / noise_seed                    bekommen alle denselben (zufaelligen oder angegebenen) Seed
 """
 import base64
@@ -48,7 +51,9 @@ import math
 import os
 import random
 import re
+import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -699,7 +704,7 @@ HIP = re.compile(BELOW_WAIST.pattern[:-3] + r"|sash|belt|pouch|bag|holster)\b", 
 # Hintergrundfarbe zum Freistellen (Chroma-Key): eine Farbe, die in der Figur nicht vorkommt
 BACKGROUNDS = {"green": ("green background", "bright green"), "blue": ("blue background", "bright blue")}
 
-NUM_PH = re.compile(r"^%(TARGET_W|TARGET_H|EDIT_W|EDIT_H|STRENGTH)(?::([0-9.]+))?%$")
+NUM_PH = re.compile(r"^%(TARGET_W|TARGET_H|EDIT_W|EDIT_H|STRENGTH|LENGTH)(?::([0-9.]+))?%$")
 PBN_KEYS = ("colors", "detail", "palette", "title", "paper", "orientation", "lines")
 # deutsche Werte fuer den Malen-nach-Zahlen-Knoten bleiben gueltig (der Knoten selbst kennt nur die englischen)
 PBN_VALUE_ALIAS = {"detail": {"sehr-fein": "very_fine", "fein": "fine", "mittel": "medium", "grob": "coarse"},
@@ -864,13 +869,11 @@ def resolve_image(value):
     return v
 
 
-def prepare_image(path, square=False):
-    """Bild einlesen (Drehung aus EXIF, Transparenz -> weiss), als PNG nach ComfyUI\\input legen.
-    square: mit weissem Rand quadratisch machen (z. B. fuer Wan-Animationen)."""
+def prepare_image(path):
+    """Bild einlesen (Drehung aus EXIF, Transparenz -> weiss), als PNG nach ComfyUI\\input legen."""
     path = (path or "").strip().strip('"')
     if not path or not os.path.isfile(path):
         raise RuntimeError(f"Bild nicht gefunden: {path or '(kein Pfad angegeben, Parameter image)'}")
-    from io import BytesIO
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS = 400_000_000
     im = ImageOps.exif_transpose(Image.open(path))
@@ -881,10 +884,12 @@ def prepare_image(path, square=False):
         im = bg
     else:
         im = im.convert("RGB")
-    if square and im.width != im.height:
-        q = Image.new("RGB", (max(im.size),) * 2, (255, 255, 255))
-        q.paste(im, ((q.width - im.width) // 2, (q.height - im.height) // 2))
-        im = q
+    return store_input(im, path), im.size
+
+
+def store_input(im, path):
+    """Bild als PNG nach ComfyUI\\input legen (MCP auf einem anderen Rechner: hochladen); gibt den Dateinamen zurueck."""
+    from io import BytesIO
     base = re.sub(r"[^A-Za-z0-9_-]+", "_", os.path.splitext(os.path.basename(path))[0])[:40]
     name = f"mcp_{uuid.uuid4().hex[:8]}_{base}.png"
     if os.path.isdir(COMFY_INPUT_DIR):
@@ -900,7 +905,7 @@ def prepare_image(path, square=False):
         res = http("POST", "/upload/image", data=data, ctype="multipart/form-data; boundary=" + b,
                    timeout=TIMEOUT_SEC)
         name = res.get("name", name)
-    return name, im.size
+    return name
 
 
 def _skip_upscalers(wf):
@@ -924,7 +929,7 @@ def plan_sizes(wf, args, edit_mp=None, target_min=1024, size_from="image"):
     edit_mp = edit_mp or EDIT_MP
     vals, info = {}, []
     if "%IMAGE%" in text:
-        name, (bw, bh) = prepare_image(args.get("image"), square=bool(args.get("_square")))
+        name, (bw, bh) = prepare_image(args.get("image"))
         vals["IMAGE"] = name
         info.append(f"Eingabe {bw}x{bh}")
         if "%IMAGE2%" in text:
@@ -973,10 +978,13 @@ MODEL_DIRS = {"UNETLoader": ("unet_name", ("diffusion_models", "unet")),
               "ControlNetLoader": ("control_net_name", ("controlnet",)),
               "LoraLoaderModelOnly": ("lora_name", ("loras",)),
               "LoraLoader": ("lora_name", ("loras",)),
-              "LoadBackgroundRemovalModel": ("bg_removal_name", ("background_removal",))}
+              "LoadBackgroundRemovalModel": ("bg_removal_name", ("background_removal",)),
+              "LoadToonOutModel": ("model_name", ("background_removal",)),
+              "FrameInterpolationModelLoader": ("model_name", ("frame_interpolation",))}
 CUSTOM_NODES = {"ApplyTiledDiffusion": "ComfyUI-MooshieTiledDiffusion",
                 "UltimateSDUpscaleNoUpscale": "ComfyUI_UltimateSDUpscale",
-                "PaintByNumbers": "comfyui-paint-by-numbers", "MalenNachZahlen": "comfyui-paint-by-numbers"}
+                "PaintByNumbers": "comfyui-paint-by-numbers", "MalenNachZahlen": "comfyui-paint-by-numbers",
+                "LoadToonOutModel": "comfyui-toonout"}
 
 
 def load_model_list():
@@ -1120,6 +1128,16 @@ def catalog():
                     title = (n.get("_meta") or {}).get("title") or n.get("class_type")
                     sampler.append({"workflow": w, "id": str(kid), "type": n.get("class_type"), "title": title, "values": values,
                                     "local": ((local.get(r["name"]) or {}).get("nodes") or {}).get(w, {}).get(str(kid), {})})
+        # Dateien fuer Schalter des Rezepts (z. B. Animation: Interpolation, Anime-LoRA) - der Manager laedt sie mit
+        for fname in r.get("optional_files") or []:
+            folder = (sources.get(fname) or {}).get("folder")
+            if not folder:
+                continue
+            e = entry(folder, fname)
+            if r["name"] not in e["recipes"]:
+                e["recipes"].append(r["name"])
+            if folder + "/" + fname not in needed:
+                needed.append(folder + "/" + fname)
         recipes.append({
             "name": r["name"], "folder": r["_folder"], "area": r.get("area"), "title": r.get("title", ""),
             "usage": r.get("usage", ""), "prompt_hint": r.get("prompt_hint", ""), "model": r.get("model"),
@@ -1282,6 +1300,26 @@ def _chroma_cutout(im):
         if similar.size > 0.01 * max(int((alpha > 250).sum()), 1):
             limit = float(np.clip(np.percentile(similar, 2) - 1, 8, 35))
         near_hue = np.clip((limit - angle) / (limit * 3 / 7), 0, 1)
+        # Kleine Flaechen solcher Farben (Augen, Schmuck, Saeume) zaehlen fuer die Regel oben zu wenig. Geschuetzt wird
+        # jede zusammenhaengende Flaeche, die ein Stueck weit innerhalb der Figur liegt (Hintergrundreste und
+        # Mischfarben sitzen am Rand); dort zaehlt nur der genaue Farbton des Hintergrunds.
+        protect = np.zeros(alpha.shape, bool)
+        try:
+            from scipy import ndimage
+            sim = figure & (angle > 7) & (angle < 35)
+            if sim.any():
+                inner = ndimage.distance_transform_edt(alpha > 250) > max(8, max(alpha.shape) // 80)
+                parts, count = ndimage.label(sim)
+                seeds = np.bincount(parts[sim & inner], minlength=count + 1)
+                # Taschen aus Hintergrund, die die Freistell-KI zur Figur zaehlt, liegen fast im Farbton des
+                # Hintergrunds; echte Figurfarben weichen im Mittel deutlich ab
+                hue = ndimage.median(angle, parts, np.arange(1, count + 1))
+                keep = np.nonzero((seeds[1:] >= 12) & (np.asarray(hue) >= 15))[0] + 1
+                if keep.size:
+                    protect = ndimage.binary_dilation(np.isin(parts, keep), iterations=2) & (alpha > 250)
+                    near_hue = np.where(protect, np.clip((7.0 - angle) / 3.0, 0, 1), near_hue)
+        except ImportError:
+            pass
         rel = proj / np.maximum(rgb.max(-1), 1.0)
         rel_bg = bg_strength / max(float(bg.max()), 1.0)
         key = np.clip((rel / rel_bg - 0.55) / 0.35, 0, 1) * near_hue
@@ -1295,6 +1333,7 @@ def _chroma_cutout(im):
         except ImportError:
             band = np.asarray(Image.fromarray(((new < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9))) > 0
         edge = np.clip((70.0 - angle) / 30.0, 0, 1) if limit >= 35 else near_hue
+        edge = np.where(protect, near_hue, edge)
         weight = np.maximum(near_hue, np.where(band, edge, 0))
         amount = np.maximum(proj, 0) * weight
         rgb = rgb - amount[..., None] * u
@@ -1378,7 +1417,7 @@ def post_process(r, args, pngs):
     if not kind or not pngs:
         return []
     if kind == "animation":
-        return build_animation(r, args, pngs)
+        return finish_animation(r, args, pngs)
     from PIL import Image
     wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "png,webp")).split(",")]
     new = []
@@ -1448,29 +1487,10 @@ def _run_variants(area, r, args):
     return [{"type": "text", "text": header + "\n\n" + "\n\n".join(texts)}] + images[:6]
 
 
-def build_animation(r, args, pngs):
-    """Einzelbilder (z. B. Wan 2.2) -> WEBM/GIF/WebP; die Einzelbilder kommen in einen Unterordner."""
-    if HERE not in sys.path:
-        sys.path.insert(0, HERE)
-    import sticker_animation as sa
-    wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "webm,gif,webp")).split(",")]
-    pngs = sorted(pngs)
-    base = os.path.splitext(os.path.basename(pngs[0]))[0].rstrip("_0123456789") + time.strftime("_%Y%m%d-%H%M%S")
-    result, notes = sa.from_frames(pngs, wanted, base=base, ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
-    folder = os.path.join(os.path.dirname(pngs[0]), base + "_frames")
-    os.makedirs(folder, exist_ok=True)
-    for p in pngs:
-        try:
-            os.replace(p, os.path.join(folder, os.path.basename(p)))
-        except OSError:
-            pass
-    args["_animation_hints"] = notes + [f"{len(pngs)} Einzelbilder in {folder}"]
-    return list(result.values())
-
-
 # Eingaben, die im PNG (Text-Block "lokalki") landen - zum Nachlesen und Uebernehmen im Chat
 META_KEYS = ("prompt", "negative", "style", "format", "width", "height", "target_size", "cm", "crop", "border",
-             "strength", "character", "outfit", "character_details", "extras", "output", "variants")
+             "strength", "character", "outfit", "character_details", "extras", "output", "variants",
+             "motion", "image_recipe", "duration", "smooth", "anime_style")
 
 # Bildausschnitt-Tags im Prompt -> Parameter crop (Sticker-Rezepte setzen den Ausschnitt selbst)
 FRAMING_TAGS = {"full body": "full_body", "upper body": "upper_body", "cowboy shot": "upper_body",
@@ -1520,8 +1540,8 @@ def run_recipe(area, args):
     r = resolve(recipes, area, args.get("recipe"), hint)
     if r.get("variants") and args.get("variants"):
         return _run_variants(area, r, args)
-    if r.get("square_input"):
-        args["_square"] = True
+    if r.get("post_processing") == "animation":
+        raise RuntimeError(f"Rezept {r['name']} gehoert zum Werkzeug animation_sticker.")
     if hint.get("target_size") and not args.get("target_size"):
         args["target_size"] = hint["target_size"]
     if r.get("nsfw") and (args.get("image") or args.get("image2")):
@@ -1658,7 +1678,9 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
     else:
         raise RuntimeError(f"Zeitlimit {timeout}s erreicht, Bild nicht fertig.")
 
-    out_dir = args.get("save_to") or OUTPUT_DIR
+    anim = r.get("post_processing") == "animation"
+    # Animation: die Einzelbilder nur zwischenspeichern - in den Bilder-Ordner kommen die fertigen Sticker
+    out_dir = tempfile.mkdtemp(prefix="lokalki_frames_") if anim else (args.get("save_to") or OUTPUT_DIR)
     os.makedirs(out_dir, exist_ok=True)
     saved, images, infos = [], [], []
     for out in entry.get("outputs", {}).values():
@@ -1681,21 +1703,27 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
     if not saved:
         raise RuntimeError("Fertig, aber ComfyUI hat kein Bild ausgegeben (fehlt ein SaveImage-Knoten?).")
 
-    extra = post_process(r, args, [p for p in saved if p.lower().endswith(".png")])
+    try:
+        extra = post_process(r, args, [p for p in saved if p.lower().endswith(".png")])
+    finally:
+        if anim:
+            shutil.rmtree(out_dir, ignore_errors=True)
     content = []
-    for target in images:   # erst nach der Nachbearbeitung lesen: der Chat bekommt das freigestellte Bild
-        with open(target, "rb") as fh:
-            content.append({"type": "image", "mimeType": "image/png",
-                            "data": base64.b64encode(_chat_image(fh.read())).decode("ascii")})
-    if r.get("post_processing") == "animation":
+    if anim:
+        # in den Chat das animierte WebP (weiche Kanten), sonst das GIF
         saved = extra
-        content = content[:1]
-        gif = next((p for p in extra if p.lower().endswith(".gif")), None)
-        if gif:
-            with open(gif, "rb") as fh:
-                content = [{"type": "image", "mimeType": "image/gif", "data": base64.b64encode(fh.read()).decode("ascii")}]
+        show = next((p for p in extra if p.lower().endswith(".webp")), None)             or next((p for p in extra if p.lower().endswith(".gif")), None)
+        if show:
+            with open(show, "rb") as fh:
+                content = [{"type": "image", "mimeType": "image/webp" if show.lower().endswith(".webp") else "image/gif",
+                            "data": base64.b64encode(fh.read()).decode("ascii")}]
     else:
         saved += extra
+        for target in images:   # erst nach der Nachbearbeitung lesen: der Chat bekommt das freigestellte Bild
+            with open(target, "rb") as fh:
+                content.append({"type": "image", "mimeType": "image/png",
+                                "data": base64.b64encode(_chat_image(fh.read())).decode("ascii")})
+    args["_saved"] = saved   # fuer Aufrufer im Bild-MCP (Startbild einer Animation)
     write_status(state="done", end=time.time(), files=saved, **stat)
     lines = [f"Fertig nach {int(time.time() - started)}s.",
              f"Rezept: {r['name']}" + (f" (Variante {fname})" if fname != r.get("workflow", "workflow.json") else ""),
@@ -1707,6 +1735,8 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
              f"Seed: {seed}"]
     if infos:
         lines.append("Malen nach Zahlen: " + " | ".join(infos))
+    if args.get("_start_info"):
+        lines.append("Startbild: " + args["_start_info"])
     if args.get("_animation_hints"):
         lines.append("Animation: " + " | ".join(args["_animation_hints"]))
     if args.get("_hints"):
@@ -1747,26 +1777,211 @@ def image_to_pbn(args):
     return content
 
 
-# ---------------------------------------------------------------- Sticker animieren (ohne KI)
+# ---------------------------------------------------------------- Animierte Sticker (Werkzeug animation_sticker)
 
-def animate_sticker(args):
-    if HERE not in sys.path:  # Python laeuft mit -I, daher Pfad selbst eintragen
+ANIM_SIZE = 640       # Wan rechnet 640 x 640 (ca. 0,4 MP, wie 480p)
+ANIM_FILL = 0.72      # Anteil der Figur an der Bildseite: Rand fuer Arme und Haare, die sich bewegen
+ANIM_FPS = 16         # Wan 2.2
+SMOOTH_FPS = 30       # mit Interpolation (doppelt so viele Bilder); Telegram erlaubt hoechstens 30
+ANIM_MAX_SEC = 3.0    # Telegram-Videosticker: hoechstens 3 s
+RIFE_FILE = "rife_v4.26.safetensors"
+# Hintergrund des Startbilds: kraeftige Farbe, die in der Figur nicht vorkommt (zum Freistellen jedes Bildes)
+CHROMA_COLORS = {"green": ((0, 200, 60), "bright green"), "blue": ((0, 90, 255), "bright blue")}
+ON_VALUES = {"on", "an", "ein", "ja", "yes", "true", "1"}
+# Eingaben, die das Sticker-Rezept fuer das Startbild bekommt
+START_KEYS = ("prompt", "negative", "style", "character", "outfit", "character_details", "extras", "crop", "seed")
+
+
+def _on(value):
+    return str(value if value is not None else "").strip().lower() in ON_VALUES
+
+
+def _figure_color(im):
+    """Hintergrund fuers Startbild: 'green', ausser die Figur hat selbst kraeftiges Gruen (dann 'blue')."""
+    import numpy as np
+    a = np.asarray(im.convert("RGBA")).astype(np.float32)
+    fig = a[a[..., 3] > 200][:, :3]
+    if fig.size == 0:
+        return "green"
+    mx, mn = fig.max(-1), fig.min(-1)
+    vivid = ((mx - mn) / np.maximum(mx, 1.0) > 0.3) & (mx > 60)
+    hue = _hue(fig)
+    green = float((vivid & (hue > 75) & (hue < 165)).mean())
+    blue = float((vivid & (hue > 190) & (hue < 250)).mean())
+    return "blue" if green > 0.02 and green > blue else "green"
+
+
+def animation_start(path, prompt=""):
+    """Startbild (= Endbild) fuer Wan: die Figur mit Rand mittig auf einfarbigem Hintergrund, 640 x 640.
+    Freigestellte Bilder (PNG mit Transparenz) kommen auf Gruen bzw. Blau - so laesst sich jedes Bild der Animation
+    sauber freistellen. Gibt (Name in ComfyUI\\input, Farbe oder None, Hinweis oder None) zurueck."""
+    import numpy as np
+    from PIL import Image, ImageOps
+    path = (path or "").strip().strip('"')
+    if not path or not os.path.isfile(path):
+        raise RuntimeError(f"Bild nicht gefunden: {path or '(kein Pfad)'}")
+    src = ImageOps.exif_transpose(Image.open(path))
+    has_alpha = src.mode in ("RGBA", "LA") or (src.mode == "P" and "transparency" in src.info)
+    im = src.convert("RGBA")
+    cut = has_alpha and im.getchannel("A").getextrema()[0] < 128 and im.getchannel("A").getbbox() is not None
+    hint = None
+    if cut:
+        im = im.crop(im.getchannel("A").getbbox())
+        color = "blue" if re.search(r"\bgreen\b|gruen|grün", prompt or "", re.I) else _figure_color(im)
+        rgb = CHROMA_COLORS[color][0]
+        fill = ANIM_FILL
+    else:
+        # ohne Transparenz: Rand in der Farbe der Bildkante; freigestellt wird nur per ToonOut
+        a = np.asarray(im.convert("RGB"))
+        edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+        rgb = tuple(int(x) for x in np.median(edge, axis=0))
+        color, fill = None, 0.9
+        hint = ("Eingabebild ohne Transparenz: der Hintergrund wird nur per ToonOut entfernt - sauberer wird es mit "
+                "einem freigestellten Sticker (PNG mit Transparenz)")
+    k = ANIM_SIZE * fill / max(im.size)
+    im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+    canvas = Image.new("RGBA", (ANIM_SIZE, ANIM_SIZE), rgb + (255,))
+    canvas.alpha_composite(im, ((ANIM_SIZE - im.width) // 2, (ANIM_SIZE - im.height) // 2))
+    return store_input(canvas.convert("RGB"), path), color, hint
+
+
+def _add_interpolation(wf):
+    """Zwischenbilder per RIFE (doppelte Bildrate) direkt hinter dem Dekodieren einfuegen."""
+    dec = next((k for k, n in wf.items() if n.get("class_type") == "VAEDecode"), None)
+    if not dec:
+        raise RuntimeError("Im Workflow fehlt VAEDecode fuer die Interpolation.")
+    for n in wf.values():
+        for k, v in n.get("inputs", {}).items():
+            if v == [dec, 0]:
+                n["inputs"][k] = ["interp2", 0]
+    wf["interp1"] = {"class_type": "FrameInterpolationModelLoader", "inputs": {"model_name": RIFE_FILE}}
+    wf["interp2"] = {"class_type": "FrameInterpolate",
+                     "inputs": {"interp_model": ["interp1", 0], "images": [dec, 0], "multiplier": 2}}
+
+
+def _frame_count(duration, smooth):
+    """(Bilder ohne das doppelte Endbild, Bildrate). Wan braucht 4n+1 Bilder; mit Interpolation werden es doppelt so
+    viele bei 30 Bilder/s (Telegram: hoechstens 30 Bilder/s und 3 s)."""
+    try:
+        d = float(duration) if duration not in (None, "") else 2.0
+    except (TypeError, ValueError):
+        raise RuntimeError(f"Dauer '{duration}' nicht verstanden (Sekunden, 1 bis 3).")
+    d = min(ANIM_MAX_SEC, max(1.0, d))
+    if smooth:
+        return int(min(44, max(16, round(d * SMOOTH_FPS / 2 / 4) * 4))), SMOOTH_FPS
+    return int(min(48, max(16, round(d * ANIM_FPS / 4) * 4))), ANIM_FPS
+
+
+def run_animation(area, args):
+    """Animierter Sticker: Startbild (Eingabebild oder neu per Sticker-Rezept), dann Wan/AniSora mit gleichem erstem
+    und letztem Bild (nahtlose Schleife), ToonOut + Chroma-Keying je Bild, Ausgabe WEBM/WebP/GIF."""
+    recipes = load_recipes()
+    r = resolve(recipes, area, args.get("recipe"), {})
+    if r.get("post_processing") != "animation":
+        raise RuntimeError(f"Rezept {r['name']} ist kein Animations-Rezept.")
+    motion = (args.get("motion") or "").strip().rstrip(". ")   # der Workflow setzt den Punkt selbst
+    if not motion:
+        raise RuntimeError("Bitte die Bewegung beschreiben (Parameter motion, Englisch), z. B. 'She waves her hand "
+                           "happily and winks, then returns to the starting pose.'")
+    smooth, anime = _on(args.get("smooth")), _on(args.get("anime_style"))
+    fname = r.get("workflow", "workflow.json")
+    wf = load_wf(r, fname)
+    prompt, hints = motion, []
+    if anime:
+        cfg = r.get("anime_style")
+        if cfg:
+            for lo in cfg.get("loras") or []:
+                inject_lora(wf, lo["file"], lo.get("strength", 1.0), lo.get("target"))
+            prompt = f"{cfg['trigger']}. {motion}" if cfg.get("trigger") else motion
+        else:
+            hints.append(f"anime_style gibt es bei {r['name']} nicht (das Modell ist schon auf Anime trainiert) - ignoriert")
+    if smooth:
+        _add_interpolation(wf)
+    missing = missing_files(wf)   # vor dem Startbild pruefen: sonst waere das umsonst erzeugt
+    if missing:
+        raise RuntimeError(f"Rezept {r['name']}: es fehlt noch: " + "; ".join(missing))
+    unique, fps = _frame_count(args.get("duration"), smooth)
+
+    started = time.time()
+    if args.get("image"):
+        start = args["image"]
+        start_info = "Eingabebild " + start
+    else:
+        if not (args.get("prompt") or "").strip():
+            raise RuntimeError("Ohne Eingabebild (image) braucht es einen Prompt fuer das Startbild (Parameter prompt).")
+        sub = {k: args[k] for k in START_KEYS if args.get(k) not in (None, "")}
+        sub["recipe"] = args.get("image_recipe") or None
+        sub["output"] = "png"
+        res = run_recipe((load_areas().get(area) or {}).get("image_area", "sticker"), sub)
+        start = next((p for p in sub.get("_saved", []) if p.lower().endswith(".png")), None)
+        if not start:
+            raise RuntimeError("Das Startbild wurde nicht erzeugt.")
+        got = dict(re.findall(r"^(Rezept|Seed|LoRAs|Figur): (.*)$", res[0]["text"], re.M))
+        start_info = (f"neu erzeugt mit {got.get('Rezept', '?')}, Seed {got.get('Seed', '?')}, Figur {got.get('Figur', 'keine')}, "
+                      f"LoRAs {got.get('LoRAs', 'keine')}: {start}")
+    name, color, hint = animation_start(start, args.get("prompt") or "")
+    if hint:
+        hints.append(hint)
+    seed = int(args["seed"]) if args.get("seed") not in (None, "") else random.randint(0, 2**48)
+    args["_background_value"] = CHROMA_COLORS[color][1] if color else "single-colored"
+    fill_workflow(wf, prompt, "", seed, args, {"IMAGE": name, "LENGTH": unique + 1})
+    args["_anim"] = {"fps": fps, "chroma": bool(color)}
+    args["_start_info"] = start_info
+    args["_hints"] = args.get("_hints", []) + hints
+    areas = load_areas()
+    args["_meta"] = {"version": 1, "tool": (areas.get(area) or {}).get("tool", "animation_" + str(area)),
+                     "recipe": r["name"], "seed": seed, "full_prompt": prompt, "start_image": start,
+                     **{k: args[k] for k in META_KEYS if args.get(k) not in (None, "")}}
+
+    models = sorted({n["inputs"].get(MODEL_DIRS[n["class_type"]][0]) for n in wf.values()
+                     if n.get("class_type") in ("UNETLoader", "CheckpointLoaderSimple")})
+    lora_list = [f"{n['inputs']['lora_name']} ({n['inputs'].get('strength_model')})" for n in wf.values()
+                 if n.get("class_type") in ("LoraLoaderModelOnly", "LoraLoader")]
+    size_info = [f"Berechnung {ANIM_SIZE}x{ANIM_SIZE}", f"{unique} Bilder" + (" x2 (RIFE)" if smooth else ""),
+                 f"{fps} Bilder/s", "Sticker 512x512"]
+    char_info = f"im Startbild: {args['character']}" if args.get("character") and not args.get("image") else ""
+    stat = {"recipe": r["name"], "area": area, "variant": fname, "models": models, "loras": lora_list,
+            "style": "ohne", "character": char_info or "keine", "size": ", ".join(size_info), "seed": seed,
+            "start": started}
+    write_status(state="running", **stat)
+    try:
+        return _run_recipe_send(r, args, wf, fname, HIRES_TIMEOUT, started, stat, models, lora_list, [],
+                                char_info, size_info, seed)
+    except Exception as e:
+        write_status(state="error", end=time.time(), error=str(e)[:300], **stat)
+        raise
+
+
+def finish_animation(r, args, pngs):
+    """Einzelbilder von ComfyUI (mit ToonOut-Maske) -> freigestellt -> WEBM/WebP/GIF + Standbild im Bilder-Ordner."""
+    if HERE not in sys.path:   # Python laeuft mit -I, daher Pfad selbst eintragen
         sys.path.insert(0, HERE)
-    import sticker_animation as sa
-    motion = (args.get("motion") or "bounce").strip().lower()
-    image = (args.get("image") or "").strip().strip('"')
-    if not os.path.isfile(image):
-        raise RuntimeError(f"Bild nicht gefunden: {image}")
-    formats = [x.strip().lower() for x in str(args.get("formats") or "webm,gif,webp").split(",") if x.strip()]
-    result, notes = sa.animate(image, (args.get("motion") or "bounce").lower(), args.get("duration") or 2.0, formats,
-                               args.get("save_to"), ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"))
-    text = ("Rezept: tool-sticker_animated\nBewegung: " + sa.MOTION_ALIAS.get(motion, motion)
-            + "\nGespeichert:\n" + "\n".join(result.values()) + ("\n" + "\n".join(notes) if notes else ""))
-    content = [{"type": "text", "text": text}]
-    if result.get("gif"):
-        with open(result["gif"], "rb") as fh:
-            content.append({"type": "image", "mimeType": "image/gif", "data": base64.b64encode(fh.read()).decode("ascii")})
-    return content
+    import animation_export as ae
+    from PIL import Image, ImageFilter
+    info = args.get("_anim") or {}
+    pngs = sorted(pngs)
+    if len(pngs) > 2:
+        pngs = pngs[:-1]   # letztes Bild = erstes (Schleife), sonst stockt sie an der Naht
+    meta = None
+    frames = []
+    for p in pngs:
+        im = Image.open(p)
+        if meta is None:
+            meta = _png_text(im)   # Prompt/Seed (lokalki) fuers Standbild
+        im = im.convert("RGBA")
+        if info.get("chroma"):
+            # ToonOut grenzt die Figur grob ab (2 px erweitert), das Chroma-Keying macht Kanten und Luecken zwischen
+            # Haarstraehnen sauber und nimmt den Farbstich des Hintergrunds weg
+            im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
+            im = _chroma_cutout(im)
+        frames.append(im)
+    wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "webm,webp,gif")).split(",")
+              if x.strip()]
+    base = r["name"] + time.strftime("_%Y%m%d-%H%M%S")
+    result, notes = ae.export(frames, info.get("fps", ANIM_FPS), wanted, args.get("save_to") or OUTPUT_DIR, base,
+                              ffmpeg=_path(S.get("ffmpeg"), r"..\Tools\ffmpeg\bin\ffmpeg.exe"), pnginfo=meta)
+    args["_animation_hints"] = notes
+    return list(result.values())
 
 
 # ---------------------------------------------------------------- Rezeptliste
@@ -1841,19 +2056,89 @@ OPT_PROPS = {
 }
 
 
+def recipe_ready(r):
+    """Alle Modelldateien und Zusatzknoten des Standard-Workflows vorhanden?"""
+    try:
+        return not missing_files(load_wf(r, r.get("workflow", "workflow.json")))
+    except RuntimeError:
+        return False
+
+
+def _default_first(rs):
+    return sorted(rs, key=lambda r: (not r.get("default"), _TIER_ORDER.get(r.get("tier"), 3), r["name"]))
+
+
+def animation_tool(key, b, recipes, tools):
+    """Werkzeug fuer animierte Sticker: Bewegung (motion) + Startbild - entweder image oder neu per Sticker-Rezept
+    (dessen Parameter prompt, character, style, crop ... werden durchgereicht, damit die Prompt-Karten im Chat gelten)."""
+    ready = _default_first([r for r in recipes.values()
+                            if r.get("area") == key and r.get("status") != "planned" and recipe_ready(r)])
+    if not ready:
+        return None
+    img_area = b.get("image_area", "sticker")
+    img_tool = next((t for t in tools if t.get("_area") == img_area), None)
+    starts = _default_first([r for r in recipes.values() if r.get("area") == img_area and r.get("status") != "planned"
+                             and r.get("post_processing") == "sticker" and not r.get("variants")
+                             and not r.get("input_image") and recipe_ready(r)])
+    lines = [b.get("description", ""), "",
+             "Rezepte (Parameter recipe = voller Name oder Namensteile; * = Standard, wenn nichts passt):"]
+    for r in ready:
+        lines.append(f"- {r['name']}{'*' if r.get('default') else ''}: {r.get('usage', '')}")
+    lines.append("Bewegung (Parameter motion, Pflicht): " + (ready[0].get("motion_hint") or "Englisch, nur die Bewegung."))
+    props = {
+        "recipe": BASE_PROPS["recipe"],
+        "motion": {"type": "string", "description": "Bewegung auf Englisch, nur die Bewegung mit Ablauf, z. B. 'She "
+                                                    "waves her hand happily and winks, then returns to the starting pose.'"},
+        "image": dict(OPT_PROPS["image"], description="Startbild, das animiert wird (am besten ein freigestellter "
+                                                       "Sticker, PNG mit Transparenz). " + OPT_PROPS["image"]["description"]),
+        "duration": {"type": "number", "description": "Laenge der Schleife in Sekunden, 1 bis 3 (Standard 2; Telegram: hoechstens 3)"},
+        "smooth": {"type": "string", "enum": ["off", "on"],
+                   "description": "off = 16 Bilder/s wie von Wan (Standard, anime-typisch, kleine Dateien); "
+                                  "on = Zwischenbilder per RIFE, ca. 30 Bilder/s (fluessiger, groessere Dateien)"},
+        "output": {"type": "string", "description": "Formate, kommagetrennt: webm (Telegram-Videosticker), webp "
+                                                    "(animiert, WhatsApp), gif. Standard alle drei; dazu immer ein PNG als Standbild."},
+        "seed": BASE_PROPS["seed"],
+        "save_to": BASE_PROPS["save_to"],
+    }
+    if any(r.get("anime_style") for r in ready):
+        props["anime_style"] = {"type": "string", "enum": ["off", "on"],
+                                "description": "Anime-LoRA fuer traditionelle Anime-Bewegung (nur Wan, Standard off). "
+                                               "on, wenn die Bewegung zu realistisch/3D wirkt."}
+    if starts and img_tool:
+        default = starts[0]["name"]
+        sp = img_tool["inputSchema"]["properties"]
+        props["prompt"] = {"type": "string", "description": "Nur ohne image: Startbild wie beim Werkzeug "
+                                                            f"{img_tool['name']} beschreiben (Tags, Englisch)"}
+        props["negative"] = dict(BASE_PROPS["negative"], description="Nur ohne image: was nicht im Startbild sein soll")
+        props["image_recipe"] = {"type": "string", "enum": [r["name"] for r in starts],
+                                 "description": f"Nur ohne image: Sticker-Rezept fuer das Startbild. Standard: {default}"}
+        for k in ("character", "outfit", "character_details", "style", "extras", "crop"):
+            if k in sp:
+                props[k] = sp[k]
+        lines.append(f"Startbild: Mit image wird dieses Bild animiert. Ohne image erzeugt zuerst das Sticker-Rezept "
+                     f"image_recipe (Standard {default}) das Startbild aus prompt, character, style, crop usw. - "
+                     f"Prompt-Regeln dafuer: {starts[0].get('prompt_hint', '')}")
+        styles = sorted((starts[0].get("styles") or {}).keys())
+        if styles and "style" in props:
+            lines.append("Stile (Parameter style): " + ", ".join(styles))   # Wortlaut liest der Chat aus
+        else:
+            props.pop("style", None)
+    lines.append(b.get("selection", "Nennt der Nutzer ein Rezept, genau das nehmen."))
+    lines.append("Dauert inkl. Laden ca. 3-10 Minuten, beim ersten Mal laenger (zwei Modelle mit je ca. 15 GB). "
+                 "Waehrend der Erzeugung keine weiteren Anfragen.")
+    lines.append("Danach dem Nutzer Rezept, Modell, LoRAs, Seed, Startbild und die Dateien (WEBM, WebP, GIF) nennen.")
+    return {"name": b.get("tool", "animation_" + key), "_area": key, "description": "\n".join(lines),
+            "inputSchema": {"type": "object", "properties": props, "required": ["motion"]}}
+
+
 def build_tools():
     recipes = load_recipes()
     areas = load_areas()
     tools = []
     for key, b in areas.items():
-        pool = [r for r in recipes.values() if r.get("area") == key and r.get("status") != "planned"]
-        ready = []
-        for r in pool:
-            try:
-                if not missing_files(load_wf(r, r.get("workflow", "workflow.json"))):
-                    ready.append(r)
-            except RuntimeError:
-                pass
+        if b.get("kind") == "animation":   # baut animation_tool, sobald die Bild-Werkzeuge stehen
+            continue
+        ready = [r for r in recipes.values() if r.get("area") == key and r.get("status") != "planned" and recipe_ready(r)]
         if not ready:
             continue
         ready.sort(key=lambda r: (not r.get("default"), r["name"]))
@@ -1951,19 +2236,11 @@ def build_tools():
                       "orientation": OPT_PROPS["orientation"], "lines": OPT_PROPS["lines"],
                       "save_to": {"type": "string", "description": "Zielordner (Standard: BILDNAME_pbn neben dem Bild)"}},
                       "required": ["image"]}})
-    tools.append({"name": "animate_sticker", "_area": None,
-                  "description": ("Rezept tool-sticker_animated: macht aus einem freigestellten Sticker (PNG mit "
-                                  "Transparenz, Parameter image) einen animierten Sticker als nahtlose Schleife. Ohne KI, "
-                                  "dauert Sekunden. Ausgabe: webm (Telegram-Videosticker), gif, webp (animiert)."),
-                  "inputSchema": {"type": "object", "properties": {
-                      "image": OPT_PROPS["image"],
-                      "motion": {"type": "string", "enum": ["bounce", "wiggle", "pulse", "float"],
-                                 "description": "Bewegung: bounce = huepfen (Standard), wiggle = wackeln, "
-                                                "pulse = pulsieren, float = schweben"},
-                      "duration": {"type": "number", "description": "Sekunden, 0.5-3 (Standard 2)"},
-                      "formats": {"type": "string", "description": "Kommagetrennt: webm, gif, webp (Standard alle)"},
-                      "save_to": {"type": "string", "description": "Zielordner (Standard: neben dem Bild)"}},
-                      "required": ["image"]}})
+    for key, b in areas.items():
+        if b.get("kind") == "animation":
+            t = animation_tool(key, b, recipes, tools)
+            if t:
+                tools.append(t)
     tools.append({"name": "list_characters", "_area": None,
                   "description": "Listet die Figuren (Charakter-LoRAs) mit passenden Modellfamilien, Outfits und Status.",
                   "inputSchema": {"type": "object", "properties": {}}})
@@ -1996,12 +2273,12 @@ def handle(msg):
                 return {"content": list_recipes(args), "isError": False}
             if name == "list_characters":
                 return {"content": list_characters(args), "isError": False}
-            if name == "animate_sticker":
-                return {"content": animate_sticker(args), "isError": False}
             areas = load_areas()
             key = next((k for k, b in areas.items() if b.get("tool", "image_" + k) == name), None)
             if key is None:
                 raise RuntimeError(f"Unbekanntes Werkzeug: {name}")
+            if areas[key].get("kind") == "animation":
+                return {"content": run_animation(key, args), "isError": False}
             return {"content": run_recipe(key, args), "isError": False}
         except Exception as e:
             log("Fehler:", e)
