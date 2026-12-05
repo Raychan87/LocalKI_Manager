@@ -1260,32 +1260,50 @@ def _chroma_cutout(im):
     bg = np.median(sample, axis=0)
     dist = np.sqrt(((rgb - bg) ** 2).sum(-1))
     spread = float(np.percentile(np.sqrt(((sample - bg) ** 2).sum(-1)), 95))   # Verlauf/Rauschen im Hintergrund
-    ch = int(np.argmax(bg))
-    others = [c for c in range(3) if c != ch]
-    bg_dom = float(bg[ch] - bg[others].max())
-    if bg_dom > 20:
-        # farbiger Hintergrund - auch stumpfes Graugruen, das Modelle oft statt Gruen malen. Die Farbe kommt in der
-        # Figur nicht vor (Gruen nur ohne "green" im Prompt). Entscheidend ist der Farbton und der Vorrang des
-        # Farbkanals im Verhaeltnis zur Helligkeit, nicht die Helligkeit: so verschwinden auch abgedunkelte Reste
-        # zwischen Haarstraehnen. Der Farbton-Abstand schuetzt aehnliche Farben der Figur (z. B. Lila bei Blau).
-        mx = rgb.max(-1)
-        dominance = rgb[..., ch] - rgb[..., others].max(-1)
-        rel = dominance / np.maximum(mx, 1.0)
-        rel_bg = bg_dom / max(float(bg.max()), 1.0)
-        hue_gap = np.abs((_hue(rgb) - _hue(bg[None, None, :])[0, 0] + 180.0) % 360.0 - 180.0)
-        near_hue = np.clip((35.0 - hue_gap) / 15.0, 0, 1)
+    # Farbe des Hintergrunds als Richtung im Farbraum (Abweichung vom Grau gleicher Helligkeit) - so ist egal, ob das
+    # Modell Gruen, Mint, Tuerkis oder Blau malt
+    chroma = rgb - rgb.mean(-1, keepdims=True)
+    bg_chroma = bg - bg.mean()
+    bg_strength = float(np.sqrt((bg_chroma ** 2).sum()))
+    if bg_strength > 25:
+        # farbiger Hintergrund. Die Farbe kommt in der Figur nicht vor (Gruen nur ohne "green" im Prompt). Entscheidend
+        # sind Farbton und Farbanteil im Verhaeltnis zur Helligkeit, nicht die Helligkeit: so verschwinden auch
+        # abgedunkelte Reste zwischen Haarstraehnen. Der Winkel zur Hintergrundfarbe schuetzt aehnliche Farben der
+        # Figur (z. B. Lila bei Blau).
+        u = bg_chroma / bg_strength
+        proj = (chroma * u).sum(-1)                                   # Anteil der Hintergrundfarbe
+        perp = np.sqrt(np.maximum((chroma ** 2).sum(-1) - proj ** 2, 0))
+        angle = np.degrees(np.arctan2(perp, proj))                    # 0 = genau der Farbton des Hintergrunds
+        near_hue = np.clip((35.0 - angle) / 15.0, 0, 1)
+        rel = proj / np.maximum(rgb.max(-1), 1.0)
+        rel_bg = bg_strength / max(float(bg.max()), 1.0)
         key = np.clip((rel / rel_bg - 0.55) / 0.35, 0, 1) * near_hue
-        key = np.where(dominance > 10, key, 0)
+        key = np.where(proj > 8, key, 0)
         new = np.minimum(alpha, (1 - key) * 255)
-        limit = rgb[..., others].max(-1)
-        # Farbstich weg: Pixel im Farbton des Hintergrunds ueberall, alle Farben in einem Streifen am Rand
+        # Farbstich weg: den Anteil der Hintergrundfarbe abziehen (der Pixel wird dabei neutral, nicht oliv) - bei
+        # Pixeln im Farbton des Hintergrunds ueberall, in einem Streifen am Rand abgestuft nach dem Winkel
         try:
             from scipy import ndimage
             band = ndimage.distance_transform_edt(new >= 250) <= max(8, max(new.shape) // 80)
         except ImportError:
             band = np.asarray(Image.fromarray(((new < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9))) > 0
-        spill = (band | (near_hue > 0)) & (rgb[..., ch] > limit)
-        rgb[..., ch] = np.where(spill, limit, rgb[..., ch])
+        weight = np.maximum(near_hue, np.where(band, np.clip((70.0 - angle) / 30.0, 0, 1), 0))
+        amount = np.maximum(proj, 0) * weight
+        rgb = rgb - amount[..., None] * u
+        # Randpixel tragen die Mischfarbe aus Figur und Hintergrund. Halbtransparente und stark verfaerbte Pixel am
+        # Rand bekommen den Farbton des naechsten sauberen Pixels der Figur, behalten aber ihre Helligkeit (so bleibt
+        # z. B. die dunkle Konturlinie dunkel); die Deckkraft bleibt.
+        try:
+            from scipy import ndimage
+            clean = (new >= 250) & (amount <= 6)
+            if clean.any():
+                fix = (new < 250) | (band & (amount > 6))
+                iy, ix = ndimage.distance_transform_edt(~clean, return_distances=False, return_indices=True)
+                src = rgb[iy[fix], ix[fix]]
+                light = rgb[fix].mean(-1, keepdims=True)
+                rgb[fix] = np.clip(src - src.mean(-1, keepdims=True) + light, 0, 255)
+        except ImportError:
+            pass
     else:
         # gedeckte Farbe: nur zusammenhaengende Flaechen nahe der Hintergrundfarbe, die an "aussen" grenzen
         new = alpha.copy()
@@ -1449,6 +1467,13 @@ META_KEYS = ("prompt", "negative", "style", "format", "width", "height", "target
 # Bildausschnitt-Tags im Prompt -> Parameter crop (Sticker-Rezepte setzen den Ausschnitt selbst)
 FRAMING_TAGS = {"full body": "full_body", "upper body": "upper_body", "cowboy shot": "upper_body",
                 "portrait": "shoulders", "head and shoulders": "shoulders", "close-up": "head", "face focus": "head"}
+# Ausschnitt-Tags ohne passenden crop: bleiben im Prompt, dann setzt das Rezept keinen Standard-Ausschnitt dazu
+FRAMING_OTHER = {"lower body", "feet out of frame", "head out of frame"}
+
+
+def _bare_tag(t):
+    """Tag ohne Gewichtung: '(portrait:1.2)' -> 'portrait'."""
+    return re.sub(r"^\(+|(:[0-9.]+)?\)+$", "", t.strip()).strip().lower()
 
 
 def _sticker_prompt(r, prompt, args):
@@ -1460,7 +1485,7 @@ def _sticker_prompt(r, prompt, args):
         return prompt
     parts, dropped, framing = [], [], None
     for p in [x.strip() for x in prompt.split(",")]:
-        bare = re.sub(r"^\(+|(:[0-9.]+)?\)+$", "", p).strip().lower()   # Gewichtung (tag:1.2) ignorieren
+        bare = _bare_tag(p)   # Gewichtung (tag:1.2) ignorieren
         if cutout and "background" in bare and len(bare.split()) <= 4:
             dropped.append(bare)
             continue
@@ -1468,6 +1493,8 @@ def _sticker_prompt(r, prompt, args):
             framing = framing or FRAMING_TAGS[bare]
             dropped.append(bare)
             continue
+        if r.get("crop") and bare in FRAMING_OTHER:
+            args["_framing_in_prompt"] = bare
         if p:
             parts.append(p)
     if framing and not args.get("crop"):
@@ -1517,8 +1544,18 @@ def run_recipe(area, args):
         crop = CROP_ALIAS.get(a, a)
         if crop not in CROPS:
             raise RuntimeError(f"Ausschnitt '{a}' unbekannt. Moeglich: {', '.join(CROPS)}")
-        args["_crop"] = crop
-        args["_crop_value"] = CROPS[crop][1 if r.get("prompt_type") == "text" else 0]
+        if not args.get("crop"):
+            # Standard-Ausschnitt nur, wenn nichts dagegen spricht: ein anderer Ausschnitt-Tag im Prompt oder der Tag
+            # des Standards im Negativ-Prompt (z. B. 'full body' ausgeschlossen) - sonst widerspraechen sich die Texte
+            negs = {_bare_tag(t) for t in str(args.get("negative") or "").split(",")}
+            excluded = negs & {_bare_tag(t) for t in CROPS[crop][0].split(",")}
+            reason = args.get("_framing_in_prompt") or (f"'{', '.join(sorted(excluded))}' im Negativ-Prompt" if excluded else None)
+            if reason:
+                args["_hints"] = args.get("_hints", []) + [f"kein Standard-Ausschnitt ({crop}) gesetzt: {reason}"]
+                crop = None
+        if crop:
+            args["_crop"] = crop
+            args["_crop_value"] = CROPS[crop][1 if r.get("prompt_type") == "text" else 0]
     tags, sneg, loras, style_names = _styles(r, args.get("style") or r.get("default_style"))
     char_info = ""
     if args.get("character"):
@@ -1564,6 +1601,7 @@ def run_recipe(area, args):
     fill_workflow(wf, full_prompt, negative, seed, args, vals, required)
     # Eingaben fuers PNG (Text-Block "lokalki"): Rechtsklick "Prompt anzeigen" im Chat, auch fuer alte Bilder lesbar
     areas = load_areas()
+    area = r.get("area") or area   # Werkzeug des Rezepts (der Aufruf kann aus einem anderen Bereich kommen)
     args["_meta"] = {"version": 1, "tool": (areas.get(area) or {}).get("tool", "image_" + str(area)), "recipe": r["name"],
                      "seed": seed, "full_prompt": full_prompt, "full_negative": negative,
                      **{k: args[k] for k in META_KEYS if args.get(k) not in (None, "")}}
@@ -1780,7 +1818,8 @@ OPT_PROPS = {
     "crop": {"type": "string", "enum": ["full_body", "upper_body", "shoulders", "head"],
              "description": "Bildausschnitt: full_body (Standard), upper_body (ab Taille), shoulders "
                             "(Kopf und Schultern, z. B. Emoji-Sticker/Profilbild), head (nur Gesicht). Den Ausschnitt "
-                            "hier setzen und im Prompt nicht widersprechen."},
+                            "hier setzen und im Prompt nicht widersprechen. Ohne crop gilt ein Ausschnitt-Tag im Prompt "
+                            "(portrait, upper body ...); steht 'full body' im Negativ-Prompt, setzt das Rezept keinen."},
     "border": {"type": "string", "enum": ["none", "white", "black"],
                "description": "Sticker: Kontur um die freigestellte Figur - none (Standard, sauber transparent), "
                               "white (weisser Rand wie bei gestanzten Aufklebern), black"},

@@ -830,6 +830,10 @@ $("#imageInfoApply").onclick = () => {
   set("recipe", meta.recipe);   // zuerst: die Karten richten sich nach der Modellfamilie des Rezepts
   const withCards = typeof cardsLoad === "function" && toolHasPrompt() && cards.catalog;
   let own = meta.prompt || meta.full_prompt || "", ownNegative = meta.negative || "";
+  // Ausschnitt aus dem Feld (ältere Bilder) → Karte „Bildausschnitt“, sofern im Prompt keine steht
+  const cropTag = { full_body: "full body", upper_body: "upper body", shoulders: "portrait", head: "close-up" }[meta.crop];
+  if (withCards && cropTag && !/\b(full body|upper body|cowboy shot|portrait|close-up|lower body|out of frame)\b/i.test(own))
+    own = [cropTag, own].filter(Boolean).join(", ");
   if (withCards) ({ own, ownNegative } = cardsLoad({ ...meta, prompt: own }));
   else for (const k of ["character", "character_details", "outfit", "style", "extras"]) set(k, meta[k]);
   set("prompt", own); set("negative", ownNegative);
@@ -1276,9 +1280,9 @@ function showImageFields() {
   const required = new Set(w.schema.required || []);
   // Parameternamen des Bild-MCP (englisch, siehe oben)
   const order = ["recipe", "format", "target_size", "image", "image2", "prompt", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
-  // Mit Prompt-Karten (cards.js) laufen Figur, Outfit, Rezept-Stil und Extras über die Szene; Stärke und Beschreibung
-  // (Nachschliff) stellt nur der Assistent im Chat ein
-  const viaCards = new Set(w.schema.properties.prompt ? ["character", "character_details", "outfit", "style", "extras"] : []);
+  // Mit Prompt-Karten (cards.js) laufen Figur, Outfit, Rezept-Stil, Extras und der Bildausschnitt (Karten „Bildausschnitt“,
+  // der Bild-MCP macht daraus crop) über die Szene; Stärke und Beschreibung (Nachschliff) stellt nur der Assistent ein
+  const viaCards = new Set(w.schema.properties.prompt ? ["character", "character_details", "outfit", "style", "extras", "crop"] : []);
   for (const k of ["strength", "description"]) viaCards.add(k);
   const props = Object.entries(w.schema.properties).filter(([k]) => k !== "save_to")
     .sort(([a], [b]) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)));
