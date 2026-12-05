@@ -5,12 +5,14 @@ Braucht numpy, scipy und Pillow (sind im ComfyUI-Portable-Python enthalten).
 
 Aufruf:
   python_embeded\\python.exe paint_by_numbers.py BILD [--colors 20] [--detail very_fine|fine|medium|coarse]
+                                                  [--paper A5|A4|A3] [--orientation auto|portrait|landscape]
+                                                  [--lines on|off]
                                                   [--palette meine-farben.json] [--target ORDNER]
   (Detailstufen auch deutsch: sehr-fein, fein, mittel, grob)
 
 Ergebnis (Ordner BILDNAME_pbn neben dem Bild oder in --target):
-  vorlage.png       Konturen + Zahlen + Farbleiste (A4, 300 dpi) zum Ausdrucken
-  palette.png       Farbpalette mit Nummer, HEX, RGB und Flaechenanteil (A4)
+  vorlage.png       Konturen + Zahlen + Farbleiste (A5, A4 oder A3, 300 dpi) zum Ausdrucken
+  palette.png       Farbpalette mit Nummer, HEX, RGB und Flaechenanteil (gleiches Papier, hoch)
   vorschau.png      fertig ausgemaltes Ergebnis zum Vergleichen
   malen-nach-zahlen.pdf   alle drei Seiten zum Drucken
   palette.csv / palette.json
@@ -46,6 +48,10 @@ DPI = 300
 A4 = (2480, 3508)          # Hochformat bei 300 dpi
 MARGIN = 110
 LEGEND_H = 330
+# Papierformate hochkant bei 300 dpi. Zahlen behalten auf jedem Papier ihre Groesse, die Bildberechnung waechst mit.
+PAPERS = {"A5": (1748, 2480), "A4": A4, "A3": (3508, 4961)}
+ORIENTATIONS = ("auto", "portrait", "landscape")
+INK_RGB = (25, 22, 28)     # mitgedruckte Linien des Originals
 LINE_RGB = (90, 90, 90)
 NUM_RGB = (70, 70, 70)
 
@@ -232,6 +238,25 @@ def clean_regions(lab, min_radius):
     return lab, reg, n, radius, pos, dist
 
 
+# ------------------------------------------------------------------ Linien des Originals
+
+def ink_lines(img):
+    """Duenne dunkle Linien (Konturen, Strichzeichnung) als Maske. Grosse dunkle Flaechen gehoeren nicht dazu."""
+    lum = np.asarray(img.convert("L")).astype(np.float32)
+    size = max(5, int(round(max(lum.shape) / 140)) | 1)           # etwas breiter als die dickste Linie
+    contrast = ndimage.grey_closing(lum, size=(size, size)) - lum  # dunkler als die helle Umgebung
+    soft = (contrast > 28) & (lum < 130)
+    parts, n = ndimage.label(soft, structure=np.ones((3, 3)))
+    if not n:
+        return soft
+    idx = np.arange(1, n + 1)
+    strong = np.asarray(ndimage.maximum(contrast, parts, idx)) > 55
+    long_enough = np.array([max(s[0].stop - s[0].start, s[1].stop - s[1].start) >= max(lum.shape) / 110
+                            for s in ndimage.find_objects(parts)])
+    keep = np.concatenate([[False], strong & long_enough])        # Sprenkel und schwache Schatten fallen weg
+    return keep[parts]
+
+
 # ------------------------------------------------------------------ Schrift
 
 def get_font(size, bold=False):
@@ -260,35 +285,50 @@ def sort_order(rgb):
     return sorted(range(len(rgb)), key=lambda i: key[i])
 
 
-def convert(image_path, out_dir=None, colors=20, detail="fine", palette=None, title=None):
+def convert(image_path, out_dir=None, colors=20, detail="fine", palette=None, title=None,
+            paper="A4", orientation="auto", lines="on"):
     """Bilddatei umwandeln und alles in out_dir (Standard: BILDNAME_pbn neben dem Bild) speichern."""
     base = os.path.splitext(os.path.basename(image_path))[0]
     out_dir = out_dir or os.path.join(os.path.dirname(os.path.abspath(image_path)), base + "_pbn")
-    res = process(Image.open(image_path), colors, detail, palette, title or base)
+    res = process(Image.open(image_path), colors, detail, palette, title or base, paper, orientation, lines)
     return save_result(res, out_dir)
 
 
-def process(src, colors=20, detail="fine", palette=None, title=""):
+def process(src, colors=20, detail="fine", palette=None, title="", paper="A4", orientation="auto", lines="on"):
     """PIL-Bild -> dict mit den drei Seiten (template, palette, preview) und den Palettendaten."""
     detail = DETAIL_ALIAS.get(detail, detail)
     if detail not in DETAIL:
         raise ValueError(f"detail muss {', '.join(DETAIL)} sein, nicht '{detail}'")
     cfg = DETAIL[detail]
+    paper = str(paper or "A4").upper()
+    if paper not in PAPERS:
+        raise ValueError(f"paper muss {', '.join(PAPERS)} sein, nicht '{paper}'")
+    orientation = str(orientation or "auto").lower()
+    if orientation not in ORIENTATIONS:
+        raise ValueError(f"orientation muss {', '.join(ORIENTATIONS)} sein, nicht '{orientation}'")
+    scale = PAPERS[paper][0] / A4[0]
     colors = max(2, min(int(colors), 60))
     src = src.convert("RGB")
     # 1) Arbeitsgroesse
     w0, h0 = src.size
-    s = cfg["work"] / max(w0, h0)
+    s = cfg["work"] * scale / max(w0, h0)
     W, H = max(1, round(w0 * s)), max(1, round(h0 * s))
     img = src.resize((W, H), Image.LANCZOS)
+    if str(lines or "on").lower() != "off":
+        # Linien vor der Farbwahl uebermalen, damit sie die Flaechenfarben nicht abdunkeln - gedruckt werden sie spaeter
+        mask = ndimage.binary_dilation(ink_lines(img))
+        if mask.any() and not mask.all():
+            _, (iy, ix) = ndimage.distance_transform_edt(mask, return_indices=True)
+            img = Image.fromarray(np.asarray(img)[iy, ix])
     img = img.filter(ImageFilter.MedianFilter(cfg["smooth"]))
     rgb = np.asarray(img)
     lab_px = srgb_to_lab(rgb).reshape(-1, 3)
 
     # Seitenlayout (Hoch- oder Querformat) und Massstab Arbeit -> Druck
-    page = A4 if H >= W else (A4[1], A4[0])
-    box_w = page[0] - 2 * MARGIN
-    box_h = page[1] - 2 * MARGIN - LEGEND_H
+    pw, ph = PAPERS[paper]
+    upright = H >= W if orientation == "auto" else orientation == "portrait"
+    page = (pw, ph) if upright else (ph, pw)
+    box_w, box_h = page_box(page)
     S = min(box_w / W, box_h / H)
     font = get_font(cfg["font"])
     min_radius = (text_half_diag(font, "88") + 3) / S
@@ -355,9 +395,23 @@ def process(src, colors=20, detail="fine", palette=None, title=""):
     edge[1:, :] |= dv
     edge[0, :] = edge[-1, :] = edge[:, 0] = edge[:, -1] = True
 
+    # Linien des Originals in Druckaufloesung; Zahlen ruecken in die freie Mitte neben ihnen
+    ink = np.zeros(big.shape, bool)
+    if str(lines or "on").lower() != "off":
+        ink = ink_lines(src.resize((OW, OH), Image.LANCZOS))
+        small = np.asarray(Image.fromarray(ink.astype(np.uint8) * 255).resize((W, H), Image.BOX)) > 90
+        free = np.where(small, 0, reg)
+        dist2 = ndimage.distance_transform_edt(~boundary(reg) & ~small)
+        spots = ndimage.maximum_position(dist2, free, np.arange(1, n + 1))
+        room2 = np.asarray(ndimage.maximum(dist2, free, np.arange(1, n + 1)), np.float32)
+        # Flaechen, die fast ganz unter Linien liegen, bekommen keine Zahl - dort gibt es nichts auszumalen
+        points = [(r, spots[r - 1][0], spots[r - 1][1], float(room2[r - 1])) for r in range(1, n + 1)
+                  if room2[r - 1] >= min_radius * 0.45]
+
     # Vorlage
     tpl = np.full((OH, OW, 3), 255, np.uint8)
     tpl[edge] = LINE_RGB
+    tpl[ink] = INK_RGB
     tpl_img = Image.fromarray(tpl)
     d = ImageDraw.Draw(tpl_img)
     for r, cy, cx, rad in points:
@@ -372,12 +426,15 @@ def process(src, colors=20, detail="fine", palette=None, title=""):
     # Vorschau (ausgemalt)
     prev = pal_rgb[big].copy()
     prev[edge] = (prev[edge].astype(np.int32) * 6 // 10).astype(np.uint8)
+    prev[ink] = INK_RGB
     prev_img = Image.fromarray(prev)
 
     # 6) Seiten zusammenbauen
     page_tpl = make_page(tpl_img, page, pal_rgb, title, legend=True)
     page_prev = make_page(prev_img, page, pal_rgb, (title + " - Vorschau").strip(" -"), legend=True)
     page_pal = make_palette_page(pal_rgb, names, share, title)
+    if (pw, ph) != A4:                                  # alle Papiere haben dasselbe Seitenverhaeltnis
+        page_pal = page_pal.resize((pw, ph), Image.LANCZOS)
 
     rows = []
     for i, c in enumerate(pal_rgb):
@@ -416,15 +473,27 @@ def save_result(res, out_dir, prefix=""):
             "palette": res["palette"]}
 
 
+def page_metrics(page):
+    """Rand und Hoehe der Farbleiste, passend zum Papier."""
+    k = min(page) / A4[0]
+    return round(MARGIN * k), round(LEGEND_H * k)
+
+
+def page_box(page):
+    margin, legend = page_metrics(page)
+    return page[0] - 2 * margin, page[1] - 2 * margin - legend
+
+
 def make_page(img, page, pal_rgb, title, legend=True):
     pg = Image.new("RGB", page, "white")
-    box_w = page[0] - 2 * MARGIN
-    box_h = page[1] - 2 * MARGIN - LEGEND_H
-    x0 = MARGIN + (box_w - img.width) // 2
-    y0 = MARGIN + (box_h - img.height) // 2
+    margin, legend_h = page_metrics(page)
+    box_w, box_h = page_box(page)
+    x0 = margin + (box_w - img.width) // 2
+    y0 = margin + (box_h - img.height) // 2
     pg.paste(img, (x0, y0))
     if legend:
-        draw_legend(pg, pal_rgb, MARGIN, page[1] - MARGIN - LEGEND_H + 40, box_w, LEGEND_H - 40)
+        gap = legend_h // 8
+        draw_legend(pg, pal_rgb, margin, page[1] - margin - legend_h + gap, box_w, legend_h - gap)
     return pg
 
 
@@ -434,9 +503,10 @@ def draw_legend(pg, pal_rgb, x, y, w, h):
     rows = 1 if k <= 20 else 2 if k <= 40 else 3
     per_row = -(-k // rows)
     cell = min(w // per_row, 150)
-    sw = int(cell * 0.62)
     row_h = h // rows
     f = get_font(max(18, min(34, int(cell * 0.28))), bold=True)
+    # Farbfeld nie hoeher als die Zeile samt Zahl darunter (kleines Papier, mehrere Zeilen)
+    sw = min(int(cell * 0.62), row_h - int(getattr(f, "size", 24)) - 14)
     for i, c in enumerate(pal_rgb):
         r, col = divmod(i, per_row)
         n_in_row = min(per_row, k - r * per_row)
@@ -488,11 +558,15 @@ def main():
     ap.add_argument("--colors", type=int, default=20, help="Anzahl Farben (Standard 20)")
     ap.add_argument("--detail", default="fine", choices=list(DETAIL) + list(DETAIL_ALIAS),
                     help="very_fine, fine, medium oder coarse (auch sehr-fein, fein, mittel, grob)")
+    ap.add_argument("--paper", default="A4", type=str.upper, choices=list(PAPERS), help="Papierformat")
+    ap.add_argument("--orientation", default="auto", choices=ORIENTATIONS, help="hoch (portrait), quer (landscape) oder wie das Bild")
+    ap.add_argument("--lines", default="on", choices=("on", "off"), help="dunkle Linien des Originals mitdrucken")
     ap.add_argument("--palette", help="JSON-Datei mit eigenen Farben")
     ap.add_argument("--target", help="Zielordner (Standard: BILDNAME_pbn neben dem Bild)")
     a = ap.parse_args()
     for b in a.images:
-        res = convert(b, a.target if len(a.images) == 1 else None, a.colors, a.detail, a.palette)
+        res = convert(b, a.target if len(a.images) == 1 else None, a.colors, a.detail, a.palette,
+                      None, a.paper, a.orientation, a.lines)
         print(f"{b}: {res['regions']} Flaechen, {res['colors']} Farben -> {res['folder']}")
 
 

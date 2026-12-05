@@ -42,10 +42,10 @@ def _to_tensor(img):
     return torch.from_numpy(arr)[None, ...]
 
 
-def _run(image, colors, detail, palette, filename_prefix, title):
+def _run(image, colors, detail, palette, filename_prefix, title, paper="A4", orientation="auto", lines="on"):
     arr = (image[0].cpu().numpy() * 255.0).clip(0, 255).astype(np.uint8)
     pal = None if palette in ("none", "keine") else os.path.join(PALETTE_DIR, palette + ".json")
-    res = pbn.process(Image.fromarray(arr), colors, detail, pal, title)
+    res = pbn.process(Image.fromarray(arr), colors, detail, pal, title, paper, orientation, lines)
 
     out_root = folder_paths.get_output_directory()
     out_dir = os.path.join(out_root, SUBFOLDER)
@@ -85,6 +85,9 @@ class PaintByNumbers:
             },
             "optional": {
                 "title": ("STRING", {"default": ""}),
+                "paper": (list(pbn.PAPERS), {"default": "A4"}),
+                "orientation": (list(pbn.ORIENTATIONS), {"default": "auto"}),
+                "lines": (["on", "off"], {"default": "on", "tooltip": "Dunkle Linien des Originals mitdrucken"}),
             },
         }
 
@@ -94,8 +97,8 @@ class PaintByNumbers:
     OUTPUT_NODE = True
     CATEGORY = "image/malen-nach-zahlen"
 
-    def run(self, image, colors, detail, palette, filename_prefix, title=""):
-        return _run(image, colors, detail, palette, filename_prefix, title)
+    def run(self, image, colors, detail, palette, filename_prefix, title="", paper="A4", orientation="auto", lines="on"):
+        return _run(image, colors, detail, palette, filename_prefix, title, paper, orientation, lines)
 
 
 class MalenNachZahlen:

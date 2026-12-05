@@ -1267,7 +1267,14 @@ const FIELD_LABELS = { prompt: "Prompt", image: "Bild", image2: "Bild 2", recipe
   outfit: "Outfit", style: "Stil", crop: "Ausschnitt", variants: "Varianten", output: "Ausgabe", motion: "Bewegung", duration: "Dauer",
   formats: "Formate", negative: "Negativ-Prompt", width: "Breite", height: "Höhe", seed: "Seed", target_size: "Auflösung",
   strength: "Stärke", description: "Beschreibung", extras: "Extras", cm: "cm", refine: "Nachschliff", type: "Art", colors: "Farben",
-  detail: "Detail", palette: "Palette", title: "Titel", area: "Bereich" };
+  detail: "Detail", palette: "Palette", title: "Titel", area: "Bereich", paper: "Papier", orientation: "Ausrichtung", lines: "Linien" };
+
+// Deutsche Anzeige für feste Auswahlwerte (gesendet wird der Wert selbst)
+const ENUM_LABELS = {
+  detail: { coarse: "grob", medium: "mittel", fine: "fein", very_fine: "sehr fein" },
+  orientation: { auto: "wie das Bild", portrait: "hoch", landscape: "quer" },
+  lines: { on: "mitdrucken", off: "ohne" },
+};
 
 function showImageFields() {
   const w = state.tools.find((x) => x.name === $("#imageTool").value);
@@ -1316,7 +1323,7 @@ function showImageFields() {
       const dl = el("datalist"); dl.id = "styleList"; for (const s of styles) dl.append(Object.assign(el("option"), { value: s })); l.append(dl);
     } else if (p.enum) {
       f = el("select"); f.append(Object.assign(el("option", null, "(Standard)"), { value: "" }));
-      for (const v of p.enum) f.append(Object.assign(el("option", null, v), { value: v }));
+      for (const v of p.enum) f.append(Object.assign(el("option", null, ENUM_LABELS[k]?.[v] || v), { value: v }));
     } else if (k === "format") {
       f = el("select"); f.append(Object.assign(el("option", null, "(Standard)"), { value: "" }));
       for (const [v, a] of [["square", "quadratisch"], ["portrait", "hoch"], ["landscape", "quer"], ["16:9", "16:9"], ["9:16", "9:16"], ["21:9", "21:9"]]) f.append(Object.assign(el("option", null, a), { value: v }));
@@ -1425,14 +1432,81 @@ function showGallery(list) {
     });
     img.src = b.url; img.loading = "lazy";
     setupImage(img, b.original, [["🗑 Aus Galerie löschen", () => post({ type: "deleteFromGallery", url: b.url })]]);
+    f.dataset.url = b.url;
+    // vor den Handlern des Bildes (capture): Mehrfachauswahl wie unter „ComfyUI Bilder“
+    f.addEventListener("click", (e) => clickGalleryImage(e, b.url), true);
+    f.addEventListener("contextmenu", (e) => galleryMenu(e, b.url), true);
     f.append(img, el("figcaption", null, (b.prompt || b.tool || "") + (b.time ? " · " + new Date(b.time).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "")));
     const info = imageInfo(b.info);
     if (info) { const d = el("div", "imageInfo", info); d.title = info; f.append(d); }
     f.title = b.prompt || "";
     g.append(f);
   }
+  const urls = new Set(list.map((b) => b.url));
+  for (const u of [...gallerySel.urls]) if (!urls.has(u)) gallerySel.urls.delete(u);
+  if (!urls.has(gallerySel.anchor)) gallerySel.anchor = null;
+  markGallerySelection();
   queueGalleryLayout();
 }
+
+// Mehrfachauswahl der Galerie: Strg+Klick dazu/weg, Umschalt+Klick Bereich, Strg+A alle, Entf löschen, Esc aufheben
+const gallerySel = { urls: new Set(), anchor: null };
+const galleryUrls = () => [...document.querySelectorAll("#gallery figure")].map((f) => f.dataset.url);
+const selectedGallery = () => galleryUrls().filter((u) => gallerySel.urls.has(u));
+
+function selectGallery(urls, anchor) {
+  gallerySel.urls = new Set(urls);
+  gallerySel.anchor = anchor;
+  markGallerySelection();
+}
+function markGallerySelection() {
+  for (const f of document.querySelectorAll("#gallery figure")) f.classList.toggle("selected", gallerySel.urls.has(f.dataset.url));
+}
+
+function clickGalleryImage(ev, url) {
+  const ctrl = ev.ctrlKey || ev.metaKey;
+  $("#gallery").focus({ preventScroll: true });
+  if (!ctrl && !ev.shiftKey) { selectGallery([], url); return; }   // normaler Klick: Großansicht wie bisher
+  ev.preventDefault(); ev.stopPropagation(); $("#contextMenu").hidden = true;
+  if (ev.shiftKey && gallerySel.anchor) {
+    const order = galleryUrls();
+    const a = order.indexOf(gallerySel.anchor), b = order.indexOf(url);
+    const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+    selectGallery(ctrl ? [...gallerySel.urls, ...range] : range, gallerySel.anchor);
+    return;
+  }
+  const next = new Set(gallerySel.urls);
+  if (next.has(url)) next.delete(url); else next.add(url);
+  selectGallery([...next], url);
+}
+
+/** Rechtsklick auf eines von mehreren markierten Bildern: gemeinsames Menü; sonst das Menü des einzelnen Bildes. */
+function galleryMenu(ev, url) {
+  if (!gallerySel.urls.has(url) || gallerySel.urls.size < 2) { selectGallery([], url); return; }
+  ev.preventDefault(); ev.stopPropagation();
+  const urls = selectedGallery(), n = urls.length;
+  showMenu(ev.clientX, ev.clientY, [
+    [`📎 ${n} Bilder an den Chat anhängen`, () => { showTab("chatView"); post({ type: "galleryAction", action: "attach", urls }); }],
+    [`💾 ${n} Bilder speichern in …`, () => post({ type: "galleryAction", action: "save", urls })],
+    null,
+    [`🗑 ${n} Bilder aus der Galerie löschen`, () => deleteGallery(urls)],
+  ]);
+}
+
+function deleteGallery(urls) {
+  if (!urls.length) return;
+  const what = urls.length === 1 ? "Das Bild" : `${urls.length} Bilder`;
+  if (!confirm(`${what} aus der Galerie löschen? Die Originale auf dem PC kommen in den Papierkorb.`)) return;
+  post({ type: "galleryAction", action: "delete", urls });
+}
+
+$("#gallery").tabIndex = -1;
+$("#gallery").addEventListener("keydown", (e) => {
+  if (!$("#lightbox").hidden) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); selectGallery(galleryUrls(), gallerySel.anchor); }
+  else if (e.key === "Delete" && gallerySel.urls.size) { e.preventDefault(); deleteGallery(selectedGallery()); }
+  else if (e.key === "Escape" && gallerySel.urls.size) { e.preventDefault(); selectGallery([], null); }
+});
 
 // ------------------------------------------------------------------ Agenten
 

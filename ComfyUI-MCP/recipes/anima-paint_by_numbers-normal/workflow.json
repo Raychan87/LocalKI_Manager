@@ -109,7 +109,10 @@
       "detail": "fine",
       "palette": "none",
       "filename_prefix": "anima-paint_by_numbers-normal",
-      "title": ""
+      "title": "",
+      "paper": "A4",
+      "orientation": "auto",
+      "lines": "on"
     }
   }
 }

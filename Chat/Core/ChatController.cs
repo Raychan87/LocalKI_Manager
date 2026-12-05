@@ -562,7 +562,8 @@ internal sealed class ChatController : IDisposable
                 case "link": OpenInBrowser(m!["url"]!.GetValue<string>()); break;
                 case "imageTool": await RunImageToolAsync(m!); break;
                 case "imageStop": imageRunning?.Cancel(); break;
-                case "deleteFromGallery": await DeleteFromGalleryAsync(m!["url"]!.GetValue<string>()); break;
+                case "deleteFromGallery": await DeleteFromGalleryAsync(new[] { m!["url"]!.GetValue<string>() }); break;
+                case "galleryAction": await GalleryActionAsync(m!); break;
             }
         }
         catch (Exception ex)
@@ -1638,21 +1639,66 @@ internal sealed class ChatController : IDisposable
         return true;
     }
 
+    /// <summary>Aktion für mehrere markierte Bilder der Galerie: anhängen, in einen Ordner speichern, löschen.</summary>
+    private async Task GalleryActionAsync(JsonNode m)
+    {
+        string action = m["action"]?.GetValue<string>() ?? "";
+        var urls = (m["urls"] as JsonArray ?? new JsonArray()).Select(n => n?.GetValue<string>() ?? "").Where(x => x.Length > 0).ToList();
+        if (urls.Count == 0) return;
+        if (action == "delete") { await DeleteFromGalleryAsync(urls); return; }
+        if (action == "attach")
+        {
+            foreach (string url in urls) ImageAsAttachment(url, "chat");
+            return;
+        }
+        if (action != "save" || await host.PickFolderAsync("Bilder speichern in") is not string folder) return;
+        var originals = ReadGallery().OfType<JsonObject>()
+            .Where(e => e["url"] != null && e["original"] != null)
+            .GroupBy(e => e["url"]!.GetValue<string>())
+            .ToDictionary(g => g.Key, g => g.First()["original"]!.GetValue<string>());
+        int done = 0, previews = 0;
+        var errors = new List<string>();
+        foreach (string url in urls)
+        {
+            if (LocalPath(url) is not string path) continue;
+            string? original = originals.GetValueOrDefault(url);
+            string name = original != null ? Path.GetFileName(Uri.UnescapeDataString(original.Split('?')[0].Split('/')[^1])) : Path.GetFileName(path);
+            try
+            {
+                byte[]? data = null;
+                if (original != null)
+                {
+                    // volle Größe vom Bild-MCP; ist er nicht erreichbar, die Vorschau aus dem Chat
+                    try { data = await mcp.DownloadAsync(original, CancellationToken.None); }
+                    catch (Exception) { previews++; }
+                }
+                data ??= await File.ReadAllBytesAsync(path);
+                await File.WriteAllBytesAsync(FreeFileName(Path.Combine(folder, name)), data);
+                done++;
+            }
+            catch (Exception ex) { errors.Add(name + ": " + McpError(ex)); }
+        }
+        string summary = $"{done} Bilder gespeichert in: {folder}";
+        if (previews > 0) summary += $" ({previews} nur als Vorschau, Original nicht geladen)";
+        Post(ChatRunner.Notice(errors.Count == 0 ? summary : summary + " Fehler: " + string.Join("; ", errors)));
+    }
+
     /// <summary>Bild aus der Galerie löschen – die Kopie im Chat und das Original auf dem PC (samt Zusatzformaten,
     /// in den Papierkorb über den Bild-MCP).</summary>
-    private async Task DeleteFromGalleryAsync(string url)
+    private async Task DeleteFromGalleryAsync(IReadOnlyCollection<string> urls)
     {
         JsonArray g = ReadGallery();
         var originals = new List<string>();
         foreach (JsonNode? e in g.ToList())
-            if (e?["url"]?.GetValue<string>() == url)
+            if (e?["url"]?.GetValue<string>() is string u && urls.Contains(u))
             {
                 if (e["original"]?.GetValue<string>() is string o) originals.Add(o);
                 g.Remove(e);
             }
         Directory.CreateDirectory(ImagesFolder);
         File.WriteAllText(GalleryFile, g.ToJsonString());
-        if (LocalPath(url) is string p) try { File.Delete(p); } catch { }
+        foreach (string url in urls)
+            if (LocalPath(url) is string p) try { File.Delete(p); } catch { }
         PostGallery();
         foreach (string o in originals)
         {

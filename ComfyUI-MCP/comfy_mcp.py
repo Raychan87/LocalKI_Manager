@@ -700,7 +700,7 @@ HIP = re.compile(BELOW_WAIST.pattern[:-3] + r"|sash|belt|pouch|bag|holster)\b", 
 BACKGROUNDS = {"green": ("green background", "bright green"), "blue": ("blue background", "bright blue")}
 
 NUM_PH = re.compile(r"^%(TARGET_W|TARGET_H|EDIT_W|EDIT_H|STRENGTH)(?::([0-9.]+))?%$")
-PBN_KEYS = ("colors", "detail", "palette", "title")
+PBN_KEYS = ("colors", "detail", "palette", "title", "paper", "orientation", "lines")
 # deutsche Werte fuer den Malen-nach-Zahlen-Knoten bleiben gueltig (der Knoten selbst kennt nur die englischen)
 PBN_VALUE_ALIAS = {"detail": {"sehr-fein": "very_fine", "fein": "fine", "mittel": "medium", "grob": "coarse"},
                    "palette": {"keine": "none"}}
@@ -1274,7 +1274,14 @@ def _chroma_cutout(im):
         proj = (chroma * u).sum(-1)                                   # Anteil der Hintergrundfarbe
         perp = np.sqrt(np.maximum((chroma ** 2).sum(-1) - proj ** 2, 0))
         angle = np.degrees(np.arctan2(perp, proj))                    # 0 = genau der Farbton des Hintergrunds
-        near_hue = np.clip((35.0 - angle) / 15.0, 0, 1)
+        # Toleranz im Farbton: normalerweise 35 Grad. Hat die Figur selbst aehnliche Farben (Gelb bei gelblichem Gruen -
+        # sonst wuerden Augen und Kleidung grau), wird sie so eng, dass diese Farben erhalten bleiben.
+        figure = (alpha > 250) & (np.sqrt((chroma ** 2).sum(-1)) > 60)
+        similar = angle[figure & (angle > 7) & (angle < 35)]
+        limit = 35.0
+        if similar.size > 0.01 * max(int((alpha > 250).sum()), 1):
+            limit = float(np.clip(np.percentile(similar, 2) - 1, 8, 35))
+        near_hue = np.clip((limit - angle) / (limit * 3 / 7), 0, 1)
         rel = proj / np.maximum(rgb.max(-1), 1.0)
         rel_bg = bg_strength / max(float(bg.max()), 1.0)
         key = np.clip((rel / rel_bg - 0.55) / 0.35, 0, 1) * near_hue
@@ -1287,7 +1294,8 @@ def _chroma_cutout(im):
             band = ndimage.distance_transform_edt(new >= 250) <= max(8, max(new.shape) // 80)
         except ImportError:
             band = np.asarray(Image.fromarray(((new < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9))) > 0
-        weight = np.maximum(near_hue, np.where(band, np.clip((70.0 - angle) / 30.0, 0, 1), 0))
+        edge = np.clip((70.0 - angle) / 30.0, 0, 1) if limit >= 35 else near_hue
+        weight = np.maximum(near_hue, np.where(band, edge, 0))
         amount = np.maximum(proj, 0) * weight
         rgb = rgb - amount[..., None] * u
         # Randpixel tragen die Mischfarbe aus Figur und Hintergrund. Halbtransparente und stark verfaerbte Pixel am
@@ -1725,7 +1733,8 @@ def image_to_pbn(args):
     if pal and not os.path.isfile(pal):
         pal = os.path.join(PBN_DIR, "palettes", pal if pal.endswith(".json") else pal + ".json")
     res = pbn.convert(path, args.get("save_to"), int(args.get("colors") or 20), args.get("detail") or "fine",
-                      pal, args.get("title"))
+                      pal, args.get("title"), args.get("paper") or "A4", args.get("orientation") or "auto",
+                      args.get("lines") or "on")
     f = res["files"]
     text = (f"Rezept: tool-paint_by_numbers\nMalen nach Zahlen fertig: {res['regions']} Flaechen, "
             f"{res['colors']} Farben.\nOrdner: {res['folder']}\nDrucken: {f['pdf']}\nPalette: "
@@ -1810,6 +1819,9 @@ OPT_PROPS = {
     "detail": {"type": "string", "enum": ["coarse", "medium", "fine", "very_fine"], "description": "Malen nach Zahlen: Detailstufe"},
     "palette": {"type": "string", "description": "Malen nach Zahlen: eigene Farbpalette, z. B. acrylic-24-example"},
     "title": {"type": "string", "description": "Malen nach Zahlen: Titel auf den Druckseiten"},
+    "paper": {"type": "string", "enum": ["A5", "A4", "A3"], "description": "Malen nach Zahlen: Papierformat (Standard A4)"},
+    "orientation": {"type": "string", "enum": ["auto", "portrait", "landscape"], "description": "Malen nach Zahlen: hoch (portrait), quer (landscape) oder wie das Bild (auto)"},
+    "lines": {"type": "string", "enum": ["on", "off"], "description": "Malen nach Zahlen: dunkle Linien des Originals mitdrucken (Standard on)"},
     "image2": {"type": "string", "description": "Zweites Bild (Mehrfach-Referenz), Angabe wie bei image"},
     "output": {"type": "string", "description": "Zusatzformate, kommagetrennt: png, webp, ico, emoji. Sticker "
                                                  "haben immer PNG + WebP 512 px (normaler Telegram-Sticker, auch wenn "
@@ -1880,7 +1892,7 @@ def build_tools():
             if "%DESCRIPTION%" in text:
                 props["description"] = OPT_PROPS["description"]
             if "PaintByNumbers" in text:
-                for k in ("colors", "detail", "palette", "title"):
+                for k in PBN_KEYS:
                     props[k] = OPT_PROPS[k]
             for cond in (r.get("workflow_when") or {}):
                 p, _, v = cond.partition("=")
@@ -1935,7 +1947,8 @@ def build_tools():
                                   "dauert Sekunden."),
                   "inputSchema": {"type": "object", "properties": {
                       "image": OPT_PROPS["image"], "colors": OPT_PROPS["colors"], "detail": OPT_PROPS["detail"],
-                      "palette": OPT_PROPS["palette"], "title": OPT_PROPS["title"],
+                      "palette": OPT_PROPS["palette"], "title": OPT_PROPS["title"], "paper": OPT_PROPS["paper"],
+                      "orientation": OPT_PROPS["orientation"], "lines": OPT_PROPS["lines"],
                       "save_to": {"type": "string", "description": "Zielordner (Standard: BILDNAME_pbn neben dem Bild)"}},
                       "required": ["image"]}})
     tools.append({"name": "animate_sticker", "_area": None,

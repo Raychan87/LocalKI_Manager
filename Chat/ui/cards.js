@@ -1,18 +1,21 @@
 // ------------------------------------------------------------------ Prompt-Karten im Bilder-Reiter
 // Links Kategorien, Suche und Kartenraster, rechts die Szene: Karten antippen → Tags landen (mit Gewicht) im Prompt.
 // Katalog mit deutschen Namen: cards/catalog.json (eigene Liste). Bilder: Paket von „danbooru_tag_mochi“ (bosen12,
-// CC BY 4.0), lädt der Chat auf Wunsch nach <Datenordner>\cards\ (CardArt.cs). Alle übrigen Tags des Pakets stehen je
-// Kategorie unter „Weitere“, englisch, bis sie übersetzt sind. Figuren kommen vom Bild-MCP (GET /characters).
+// CC BY 4.0), lädt der Chat auf Wunsch nach <Datenordner>\cards\ (CardArt.cs). Farben und Muster sind keine eigenen
+// Karten je Kleidungsstück: Sie werden auf eine Karte der Szene gelegt und stehen dann vor deren Tag („striped red
+// skirt“). Figuren kommen vom Bild-MCP (GET /characters).
 
 const cards = {
   catalog: null,              // { categories: [{ id, name, icon, groups: [{ name, nsfw?, cards: [[tag, deutsch], …] }] }] }
   known: new Map(),           // Tag → { de, cat, nsfw } aus dem Katalog
   order: new Map(),           // Kategorie-Id → Position (Reihenfolge im Prompt)
   art: { state: "unknown", base: "", files: null, credit: "" },
-  extra: null,                // Kategorie-Id → [Tags] aus dem Bildpaket, die nicht im Katalog stehen
+  colors: [], patterns: [],   // [[tag, deutsch, Farbwert?], …] aus dem Katalog
+  colorable: new Set(),       // Tags, die Farbe und Muster annehmen (Gruppen mit "color": true)
+  mark: null,                 // Karte der Szene, auf die Farbe und Muster gehen: { key, tag }
   exclusive: new Map(),       // Tag → [Set] Ausschluss-Gruppen: je Bereich höchstens eine Karte einer Gruppe
   // Szene: Figuren mit eigenen Karten, Allgemein, Ausschließen (Negativ), Rezept-Stile, Extras
-  scene: { figures: [], general: [], negative: [], styles: [], extras: [] },   // Karten: { tag, weight, cat }
+  scene: { figures: [], general: [], negative: [], styles: [], extras: [] },   // Karten: { tag, weight, cat, color?, pattern? }
   target: null,               // Figur, zu der Karten-Klicks gehen (null = Allgemein)
   figures: null,              // Figuren vom Bild-MCP; null = noch nicht geladen, undefined = lädt
   figuresError: "",
@@ -28,23 +31,6 @@ const MINOR_TERMS = /\b(loli|lolis|lolicon|shota|shotas|shotacon|child|children|
 /** Zusätzlich gesperrt, sobald die Szene NSFW ist (NSFW nur mit Erwachsenen). */
 const NSFW_MINOR_TERMS = /\b(school uniform|schoolgirl|schoolboy|serafuku|randoseru|school swimsuit|gym uniform|kindergarten uniform|flat chest|petite)\b/i;
 
-// Einordnung der übrigen Tags des Bildpakets („Weitere“): erste passende Regel gewinnt, sonst „Dinge“.
-const EXTRA_RULES = [
-  ["people", /^\d+(girls?|boys?|others?)$|^multiple (girls|boys|others)$|\b(couple|harem|family|siblings|sisters|brothers|twins|mother|father|daughter|son|wife|husband|people|crowd|woman|man|girl|boy|female|male)\b/],
-  ["face", /^[^a-z]*$/],   // nur Zeichen wie "!?", ":3", "^^^" – Ausdrucks-Symbole
-  ["accessories", /hair ornament|hairclip|hair ?band|hair ribbon|hair bow|hair flower|hairpin|hair tie|scrunchie|earring|necklace|choker|bracelet|\bring\b|jewelry|glasses|eyewear|goggles|headband|\bribbon|bowtie|\bbow\b|scarf|gloves|mask\b|\bhat\b|\bcap\b|helmet|crown|tiara|headwear|headphones|headset|\bbag\b|backpack|\bbelt\b|wristwatch|piercing|brooch|veil|wristband|armband|eyepatch|bandana|umbrella|parasol|fan\b|pendant|anklet|hair stick|kanzashi/],
-  ["legs", /thighhighs|socks|kneehighs|pantyhose|legwear|stockings|boots|shoes|sneakers|heels|sandals|loafers|slippers|footwear|leggings|garter|barefoot|leg warmers|\bgeta\b|zouri|tabi/],
-  ["clothes", /uniform|dress|shirt|skirt|jacket|coat|sweater|hoodie|kimono|yukata|hakama|apron|\bvest\b|blouse|pants|shorts|jeans|swimsuit|bikini|leotard|bodysuit|armor|cape|cloak|robe|\bsuit\b|tuxedo|overalls|camisole|tank top|crop top|sleeve|collar|necktie|\btie\b|cardigan|outfit|costume|clothes|clothing|sailor|\bmaid\b|\bnun\b|nurse|lingerie|\bbra\b|panties|underwear|pajamas|gown|qipao|china dress|poncho|corset|frill|\blace\b|\bhood\b|\bsash\b|\bobi\b|buttons|zipper|pocket|cosplay|\bwear\b|attire|capelet|jersey|tracksuit|bodystocking|harness|epaulettes|cuffs|raincoat|parka|trench/],
-  ["hair", /\bhair|bangs|ponytail|twintails|braid|\bbun\b|ahoge|sidelocks|drill|bob cut|hime cut|pixie cut|undercut|mohawk|afro|dreadlocks|forelock|cowlick/],
-  ["face", /\beyes?\b|eyebrow|eyelash|mouth|smile|grin|frown|blush|tears|crying|teeth|\bfangs?\b|tongue|\blips\b|lipstick|makeup|expression|\bface\b|pout|smirk|wink|angry|\bsad\b|happy|surprised|scared|embarrassed|\bnose\b|freckles|\bmole\b|pupils|sclera|heterochromia|eyeshadow|eyeliner|^[:;>^]/],
-  ["body", /breast|\bchest\b|\bbody\b|\bskin\b|muscular|\babs\b|navel|stomach|waist|\bhips\b|thigh|\btail\b|\bears\b|wings|horns|\bhalo\b|claws?\b|scales|\bfur\b|\btan\b|tanlines|\bscar\b|tattoo|\btall\b|curvy|plump|skinny|\belf\b|demon|angel|android|robot|cyborg|monster|kemonomimi|furry|pointy ears|\bfins?\b|tentacle|collarbone|shoulders|armpits|\bback\b|\bneck\b|fingernails|nail polish/],
-  ["pose", /holding|sitting|standing|lying|kneeling|squatting|running|walking|jumping|leaning|crossed|\barms?\b|\bhands?\b|finger|\blegs?\b|\bpose\b|reaching|pointing|waving|hugging|carrying|eating|drinking|sleeping|reading|singing|dancing|playing|fighting|kicking|punching|stretching|\bbent\b|on back|on stomach|on side|looking|grabbing|touching|crouching|\bhug\b|kiss|salute|peace sign|thumbs up|\bfist\b|riding|swimming|flying|falling|floating|cooking|bathing|writing|drawing|shopping|\bv\b|hand on|hands on|head tilt|wariza|seiza|indian style|knees/],
-  ["view", /\bfrom (above|below|behind|side|outside)|\bview\b|\bshot\b|\bfocus\b|close-up|portrait|upper body|lower body|full body|\bprofile\b|\bangle\b|perspective|fisheye|\bpov\b|dutch|cropped|split screen|multiple views|zoom|out of frame|head out of frame/],
-  ["light", /\blight|lighting|shadow|sunset|sunrise|sunlight|moonlight|\bglow|backlighting|lens flare|bokeh|\bblur|\bdark\b|\bnight\b|evening|twilight|\brain\b|\bsnow|\bfog\b|\bmist\b|\bsmoke\b|sparkle|\bfire\b|\bflames?\b|aurora|rainbow|depth of field|light particles|god rays|\bdusk\b|\bdawn\b/],
-  ["place", /background|outdoors|indoors|\broom\b|\bcity|\btown\b|forest|\bbeach\b|ocean|\bsea\b|\blake\b|river|mountain|\bsky\b|\bclouds?\b|\bfield\b|garden|\bpark\b|street|\broad\b|building|\bhouse\b|castle|church|temple|shrine|school|classroom|library|\bcafe\b|restaurant|kitchen|bedroom|bathroom|\boffice\b|station|\btrain\b|bridge|desert|\bcave\b|\bspace\b|planet|ruins|village|scenery|landscape|nature|\bgrass\b|\btrees?\b|\bpool\b|onsen|\bstage\b|alley|rooftop|\bwindow\b|interior|cityscape|\bwater\b|underwater|waterfall|\bbed\b|\bcouch\b|\bstairs\b|\bhallway\b/],
-  ["style", /\bstyle\b|\bart\b|parody|monochrome|greyscale|sepia|sketch|lineart|watercolor|painting|\bpixel|chibi|realistic|traditional media|\bretro\b|anime coloring|limited palette|pastel|flat color|\bcomic\b|\bmanga\b|\bborder\b|\bink\b|screentone|8-bit|vaporwave|cyberpunk|steampunk|abstract|\bposter\b|\bcover\b|silhouette|halftone|gradient|colorful|spot color|graphite|\bmarker\b|crayon|pencil|\bmedium\b|cover page|4koma|chromatic aberration|film grain|jpeg artifacts|scan|official art|\bmeme\b|koma\b/],
-];
-
 // ---------------- Laden
 
 // Katalog = eingebettete Liste (jugendfrei) + private Zusatzkarten vom Bild-MCP (cards.local.json, z. B. NSFW).
@@ -53,6 +39,8 @@ let baseCategories = null, baseExclusive = [], localCategories = [], localState 
 
 fetch("cards/catalog.json").then((r) => r.json()).then((c) => {
   baseCategories = c.categories;
+  cards.colors = c.colors || [];
+  cards.patterns = c.patterns || [];
   baseExclusive = c.exclusive || [];
   buildCatalog();
 }).catch((e) => console.warn("Kartenkatalog nicht geladen", e));
@@ -70,17 +58,19 @@ function buildCatalog() {
     if (same) same.groups.push(...groups); else categories.push({ id: k.id, name: k.name || k.id, icon: k.icon || "🃏", groups });
   }
   cards.catalog = { categories };
-  cards.known.clear(); cards.order.clear();
+  cards.known.clear(); cards.order.clear(); cards.colorable.clear();
   categories.forEach((k, i) => {
     cards.order.set(k.id, i);
-    for (const g of k.groups) for (const [t, de] of g.cards) if (!cards.known.has(t)) cards.known.set(t, { de: de || t, cat: k.id, group: g.name, nsfw: g.nsfw });
+    for (const g of k.groups) for (const [t, de] of g.cards) {
+      if (!cards.known.has(t)) cards.known.set(t, { de: de || t, cat: k.id, group: g.name, nsfw: g.nsfw });
+      if (g.color) cards.colorable.add(t);
+    }
   });
   cards.exclusive.clear();
   for (const list of [...baseExclusive, ...localCategories.flatMap((k) => k?.exclusive || [])]) {
     const set = new Set(list);
     for (const t of list) { if (!cards.exclusive.has(t)) cards.exclusive.set(t, []); cards.exclusive.get(t).push(set); }
   }
-  cards.extra = null;
   showImageLeft();
 }
 
@@ -99,7 +89,6 @@ const hasNsfwCards = () => [...cards.known.values()].some((c) => c.nsfw);
 function cardArt(m) {
   if (m.state === "loading") { cards.art.state = "loading"; cards.art.progress = m.progress || 0; cards.art.text = m.text || "Kartenbilder werden geladen …"; showCardNote(); return; }
   cards.art = { state: m.state, base: m.base || cards.art.base, files: m.files || null, credit: m.credit || cards.art.credit, error: m.error || "" };
-  cards.extra = null;
   showImageLeft();
 }
 
@@ -123,20 +112,6 @@ function cardExtras(m) {
 function cardImage(m) {
   cards.images[m.kind]?.set(m.name, { src: m.src, nsfwLevel: m.nsfwLevel || 1 });
   for (const img of document.querySelectorAll(`#cardGrid .card[data-kind="${m.kind}"][data-name="${CSS.escape(m.name)}"] .cardPic`)) fillPic(img, m.kind, m.name);
-}
-
-/** Übrige Tags des Bildpakets je Kategorie (englisch). */
-function extraCards() {
-  if (cards.extra || !cards.art.files || !cards.catalog) return cards.extra || new Map();
-  const map = new Map();
-  for (const tag of Object.keys(cards.art.files)) {
-    if (cards.known.has(tag) || MINOR_TERMS.test(tag)) continue;
-    const cat = (EXTRA_RULES.find(([, re]) => re.test(tag)) || ["things"])[0];
-    if (!map.has(cat)) map.set(cat, []);
-    map.get(cat).push(tag);
-  }
-  for (const list of map.values()) list.sort();
-  return cards.extra = map;
 }
 
 // ---------------- Werkzeug, Rezept, Figuren und Extras des Werkzeugs
@@ -241,6 +216,7 @@ function showCardGrid() {
   if (cards.tab === "figures") { showFigures(g); return; }
   if (cards.tab === "extras") { showExtras(g); return; }
   if (cards.tab === "all") {
+    showPalette(g, cards.catalog.categories.filter(categoryShown));
     for (const k of cards.catalog.categories) {
       if (!categoryShown(k)) continue;
       g.append(el("h3", "cardCatHead", k.icon + " " + k.name));
@@ -251,21 +227,56 @@ function showCardGrid() {
   }
   const k = cards.catalog.categories.find((c) => c.id === cards.tab);
   if (!k) return;
+  showPalette(g, [k]);
   showGroups(g, k);
-  const more = extraCards().get(k.id) || [];
-  if (more.length) {
-    // erst beim Aufklappen bauen – es können tausende sein
-    const d = el("details", "cardMore");
-    d.append(el("summary", "cardGroupHead", `Weitere (${more.length}, noch englisch)`));
-    d.ontoggle = () => {
-      if (!d.open || d.querySelector(".cardList")) return;
-      const list = el("div", "cardList");
-      for (const t of more) list.append(cardEl(t, "", false));
-      d.append(list);
-    };
-    g.append(d);
-  }
   showCredit(g);
+}
+
+/** Farb- und Musterkarten, oben im Raster stehend, sobald darunter Karten liegen, die sie annehmen. */
+function showPalette(g, categories) {
+  if (!categories.some((k) => k.groups.some((x) => x.color && (!x.nsfw || nsfwShown())))) return;
+  const box = el("div", "cardPalette");
+  for (const [kind, title, list] of [["color", "Farbe", cards.colors], ["pattern", "Muster", cards.patterns]]) {
+    if (!list.length) continue;
+    const row = el("div", "modRow"); row.append(el("span", "modTitle", title));
+    for (const [value, de, paint] of list) {
+      const b = el("button", "modCard"); b.dataset.kind = kind; b.dataset.value = value;
+      b.title = `${de} (${value})\nKlick: auf die markierte Karte der Szene · Ziehen: auf eine Karte der Szene`;
+      if (paint) { const dot = el("span", "modDot"); dot.style.background = paint; b.append(dot); }
+      b.append(el("span", "modName", de));
+      b.onclick = () => applyMod(kind, value);
+      b.draggable = true;
+      b.ondragstart = (e) => { e.dataTransfer.setData("text/x-mod", JSON.stringify({ kind, value })); e.dataTransfer.effectAllowed = "copy"; };
+      row.append(b);
+    }
+    box.append(row);
+  }
+  box.append(el("div", "modTarget muted small"));
+  g.append(box);
+  showMark();
+}
+
+/** Die markierte Karte der Szene; null, wenn keine (mehr) markiert ist. */
+function markedItem() {
+  const m = cards.mark;
+  return (m && listOf(m.key)?.find((s) => s.tag === m.tag)) || null;
+}
+
+/** Farbpalette auf den Stand bringen: Ziel nennen, dessen Farbe und Muster hervorheben. */
+function showMark() {
+  const s = markedItem();
+  for (const t of document.querySelectorAll("#cardGrid .modTarget"))
+    t.textContent = s ? `Gilt für: ${labelOf(s.tag)} – nochmal auf dieselbe Farbe entfernt sie` : "Erst eine Kleidungs-, Accessoire- oder Gegenstandskarte wählen, dann Farbe und Muster.";
+  for (const b of document.querySelectorAll("#cardGrid .modCard")) b.classList.toggle("on", s?.[b.dataset.kind] === b.dataset.value);
+}
+
+/** Farbe oder Muster auf eine Karte der Szene legen (ohne Angabe: die markierte); dieselbe noch einmal nimmt sie weg. */
+function applyMod(kind, value, key, tag) {
+  if (tag) cards.mark = { key, tag };
+  const s = markedItem();
+  if (!s) { toast("Erst eine Karte in die Szene legen, die Farbe oder Muster haben kann (z. B. Kleidung).", 3500); return; }
+  if (s[kind] === value) delete s[kind]; else s[kind] = value;
+  sceneChanged();
 }
 
 function showGroups(g, k) {
@@ -299,9 +310,9 @@ function showSearch(g, q) {
     if (c.nsfw && !nsfwShown()) continue;
     if (t.includes(q) || c.de.toLowerCase().includes(q)) hits.push([t, c.de, c.nsfw]);
   }
-  for (const list of extraCards().values()) for (const t of list) if (t.includes(q)) hits.push([t, "", false]);
   const shown = hits.slice(0, 400);
   g.append(el("h4", "cardGroupHead", hits.length ? `${hits.length} Treffer` + (hits.length > shown.length ? ` – die ersten ${shown.length}` : "") : "Keine Karte gefunden. Der Begriff lässt sich trotzdem rechts als eigener Text schreiben."));
+  if (shown.some(([t]) => cards.colorable.has(t))) showPalette(g, cards.catalog.categories);
   const list = el("div", "cardList");
   for (const [t, de, nsfw] of shown) list.append(cardEl(t, de, nsfw));
   g.append(list);
@@ -417,7 +428,7 @@ function showExtras(g) {
 /** Kategorien, deren Karten zu einer Figur gehören (Haare, Gesicht, Körper, Kleidung, Schuhe, Accessoires, Pose, NSFW). */
 const FIGURE_CATS = new Set(["hair", "face", "body", "clothes", "legs", "accessories", "pose", "nsfw"]);
 const CLOTHING_CATS = new Set(["clothes", "legs"]);
-const catOf = (tag) => cards.known.get(tag)?.cat || (EXTRA_RULES.find(([, re]) => re.test(tag)) || ["things"])[0];
+const catOf = (tag) => cards.known.get(tag)?.cat || "things";
 const labelOf = (tag) => cards.known.get(tag)?.de || tag;
 const figureIndex = (name) => cards.scene.figures.findIndex((f) => f.name === name);
 const toggleIn = (list, v) => { const i = list.indexOf(v); if (i >= 0) list.splice(i, 1); else list.push(v); };
@@ -438,7 +449,7 @@ function targetFor(tag) {
 }
 
 /** Karte in einen Bereich legen; Karten derselben Ausschluss-Gruppe (z. B. zweite Haarfarbe) fliegen dort raus. */
-function addTo(key, tag, weight = 1) {
+function addTo(key, tag, weight = 1, mods = {}) {
   const list = listOf(key); if (!list) return;
   if (key !== "negative") {
     for (const set of cards.exclusive.get(tag) || [])
@@ -448,7 +459,12 @@ function addTo(key, tag, weight = 1) {
     const fig = cards.scene.figures.find((f) => "fig:" + f.name === key);
     if (fig && CLOTHING_CATS.has(catOf(tag))) fig.outfit = "none";
   } else for (const k of allKeys()) if (k !== "negative") removeFrom(k, tag);
-  if (!list.some((s) => s.tag === tag)) list.push({ tag, weight, cat: catOf(tag) });
+  let item = list.find((s) => s.tag === tag);
+  if (!item) list.push(item = { tag, weight, cat: catOf(tag) });
+  if (mods.color) item.color = mods.color;
+  if (mods.pattern) item.pattern = mods.pattern;
+  // die zuletzt gewählte färbbare Karte ist das Ziel für Farbe und Muster
+  if (cards.colorable.has(tag) && key !== "negative") cards.mark = { key, tag };
 }
 function removeFrom(key, tag) {
   const list = listOf(key); if (!list) return;
@@ -475,15 +491,19 @@ function toggleFigure(name) {
 
 function sceneChanged() {
   showScene();
+  showMark();
   for (const b of document.querySelectorAll("#cardGrid .card[data-tag]")) cardState(b);
   for (const b of document.querySelectorAll("#cardGrid .card.figure")) b.classList.toggle("on", figureIndex(b.dataset.name) >= 0);
   for (const b of document.querySelectorAll("#cardGrid .card.extra")) b.classList.toggle("on", cards.scene.extras.includes(b.dataset.name));
   for (const b of document.querySelectorAll("#cardGrid .card.styleLora")) b.classList.toggle("on", cards.scene.styles.includes(b.querySelector(".cardName").textContent));
 }
 
+/** Tag samt Muster und Farbe, z. B. „striped red skirt“. */
+const fullTag = (s) => [s.pattern, s.color, s.tag].filter(Boolean).join(" ");
+
 /** Tag für den Prompt: Klammern maskieren, Gewicht ≠ 1 als (tag:1.2). */
 function sceneToken(s) {
-  const t = s.tag.replace(/([()])/g, "\\$1");
+  const t = fullTag(s).replace(/([()])/g, "\\$1");
   return s.weight === 1 ? t : `(${t}:${s.weight.toFixed(1)})`;
 }
 const sorted = (list) => [...list].sort((a, b) => (cards.order.get(a.cat) ?? 99) - (cards.order.get(b.cat) ?? 99));
@@ -530,16 +550,34 @@ function parseToken(t) {
   return { tag, weight };
 }
 
+/** „striped red skirt“ → Karte „skirt“ mit Muster und Farbe. Eigene Karten („red hair“) bleiben, wie sie sind;
+ *  null = keine Karte. */
+function parseCard(t) {
+  const p = parseToken(t);
+  if (cards.known.has(p.tag)) return p;
+  let rest = p.tag;
+  const mods = {};
+  for (let found = true; found;) {
+    found = false;
+    for (const [kind, list] of [["color", cards.colors], ["pattern", cards.patterns]]) {
+      const m = !mods[kind] && list.find(([v]) => rest.startsWith(v + " "));
+      if (m) { mods[kind] = m[0]; rest = rest.slice(m[0].length + 1); found = true; }
+    }
+    if (found && cards.colorable.has(rest)) return { tag: rest, weight: p.weight, ...mods };
+  }
+  return null;
+}
+
 /** Szene aus den Angaben eines fertigen Bildes („Prompt anzeigen“ → „In Bilder übernehmen“). Bekannte Begriffe werden
  *  wieder Karten, der Rest eigener Text bzw. freier Negativ-Prompt. Gibt {own, ownNegative} für die Textfelder zurück. */
 function cardsLoad(meta) {
   cards.scene = { figures: [], general: [], negative: [], styles: [], extras: [] };
   cards.target = null;
+  cards.mark = null;
   const own = [], ownNegative = [];
-  const known = (t) => cards.known.has(t);
   for (const t of splitPrompt(meta.prompt || "")) {
-    const p = parseToken(t);
-    if (known(p.tag)) addTo("general", p.tag, p.weight); else own.push(t);
+    const p = parseCard(t);
+    if (p) addTo("general", p.tag, p.weight, p); else own.push(t);
   }
   const names = String(meta.character || "").split(",").map((s) => s.trim()).filter(Boolean);
   for (const n of names) cards.scene.figures.push({ name: n, outfit: "default", items: [] });
@@ -548,7 +586,7 @@ function cardsLoad(meta) {
     const i = part.indexOf(":"); if (i < 0) continue;
     const key = "fig:" + part.slice(0, i).trim();
     if (!listOf(key)) continue;
-    for (const t of splitPrompt(part.slice(i + 1))) { const p = parseToken(t); if (p.tag) addTo(key, p.tag, p.weight); }
+    for (const t of splitPrompt(part.slice(i + 1))) { const p = parseCard(t) || parseToken(t); if (p.tag) addTo(key, p.tag, p.weight, p); }
   }
   // Outfit nach den Merkmalen setzen (Kleidungskarten stellen es sonst auf „Keins“): ein Wert oder „figur=wert, …“
   const outfit = String(meta.outfit || "").trim();
@@ -560,8 +598,8 @@ function cardsLoad(meta) {
   } else if (outfit) for (const f of cards.scene.figures) f.outfit = outfit;
   if (cards.scene.figures.length) cards.target = cards.scene.figures[0].name;
   for (const t of splitPrompt(meta.negative || "")) {
-    const p = parseToken(t);
-    if (known(p.tag)) addTo("negative", p.tag, p.weight); else ownNegative.push(t);
+    const p = parseCard(t);
+    if (p) addTo("negative", p.tag, p.weight, p); else ownNegative.push(t);
   }
   cards.scene.styles = String(meta.style || "").split("+").map((s) => s.trim()).filter(Boolean);
   cards.scene.extras = String(meta.extras || "").split(",").map((s) => s.trim()).filter(Boolean);
@@ -606,7 +644,32 @@ function chipEl(s, key) {
   const name = el("span", "chipName", key === "negative" ? "⛔ " : (k ? k.icon + " " : ""));
   if (group) name.append(el("span", "chipGroup", group + ": "));
   name.append(labelOf(s.tag));
+  c.title = fullTag(s);
+  const color = cards.colors.find(([v]) => v === s.color), pattern = cards.patterns.find(([v]) => v === s.pattern);
+  if (color || pattern) {
+    const mod = el("span", "chipMod");
+    if (color) { const dot = el("span", "modDot"); dot.style.background = color[2]; mod.append(dot); }
+    mod.append([color?.[1], pattern?.[1]].filter(Boolean).join(", "));
+    name.append(mod);
+  }
   c.append(name);
+  if (cards.colorable.has(s.tag)) {
+    // Farbe und Muster: Klick auf den Namen markiert die Karte, eine Farbkarte lässt sich auch direkt darauf ziehen
+    c.classList.add("colorable");
+    if (cards.mark?.key === key && cards.mark.tag === s.tag) c.classList.add("marked");
+    c.title += "\nKlick: für Farbe und Muster markieren";
+    name.onclick = () => { cards.mark = { key, tag: s.tag }; sceneChanged(); };
+    c.addEventListener("dragover", (e) => { if (e.dataTransfer.types.includes("text/x-mod")) { e.preventDefault(); c.classList.add("dropTarget"); } });
+    c.addEventListener("dragleave", () => c.classList.remove("dropTarget"));
+    c.addEventListener("drop", (e) => {
+      const raw = e.dataTransfer.getData("text/x-mod"); if (!raw) return;
+      e.preventDefault(); e.stopPropagation();
+      const d = JSON.parse(raw);
+      const s2 = listOf(key).find((x) => x.tag === s.tag);
+      if (s2?.[d.kind] === d.value) delete s2[d.kind];   // Ziehen setzt immer, nimmt nie weg
+      applyMod(d.kind, d.value, key, s.tag);
+    });
+  }
   if (key !== "negative") {
     const step = (d) => { s.weight = Math.round(Math.min(1.5, Math.max(0.5, s.weight + d)) * 10) / 10; sceneChanged(); };
     const minus = el("button", "chipStep", "−"); minus.title = "Weniger Gewicht"; minus.onclick = () => step(-0.1);
@@ -618,7 +681,7 @@ function chipEl(s, key) {
   const x = el("button", "chipX", "×"); x.title = "Aus der Szene nehmen"; x.onclick = () => { removeFrom(key, s.tag); sceneChanged(); };
   c.append(x);
   c.draggable = true;
-  c.ondragstart = (e) => { e.dataTransfer.setData("text/x-card", JSON.stringify({ tag: s.tag, from: key, weight: s.weight })); e.dataTransfer.effectAllowed = "move"; };
+  c.ondragstart = (e) => { e.dataTransfer.setData("text/x-card", JSON.stringify({ tag: s.tag, from: key, weight: s.weight, color: s.color, pattern: s.pattern })); e.dataTransfer.effectAllowed = "move"; };
   c.oncontextmenu = (e) => { e.preventDefault(); toggleNegative(s.tag); };
   return c;
 }
@@ -635,7 +698,7 @@ function dropZone(box, key) {
     e.preventDefault(); e.stopPropagation(); box.classList.remove("dropTarget");
     const d = JSON.parse(raw);
     if (d.from && d.from !== key) removeFrom(d.from, d.tag);
-    addTo(key, d.tag, d.weight || 1);
+    addTo(key, d.tag, d.weight || 1, d);
     sceneChanged();
   });
 }
@@ -706,6 +769,7 @@ function showScene() {
 $("#sceneClear").onclick = () => {
   cards.scene = { figures: [], general: [], negative: [], styles: [], extras: [] };
   cards.target = null;
+  cards.mark = null;
   sceneChanged();
   if (["figures", "extras"].includes(cards.tab)) showCardGrid();
 };

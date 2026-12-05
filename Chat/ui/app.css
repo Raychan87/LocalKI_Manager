@@ -207,8 +207,7 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 #cardGrid .error { color: var(--errorText); }
 .cardGroupHead { margin: 12px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
 #cardGrid > .bar .cardGroupHead { margin: 12px 0 6px; }
-details.cardMore > summary { cursor: pointer; }
-.cardList { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.cardList { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; content-visibility: auto; contain-intrinsic-size: auto 400px; }
 .card { display: flex; flex-direction: column; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--R); overflow: hidden; cursor: pointer; text-align: left; color: var(--text); position: relative; }
 .card:hover { border-color: var(--lineHover); }
 .card.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -229,6 +228,22 @@ details.cardMore > summary { cursor: pointer; }
 .cardTag { padding: 1px 7px 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card > :last-child { padding-bottom: 6px; }
 .cardCredit { margin: 14px 0 0; }
+/* Farb- und Musterkarten: bleiben beim Scrollen oben stehen */
+.cardPalette { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line); margin: 0 -12px; padding: 6px 12px; }
+.modRow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 4px; }
+.modTitle { font-size: 12.5px; font-weight: 600; color: var(--muted); min-width: 48px; }
+.modCard { display: inline-flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 1px 6px; font-size: 11.5px; color: var(--text); cursor: pointer; }
+.modCard:hover { border-color: var(--lineHover); }
+.modCard.on { border-color: var(--accent); background: var(--accentSoft); }
+.modDot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; border: 1px solid var(--line); flex: none; }
+:root[data-shape="square"] .modDot { border-radius: 0; }
+.chipMod { display: inline-flex; align-items: center; gap: 4px; margin-left: 5px; color: var(--muted); }
+.chip.colorable .chipName { cursor: pointer; }
+.chip.marked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.chip.dropTarget { border-color: var(--accent); background: var(--accentSoft); }
+/* schmales Raster: Farben nur als Punkt (Name im Tooltip), damit die Palette wenig Platz nimmt */
+.cardPalette { container-type: inline-size; }
+@container (max-width: 560px) { .modCard[data-kind="color"] .modName { display: none; } .modCard[data-kind="color"] { padding: 3px 5px; } }
 #scene { background: var(--surface); border: 1px solid var(--line); border-radius: var(--R); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .sceneHead { display: flex; align-items: center; font-size: 13px; color: var(--muted); }
 #sceneChips { display: flex; flex-direction: column; gap: 6px; }
@@ -260,6 +275,9 @@ details.cardMore > summary { cursor: pointer; }
 /* Bündige Zeilen (wie Google Fotos): Die Breiten setzt layoutGallery() in app.js nach dem Seitenverhältnis --r. */
 #gallery { flex: 1; overflow-y: auto; scrollbar-gutter: stable; padding: 16px; display: flex; flex-wrap: wrap; gap: 8px; align-content: flex-start; align-items: flex-start; }
 #gallery figure { --r: 1; flex: 0 0 auto; width: 200px; min-width: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--R); overflow: hidden; }
+#gallery:focus { outline: none; }
+#gallery figure.selected { outline: 3px solid var(--accent); outline-offset: -1px; background: var(--accentSoft); }
+#gallery figure.selected img { opacity: .75; }
 #gallery img { width: 100%; height: auto; aspect-ratio: var(--r); display: block; cursor: zoom-in; }
 #gallery .imageInfo { margin: -3px 0 0; padding: 0 8px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #gallery figcaption { font-size: 11.5px; color: var(--muted); padding: 5px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
