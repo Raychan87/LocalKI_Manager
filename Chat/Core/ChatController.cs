@@ -528,9 +528,15 @@ internal sealed class ChatController : IDisposable
                 case "fileImage": PostFileImage(m!); break;
                 case "capture": await CaptureAsync(m!); break;
                 case "pcImages": await PostPcImagesAsync(); break;
+                case "cardArt": PostCardArt(); break;
+                case "cardArtDownload": await DownloadCardArtAsync(); break;
+                case "cardCharacters": await PostCardCharactersAsync(); break;
+                case "cardLocal": await PostLocalCardsAsync(); break;
+                case "cardExtras": await PostCardExtrasAsync(); break;
                 case "pcThumb": await PostPcThumbAsync(m!); break;
                 case "pcImageOpen": await OpenPcImageAsync(m!); break;
                 case "pcImageAction": await PcImageActionAsync(m!); break;
+                case "imageInfo": await PostImageInfoAsync(m!); break;
                 case "pasteText": Post(new JsonObject { ["type"] = "pasteText", ["text"] = await host.ReadTextAsync() }); break;
                 case "renameChat":
                 {
@@ -556,7 +562,7 @@ internal sealed class ChatController : IDisposable
                 case "link": OpenInBrowser(m!["url"]!.GetValue<string>()); break;
                 case "imageTool": await RunImageToolAsync(m!); break;
                 case "imageStop": imageRunning?.Cancel(); break;
-                case "deleteFromGallery": DeleteFromGallery(m!["url"]!.GetValue<string>()); break;
+                case "deleteFromGallery": await DeleteFromGalleryAsync(m!["url"]!.GetValue<string>()); break;
             }
         }
         catch (Exception ex)
@@ -902,6 +908,87 @@ internal sealed class ChatController : IDisposable
 
     private static string ImageMime(string path) => FilePreview.MimeType(path) is var m && m.StartsWith("image/") ? m : "image/png";
 
+    // ---------------- Prompt-Karten im Bilder-Reiter: Bildpaket (CardArt) und Figuren des PCs (über den Bild-MCP)
+
+    private bool cardArtLoading;
+
+    /// <summary>Stand des Bildpakets an die Oberfläche: fehlt, lädt oder bereit (mit Tag → Datei).</summary>
+    private void PostCardArt()
+    {
+        JsonObject? files = cardArtLoading ? null : CardArt.Files();
+        Post(new JsonObject
+        {
+            ["type"] = "cardArt", ["state"] = cardArtLoading ? "loading" : files == null ? "missing" : "ready",
+            ["base"] = DataUrlPrefix + "cards/thumb/", ["files"] = files, ["credit"] = CardArt.Credit,
+        });
+    }
+
+    private async Task DownloadCardArtAsync()
+    {
+        if (cardArtLoading) return;
+        cardArtLoading = true;
+        try
+        {
+            await CardArt.DownloadAsync((p, text) => Post(new JsonObject { ["type"] = "cardArt", ["state"] = "loading", ["progress"] = p, ["text"] = text }),
+                                        CancellationToken.None);
+            cardArtLoading = false;
+            PostCardArt();
+        }
+        catch (Exception ex)
+        {
+            cardArtLoading = false;
+            Post(new JsonObject { ["type"] = "cardArt", ["state"] = "missing", ["error"] = "Kartenbilder nicht geladen: " + ex.Message });
+        }
+    }
+
+    /// <summary>Figuren als Karten: erst die Liste, dann die Bilder einzeln (reference.png oder Vorschau von Civitai –
+    /// der erste Abruf kann dauern).</summary>
+    private async Task PostCardCharactersAsync()
+    {
+        JsonArray list;
+        try { list = await mcp.CharactersAsync(CancellationToken.None); }
+        catch (Exception ex) { Post(new JsonObject { ["type"] = "cardCharacters", ["characters"] = new JsonArray(), ["error"] = McpError(ex) }); return; }
+        JsonObject families;
+        try { families = await mcp.RecipeFamiliesAsync(CancellationToken.None); } catch { families = new JsonObject(); }
+        Post(new JsonObject { ["type"] = "cardCharacters", ["characters"] = list.DeepClone(), ["recipeFamilies"] = families });
+        await PostCardImagesAsync("characters", list);
+    }
+
+    /// <summary>Extras (Zusatz-LoRAs) als Karten, Bilder wie bei den Figuren.</summary>
+    private async Task PostCardExtrasAsync()
+    {
+        JsonArray list;
+        try { list = await mcp.ExtrasAsync(CancellationToken.None); }
+        catch (Exception ex) { Post(new JsonObject { ["type"] = "cardExtras", ["extras"] = new JsonArray(), ["error"] = McpError(ex) }); return; }
+        Post(new JsonObject { ["type"] = "cardExtras", ["extras"] = list.DeepClone() });
+        await PostCardImagesAsync("extras", list);
+    }
+
+    private async Task PostCardImagesAsync(string kind, JsonArray list)
+    {
+        foreach (JsonNode? c in list)
+        {
+            if (c?["image"]?.GetValue<bool>() != true || c["name"]?.GetValue<string>() is not string name) continue;
+            try
+            {
+                if (await mcp.CardImageAsync(kind, name, CancellationToken.None) is not { } img) continue;
+                Post(new JsonObject
+                {
+                    ["type"] = "cardImage", ["kind"] = kind, ["name"] = name, ["nsfwLevel"] = img.NsfwLevel,
+                    ["src"] = "data:image/jpeg;base64," + Convert.ToBase64String(img.Data),
+                });
+            }
+            catch { }
+        }
+    }
+
+    /// <summary>Private Zusatzkarten vom Bild-MCP (z. B. NSFW) – stehen bewusst nicht im eingebetteten Katalog.</summary>
+    private async Task PostLocalCardsAsync()
+    {
+        try { Post(new JsonObject { ["type"] = "cardLocal", ["categories"] = await mcp.LocalCardsAsync(CancellationToken.None) }); }
+        catch (Exception ex) { Post(new JsonObject { ["type"] = "cardLocal", ["categories"] = new JsonArray(), ["error"] = McpError(ex) }); }
+    }
+
     private async Task PostPcImagesAsync()
     {
         try { Post(new JsonObject { ["type"] = "pcImages", ["images"] = await mcp.ListImagesAsync(CancellationToken.None) }); }
@@ -958,6 +1045,7 @@ internal sealed class ChatController : IDisposable
             {
                 await mcp.DeleteImageAsync(path, CancellationToken.None);
                 Post(ChatRunner.Notice("In den Papierkorb (auf dem PC): " + name));
+                RemoveFromGallery(new[] { path });
                 await PostPcImagesAsync();
                 return;
             }
@@ -1001,6 +1089,7 @@ internal sealed class ChatController : IDisposable
         if (action == "save" && (folder = await host.PickFolderAsync("Bilder speichern in")) == null) return;
         int done = 0;
         var errors = new List<string>();
+        var deleted = new List<string>();
         foreach (string path in paths)
         {
             string name = path.Split('/')[^1];
@@ -1010,6 +1099,7 @@ internal sealed class ChatController : IDisposable
                 {
                     case "delete":
                         await mcp.DeleteImageAsync(path, CancellationToken.None);
+                        deleted.Add(path);
                         break;
                     case "attach":
                     {
@@ -1040,7 +1130,11 @@ internal sealed class ChatController : IDisposable
             _ => $"{done} Bilder angehängt.",
         };
         Post(ChatRunner.Notice(errors.Count == 0 ? summary : summary + " Fehler: " + string.Join("; ", errors)));
-        if (action == "delete") await PostPcImagesAsync();
+        if (action == "delete")
+        {
+            RemoveFromGallery(deleted);
+            await PostPcImagesAsync();
+        }
     }
 
     /// <summary>Freier Dateiname: „bild.png“, sonst „bild (2).png“, „bild (3).png“ …</summary>
@@ -1491,11 +1585,15 @@ internal sealed class ChatController : IDisposable
             List<ChatImage> images = ChatRunner.SaveImages("images", e);
             var gallery = ReadGallery();
             foreach (ChatImage b in images)
-                gallery.Insert(0, new JsonObject
+            {
+                var entry = new JsonObject
                 {
                     ["url"] = ChatRunner.Url(b.RelativePath), ["original"] = b.Original, ["tool"] = tool,
                     ["prompt"] = args["prompt"]?.ToString(), ["time"] = DateTime.Now.ToString("o"), ["info"] = e.Text,
-                });
+                };
+                AddDimensions(entry);
+                gallery.Insert(0, entry);
+            }
             File.WriteAllText(GalleryFile, gallery.ToJsonString());
             Post(new JsonObject
             {
@@ -1519,16 +1617,104 @@ internal sealed class ChatController : IDisposable
         catch { return new JsonArray(); }
     }
 
-    private void PostGallery() => Post(new JsonObject { ["type"] = "gallery", ["list"] = ReadGallery() });
-
-    private void DeleteFromGallery(string url)
+    private void PostGallery()
     {
         JsonArray g = ReadGallery();
+        // ältere Einträge ohne Bildgröße einmalig ergänzen (die Galerie baut ihre Zeilen nach dem Seitenverhältnis)
+        bool changed = false;
+        foreach (JsonObject entry in g.OfType<JsonObject>())
+            if (entry["w"] == null) changed |= AddDimensions(entry);
+        if (changed) try { File.WriteAllText(GalleryFile, g.ToJsonString()); } catch (IOException) { }
+        Post(new JsonObject { ["type"] = "gallery", ["list"] = g });
+    }
+
+    /// <summary>Breite und Höhe des Bildes (aus der lokalen Kopie) als w/h in den Galerie-Eintrag schreiben.</summary>
+    private static bool AddDimensions(JsonObject entry)
+    {
+        if (entry["url"]?.GetValue<string>() is not string url || LocalPath(url) is not string p) return false;
+        if (ImageDimensions.Read(p) is not { } size || size.Width <= 0 || size.Height <= 0) return false;
+        entry["w"] = size.Width;
+        entry["h"] = size.Height;
+        return true;
+    }
+
+    /// <summary>Bild aus der Galerie löschen – die Kopie im Chat und das Original auf dem PC (samt Zusatzformaten,
+    /// in den Papierkorb über den Bild-MCP).</summary>
+    private async Task DeleteFromGalleryAsync(string url)
+    {
+        JsonArray g = ReadGallery();
+        var originals = new List<string>();
         foreach (JsonNode? e in g.ToList())
-            if (e?["url"]?.GetValue<string>() == url) g.Remove(e);
+            if (e?["url"]?.GetValue<string>() == url)
+            {
+                if (e["original"]?.GetValue<string>() is string o) originals.Add(o);
+                g.Remove(e);
+            }
         Directory.CreateDirectory(ImagesFolder);
         File.WriteAllText(GalleryFile, g.ToJsonString());
         if (LocalPath(url) is string p) try { File.Delete(p); } catch { }
+        PostGallery();
+        foreach (string o in originals)
+        {
+            if (OriginalRel(o) is not string rel) continue;
+            try { await mcp.DeleteImageAsync(rel, CancellationToken.None, siblings: true); }
+            catch (Exception ex) { Post(ChatRunner.Notice("Original auf dem PC nicht gelöscht: " + McpError(ex))); }
+        }
+    }
+
+    /// <summary>Pfad im Bilder-Ordner des PCs aus der Original-Adresse http://&lt;server&gt;:9294/images/&lt;pfad&gt;.</summary>
+    private static string? OriginalRel(string original)
+    {
+        int i = original.IndexOf("/images/", StringComparison.Ordinal);
+        return i < 0 ? null : Uri.UnescapeDataString(original[(i + "/images/".Length)..].Split('?')[0]);
+    }
+
+    /// <summary>„Prompt anzeigen“: Angaben zum Bild (Prompt, Seed, Rezept …) aus dem PNG über den Bild-MCP;
+    /// ohne gespeicherte Angaben die der Galerie.</summary>
+    private async Task PostImageInfoAsync(JsonNode m)
+    {
+        string? original = m["original"]?.GetValue<string>();
+        string? url = m["url"]?.GetValue<string>();
+        string? rel = m["path"]?.GetValue<string>() ?? (original != null ? OriginalRel(original) : null);
+        JsonObject? info = null;
+        string? error = null;
+        if (rel != null)
+        {
+            try { info = await mcp.ImageInfoAsync(rel, CancellationToken.None); }
+            catch (Exception ex) { error = "Bild-MCP nicht erreichbar: " + McpError(ex); }
+        }
+        if (info == null || info["source"]?.GetValue<string>() == "none")
+        {
+            // Rückfall: der Eintrag in der Galerie (Werkzeug, eigener Prompt, Ausgabetext mit Rezept und Seed)
+            JsonObject? entry = ReadGallery().OfType<JsonObject>().FirstOrDefault(e =>
+                (url != null && e["url"]?.GetValue<string>() == url) ||
+                (rel != null && e["original"]?.GetValue<string>() is string o && string.Equals(OriginalRel(o), rel, StringComparison.OrdinalIgnoreCase)));
+            if (entry != null)
+                info = new JsonObject
+                {
+                    ["source"] = "gallery", ["tool"] = entry["tool"]?.DeepClone(), ["prompt"] = entry["prompt"]?.DeepClone(),
+                    ["text"] = entry["info"]?.DeepClone(),
+                };
+        }
+        string name = rel != null ? Path.GetFileName(rel) : "";
+        Post(new JsonObject { ["type"] = "imageInfo", ["info"] = info, ["error"] = error, ["name"] = name });
+    }
+
+    /// <summary>Unter „ComfyUI Bilder“ gelöschte Bilder auch aus der Galerie des Bilder-Reiters nehmen (samt lokaler Kopie).</summary>
+    private void RemoveFromGallery(IReadOnlyCollection<string> deleted)
+    {
+        var rels = new HashSet<string>(deleted, StringComparer.OrdinalIgnoreCase);
+        JsonArray g = ReadGallery();
+        bool changed = false;
+        foreach (JsonNode? e in g.ToList())
+        {
+            if (e?["original"]?.GetValue<string>() is not string o || OriginalRel(o) is not string rel || !rels.Contains(rel)) continue;
+            if (e["url"]?.GetValue<string>() is string url && LocalPath(url) is string p) try { File.Delete(p); } catch (IOException) { }
+            g.Remove(e);
+            changed = true;
+        }
+        if (!changed) return;
+        File.WriteAllText(GalleryFile, g.ToJsonString());
         PostGallery();
     }
 }

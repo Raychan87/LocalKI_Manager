@@ -228,7 +228,7 @@
         0
       ],
       "positive": [
-        "11",
+        "51",
         0
       ],
       "negative": [
@@ -266,6 +266,19 @@
         "48",
         0
       ]
+    }
+  },
+  "51": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "masterpiece, best quality, score_7, safe",
+      "clip": [
+        "45",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Kachel-Prompt (neutral)"
     }
   }
 }

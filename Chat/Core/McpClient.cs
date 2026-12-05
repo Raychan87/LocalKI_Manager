@@ -140,13 +140,87 @@ internal sealed class McpClient : IDisposable
     /// <summary>Vorschaubild (JPEG) eines Bildes.</summary>
     public async Task<byte[]> ThumbAsync(string rel, CancellationToken ct) => await http.GetByteArrayAsync(baseUrl + "/thumbs/" + Escape(rel), ct);
 
+    /// <summary>Figuren für die Karten im Bilder-Reiter (GET /characters): name, display_name, outfits, adult, image.</summary>
+    public async Task<JsonArray> CharactersAsync(CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(15000);
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/characters", cts.Token);
+        string text = await r.Content.ReadAsStringAsync(cts.Token);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) throw new Exception("Der Bild-MCP kennt die Figurenliste noch nicht – bitte im Manager neu starten.");
+        if (!r.IsSuccessStatusCode) throw new Exception($"Bild-MCP: {(int)r.StatusCode} {text.Truncate(200)}");
+        JsonArray? list = (JsonNode.Parse(text) as JsonObject)?["characters"] as JsonArray;
+        return list is null ? new JsonArray() : list.DeepClone().AsArray();
+    }
+
+    /// <summary>Prompt, Seed, Rezept usw. eines fertigen Bildes (aus dem PNG, <c>GET /image-info/&lt;pfad&gt;</c>);
+    /// null, wenn das Bild fehlt oder der Bild-MCP die Adresse noch nicht kennt.</summary>
+    public async Task<JsonObject?> ImageInfoAsync(string rel, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(15000);
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/image-info/" + Escape(rel), cts.Token);
+        if (!r.IsSuccessStatusCode) return null;
+        return JsonNode.Parse(await r.Content.ReadAsStringAsync(cts.Token)) as JsonObject;
+    }
+
+    /// <summary>Rezept → Modellfamilie (für die Figuren- und Extras-Karten: nur passende zeigen); leer bei älterem Bild-MCP.</summary>
+    public async Task<JsonObject> RecipeFamiliesAsync(CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(15000);
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/characters", cts.Token);
+        if (!r.IsSuccessStatusCode) return new JsonObject();
+        return (JsonNode.Parse(await r.Content.ReadAsStringAsync(cts.Token)) as JsonObject)?["recipe_families"]?.DeepClone() as JsonObject ?? new JsonObject();
+    }
+
+    /// <summary>Private Zusatzkarten des Bild-MCP (cards.local.json, z. B. NSFW); leer, wenn es keine gibt oder der Bild-MCP
+    /// die Adresse noch nicht kennt.</summary>
+    public async Task<JsonArray> LocalCardsAsync(CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(15000);
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/cards", cts.Token);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return new JsonArray();
+        string text = await r.Content.ReadAsStringAsync(cts.Token);
+        if (!r.IsSuccessStatusCode) throw new Exception($"Bild-MCP: {(int)r.StatusCode} {text.Truncate(200)}");
+        JsonArray? list = (JsonNode.Parse(text) as JsonObject)?["categories"] as JsonArray;
+        return list is null ? new JsonArray() : list.DeepClone().AsArray();
+    }
+
+    /// <summary>Extras (Zusatz-LoRAs) für die Karten; leer, wenn der Bild-MCP die Adresse noch nicht kennt.</summary>
+    public async Task<JsonArray> ExtrasAsync(CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(15000);
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/extras", cts.Token);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) throw new Exception("Der Bild-MCP kennt die Extras-Liste noch nicht – bitte im Manager neu starten.");
+        string text = await r.Content.ReadAsStringAsync(cts.Token);
+        if (!r.IsSuccessStatusCode) throw new Exception($"Bild-MCP: {(int)r.StatusCode} {text.Truncate(200)}");
+        JsonArray? list = (JsonNode.Parse(text) as JsonObject)?["extras"] as JsonArray;
+        return list is null ? new JsonArray() : list.DeepClone().AsArray();
+    }
+
+    /// <summary>Kartenbild (JPEG) einer Figur (kind "characters") oder eines Extras ("extras"): reference.png bzw.
+    /// Vorschau von Civitai. NsfwLevel wie bei Civitai (1 jugendfrei, 4 freizügig, 8+ explizit); null = kein Bild.</summary>
+    public async Task<(byte[] Data, int NsfwLevel)?> CardImageAsync(string kind, string name, CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(60000);   // erster Abruf lädt ggf. erst von Civitai
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/" + kind + "/" + Uri.EscapeDataString(name) + "/image", cts.Token);
+        if (!r.IsSuccessStatusCode) return null;
+        int level = r.Headers.TryGetValues("X-Nsfw-Level", out var v) && int.TryParse(v.FirstOrDefault(), out int l) ? l : 1;
+        return (await r.Content.ReadAsByteArrayAsync(cts.Token), level);
+    }
+
     /// <summary>Bild in voller Größe.</summary>
     public async Task<byte[]> ImageAsync(string rel, CancellationToken ct) => await http.GetByteArrayAsync(baseUrl + "/images/" + Escape(rel), ct);
 
     /// <summary>Bild auf dem PC in den Papierkorb.</summary>
-    public async Task DeleteImageAsync(string rel, CancellationToken ct)
+    public async Task DeleteImageAsync(string rel, CancellationToken ct, bool siblings = false)
     {
-        using var content = new StringContent(new JsonObject { ["path"] = rel }.ToJsonString(), Encoding.UTF8, "application/json");
+        // siblings: auch die Zusatzformate desselben Bildes (gleicher Name, andere Endung)
+        using var content = new StringContent(new JsonObject { ["path"] = rel, ["siblings"] = siblings }.ToJsonString(), Encoding.UTF8, "application/json");
         using HttpResponseMessage r = await http.PostAsync(baseUrl + "/images/delete", content, ct);
         if (!r.IsSuccessStatusCode)
         {

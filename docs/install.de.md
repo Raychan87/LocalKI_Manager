@@ -43,7 +43,7 @@ Das Repo enthält die eigenen Dateien und die leere Ordnerstruktur (`Tools\`, `D
 | verknüpft die eigenen ComfyUI-Knoten | Junction `Tools\ComfyUI\ComfyUI\custom_nodes\…` → `ComfyUI-MCP\custom_nodes\…` |
 | blendet aus, was fehlt | Modelle ohne installiertes Programm oder ohne Modelldatei bietet llama-swap nicht an (`config.aktiv.yaml`); im Statusfenster steht „ausgeblendet (…)“ |
 
-Später nachinstallieren oder aktualisieren: Statusfenster → **Versionen** → „fehlt → installieren“ bzw. „→ vX (Update)“. ComfyUI bringt den Zusatzknoten `ComfyUI-MooshieTiledDiffusion` mit, den einige Rezepte brauchen.
+Später nachinstallieren oder aktualisieren: Statusfenster → **Versionen** → „fehlt → installieren“ bzw. „→ vX (Update)“. ComfyUI bringt die Zusatzknoten `ComfyUI-MooshieTiledDiffusion` und `ComfyUI_UltimateSDUpscale` mit, die die Rezepte der Stufe „high“ zum Hochskalieren brauchen.
 
 > Laufende Programme (VS Code, Copilot CLI) sehen einen neu gesetzten Key erst nach einem Neustart.
 

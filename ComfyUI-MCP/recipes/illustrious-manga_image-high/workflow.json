@@ -179,78 +179,51 @@
       "crop": "disabled"
     }
   },
-  "43": {
-    "class_type": "VAEEncodeTiled",
+  "47": {
+    "class_type": "UltimateSDUpscaleNoUpscale",
     "inputs": {
-      "pixels": [
+      "upscaled_image": [
         "42",
         0
+      ],
+      "model": [
+        "4",
+        0
+      ],
+      "positive": [
+        "52",
+        0
+      ],
+      "negative": [
+        "52",
+        1
       ],
       "vae": [
         "4",
         2
       ],
-      "tile_size": 768,
-      "overlap": 64,
-      "temporal_size": 64,
-      "temporal_overlap": 8
-    }
-  },
-  "46": {
-    "class_type": "ApplyTiledDiffusion",
-    "inputs": {
-      "model": [
-        "4",
-        0
-      ],
-      "method": "MultiDiffusion",
-      "tile_width": 1024,
-      "tile_height": 1024,
-      "tile_overlap": 128
-    }
-  },
-  "47": {
-    "class_type": "KSampler",
-    "inputs": {
       "seed": 1,
-      "steps": 12,
+      "steps": 20,
       "cfg": 5.5,
       "sampler_name": "euler",
       "scheduler": "normal",
       "denoise": "%STRENGTH:0.3%",
-      "model": [
-        "46",
-        0
-      ],
-      "positive": [
-        "6",
-        0
-      ],
-      "negative": [
-        "7",
-        0
-      ],
-      "latent_image": [
-        "43",
-        0
-      ]
-    }
-  },
-  "48": {
-    "class_type": "VAEDecodeTiled",
-    "inputs": {
-      "samples": [
-        "47",
-        0
-      ],
-      "vae": [
-        "4",
-        2
-      ],
-      "tile_size": 768,
-      "overlap": 64,
-      "temporal_size": 64,
-      "temporal_overlap": 8
+      "mode_type": "Linear",
+      "tile_width": 1024,
+      "tile_height": 1024,
+      "mask_blur": 16,
+      "tile_padding": 64,
+      "seam_fix_mode": "None",
+      "seam_fix_denoise": 1.0,
+      "seam_fix_width": 64,
+      "seam_fix_mask_blur": 8,
+      "seam_fix_padding": 16,
+      "force_uniform_tiles": true,
+      "tiled_decode": false,
+      "batch_size": 1
+    },
+    "_meta": {
+      "title": "Nachschliff in Kacheln (Ultimate SD Upscale)"
     }
   },
   "9": {
@@ -258,9 +231,58 @@
     "inputs": {
       "filename_prefix": "illustrious-manga_image-high",
       "images": [
-        "48",
+        "47",
         0
       ]
+    }
+  },
+  "50": {
+    "class_type": "ControlNetLoader",
+    "inputs": {
+      "control_net_name": "noob-sdxl-controlnet-tile.safetensors"
+    },
+    "_meta": {
+      "title": "Tile-ControlNet (Nachschliff)"
+    }
+  },
+  "51": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "masterpiece, best quality, amazing quality, very aesthetic, absurdres, general, monochrome, manga",
+      "clip": [
+        "5",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Kachel-Prompt (neutral)"
+    }
+  },
+  "52": {
+    "class_type": "ControlNetApplyAdvanced",
+    "inputs": {
+      "positive": [
+        "51",
+        0
+      ],
+      "negative": [
+        "7",
+        0
+      ],
+      "control_net": [
+        "50",
+        0
+      ],
+      "image": [
+        "42",
+        0
+      ],
+      "strength": 0.7,
+      "start_percent": 0.0,
+      "end_percent": 1.0
+    },
+    "_meta": {
+      "title": "Tile-ControlNet anwenden"
     }
   }
 }

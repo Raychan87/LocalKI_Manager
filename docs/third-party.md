@@ -9,8 +9,9 @@ Die Windows-Fassung (`Manager/Windows`, WinForms) bindet keine fremden Bibliothe
 (`Manager/Linux`, Paket `local-ki-manager`) nutzt dieselben Avalonia-Komponenten wie Local KI Translate (siehe dort,
 Abschnitt „Oberfläche der Linux-Fassung“), per NuGet beim Bauen.
 
-Die Programme, die der Manager herunterlädt und startet (llama-swap, llama.cpp, ComfyUI mit PyTorch, ffmpeg, Strata),
-gehören nicht zum Repo und nicht zum Paket: Sie kommen direkt von ihren Anbietern (GitHub-Releases, PyPI bzw. unter Linux
+Die Programme, die der Manager herunterlädt und startet (llama-swap, llama.cpp, ComfyUI mit PyTorch und den
+Zusatzknoten ComfyUI-MooshieTiledDiffusion und ComfyUI_UltimateSDUpscale – beide GPL-3.0 –, ffmpeg, Strata), gehören
+nicht zum Repo und nicht zum Paket: Sie kommen direkt von ihren Anbietern (GitHub-Releases, PyPI bzw. unter Linux
 ffmpeg aus dem Systempaket) und stehen unter deren eigenen Lizenzen.
 
 ## Local KI Chat
@@ -27,6 +28,20 @@ Die HTML-Oberfläche (`Chat/ui`) bringt folgende Bibliotheken mit (in `Chat/ui/l
 | **highlight.js** 11.12.0 mit den Stilen „GitHub Dark“ und „GitHub“ (hell), dazu die Sprachen PowerShell, DOS/CMD und AsciiDoc (`lib/cdn-assets/languages/`, aus dem offiziellen `cdn-release`) | Farben in Codeblöcken, Rückfragen und im Dateibereich | BSD-3-Clause, © Ivan Sagalaev, Josh Goebel und Mitwirkende | https://github.com/highlightjs/highlight.js |
 | **Asciidoctor.js** 3.0.4 (`lib/asciidoctor/`, Browser-Fassung aus dem npm-Paket `@asciidoctor/core`) | AsciiDoc-Dateien im Dateibereich fertig darstellen | MIT, © Dan Allen, Guillaume Grossetie, Anthonny Quérouil und das Asciidoctor-Projekt | https://github.com/asciidoctor/asciidoctor.js |
 | **mermaid** 12.4.0 | Diagramme aus ```` ```mermaid ````-Blöcken | MIT, © Knut Sveidqvist; bündelt weitere Bibliotheken (u. a. d3, ISC-Lizenz) | https://github.com/mermaid-js/mermaid |
+
+### Kartenbilder im Reiter „Bilder“
+
+Die Vorschaubilder der Prompt-Karten gehören nicht zum Repo und nicht zum Programm. Auf Knopfdruck lädt der Chat das
+Bildpaket `card-art-thumbs.zip` (Release `card-art-v14`, 8 176 Bilder, 96 MB) von GitHub nach
+`<Datenordner>\cards\`.
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **Kartenbilder von danbooru_tag_mochi** (Release `card-art-v14`) | Vorschaubilder der Prompt-Karten | **CC BY 4.0** – Nennung: „card art from danbooru_tag_mochi by bosen12“ (https://creativecommons.org/licenses/by/4.0/) | https://github.com/bosen12/danbooru_tag_mochi |
+
+Nur die Bilder werden genutzt. Der Programmcode und die Tag-Listen des Projekts (GPL-3.0) sind nicht übernommen; der
+Kartenkatalog mit den deutschen Namen (`Chat/ui/cards/catalog.json`) ist eine eigene Liste. Die Nennung steht auch in der
+Oberfläche unter den Karten.
 
 ### Windows-Fassung
 

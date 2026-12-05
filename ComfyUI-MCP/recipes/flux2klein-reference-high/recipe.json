@@ -18,6 +18,6 @@
     "figur"
   ],
   "title": "Bild einer Figur nach Referenzbild in 2K-8K",
-  "usage": "neue Szene mit einer Figur aus einem Referenzbild (image = Pfad, oder character mit reference.png); danach Anima-Nachschliff auf 2K-8K (description = Anima-Tags).",
+  "usage": "neue Szene mit einer Figur aus einem Referenzbild (image = Pfad, oder character mit reference.png); danach Anima-Nachschliff auf 2K-8K.",
   "prompt_hint": "Englische Saetze: was die Figur aus dem Referenzbild tun soll und wo, z. B. 'The girl from the reference image sitting in a cozy cafe, drinking tea, anime style.'"
 }

@@ -11,7 +11,11 @@ Zwei Betriebsarten:
       GET  /images/..  fertige Dateien aus dem Bilder-Ordner herunterladen
       GET  /images/    Liste der fertigen Bilder (neueste zuerst; Bilder-Reiter des Chats)
       GET  /thumbs/..  Vorschaubild (JPEG, zwischengespeichert in <Bilder-Ordner>/.thumbs)
-      POST /images/delete  {"path": ...} Bild in den Papierkorb
+      POST /images/delete  {"path": ..., "siblings": true} Bild (mit Zusatzformaten) in den Papierkorb
+      GET  /image-info/<pfad>  Prompt, Seed, Rezept usw. eines fertigen Bildes (Text-Block "lokalki" im PNG)
+      GET  /characters Figuren fuer die Karten im Chat; GET /characters/<name>/image Vorschau aus reference.png
+      GET  /extras     Extras fuer die Karten im Chat; GET /extras/<name>/image Vorschau (von Civitai, zwischengespeichert)
+      GET  /cards      private Zusatzkarten fuer den Chat aus cards.local.json (z. B. NSFW, nie im Repo)
       GET  /health     Lebenszeichen ohne Key (fuer den Local KI Manager)
     Schutz: API-Key aus LLAMA_SWAP_KEY als "Authorization: Bearer <Key>" oder Browser-Anmeldung (Passwort = Key).
     Ohne Key nur auf 127.0.0.1.
@@ -441,9 +445,26 @@ def character_names(value):
     return [t.strip() for t in parts if str(t).strip()]
 
 
+def per_figure(value, pair_sep, value_sep):
+    """Angaben je Figur: 'figur_a=none, figur_b=winter' bzw. 'figur_a: red hair, skirt; figur_b: pants'.
+    Gibt {figurname (klein): wert} zurueck; unbekannte Figuren werden uebersprungen."""
+    out = {}
+    for part in str(value or "").split(pair_sep):
+        name, sep, val = part.partition(value_sep)
+        if not sep or not name.strip():
+            continue
+        try:
+            out[find_character(name.strip())["name"].lower()] = val.strip()
+        except RuntimeError:
+            pass
+    return out
+
+
 def apply_character(wf, r, args):
     """Figur(en) einsetzen: passende LoRA + Ausloesewoerter, sonst Beschreibung. Gibt (tags, info) zurueck.
-    Mehrere Figuren in einem Bild: jede LoRA wird nur einmal geladen (z. B. eine LoRA fuer zwei Figuren)."""
+    Mehrere Figuren in einem Bild: jede LoRA wird nur einmal geladen (z. B. eine LoRA fuer zwei Figuren).
+    outfit gilt fuer alle oder je Figur ('figur_a=none, figur_b=default'); character_details haengt Merkmale je Figur
+    direkt hinter deren Ausloesewoerter ('figur_a: red hair, skirt; figur_b: black hair')."""
     figs = [find_character(n) for n in character_names(args["character"])]
     for f in figs:
         if r.get("nsfw") and not f.get("adult"):
@@ -451,8 +472,10 @@ def apply_character(wf, r, args):
                                "wird in NSFW-Rezepten nicht verwendet.")
     fam = family(r)
     multiple = len(figs) > 1
-    outfit = str(args.get("outfit") or "default").strip().lower()
-    outfit = OUTFIT_ALIAS.get(outfit, outfit)
+    raw_outfit = str(args.get("outfit") or "default").strip()
+    outfit_of = {k: OUTFIT_ALIAS.get(v.lower(), v.lower()) for k, v in per_figure(raw_outfit, ",", "=").items()}
+    outfit_all = "default" if "=" in raw_outfit else OUTFIT_ALIAS.get(raw_outfit.lower(), raw_outfit.lower())
+    details = per_figure(args.get("character_details"), ";", ":")
     tags, infos, loaded = [], [], set()
     if multiple:
         tags.append(f"{len(figs)}girls, multiple girls")
@@ -473,6 +496,7 @@ def apply_character(wf, r, args):
             reason = "LoRA-Datei fehlt noch" if lo else f"keine LoRA fuer Modellfamilie '{fam}'"
             infos.append(f"{f.get('display_name', f['name'])} OHNE LoRA ({reason}), nur ueber Beschreibung - "
                          "Aehnlichkeit begrenzt. Dem Nutzer das sagen.")
+        outfit = outfit_of.get(f["name"].lower(), outfit_all)
         if outfit != "none":
             outfits = f.get("outfits") or {}
             o = outfits.get(outfit)
@@ -495,10 +519,143 @@ def apply_character(wf, r, args):
                     elif t:
                         rest.append(t)
                 part.append(", ".join(rest))
+        if details.get(f["name"].lower()):
+            part.append(details[f["name"].lower()])
         tags.append(", ".join(t for t in part if t))
-    if multiple:
-        infos.append("Mehrere Figuren: Kleidung/Pose pro Figur am besten im Prompt beschreiben")
+    if multiple and not details:
+        infos.append("Mehrere Figuren: Kleidung/Pose pro Figur am besten ueber character_details angeben")
     return ", ".join(t for t in tags if t), "; ".join(infos)
+
+
+CHARACTER_IMAGES = ("reference.png", "reference.jpg", "reference.webp")
+PREVIEW_IMAGES = ("preview.jpg", "preview.png", "preview.webp")
+_preview_failed = {}   # Ordner -> Zeitpunkt des letzten Fehlschlags (nicht bei jedem Aufruf erneut bei Civitai fragen)
+
+
+def card_sources(x):
+    """Civitai-Links (_source) aller LoRAs einer Figur bzw. eines Extras."""
+    return [str(lo.get("_source") or "") for lo in (x.get("loras") or {}).values() if "civitai.com/models/" in str(lo.get("_source") or "")]
+
+
+def _civitai_get(url, timeout=20):
+    headers = {"User-Agent": "comfy-mcp"}
+    if os.environ.get("CIVITAI_TOKEN"):
+        headers["Authorization"] = "Bearer " + os.environ["CIVITAI_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout) as resp:
+        return resp.read(), resp.headers.get("Content-Type", "")
+
+
+NSFW_LEVELS = {"none": 1, "soft": 2, "mature": 4, "x": 8}
+
+
+def civitai_preview(folder, sources):
+    """Vorschaubild aus dem Ordner (preview.*) oder einmalig von Civitai holen: das zahmste Bild der verlinkten
+    Modellversion. Gibt (Pfad, nsfwLevel) zurueck oder (None, 0). nsfwLevel wie bei Civitai: 1 jugendfrei, 2 leicht,
+    4 freizuegig, 8+ explizit. Gespeichert als preview.<endung> + preview.json (bleibt privat wie die Figur)."""
+    meta_path = os.path.join(folder, "preview.json")
+    for n in PREVIEW_IMAGES:
+        p = os.path.join(folder, n)
+        if os.path.isfile(p):
+            meta = _load_json(meta_path, {}) if os.path.isfile(meta_path) else {}
+            return p, int((meta or {}).get("nsfwLevel") or 1)
+    if not sources or time.time() - _preview_failed.get(folder, 0) < 3600:
+        return None, 0
+    for src in sources:
+        m = re.search(r"civitai\.com/models/(\d+)", src)
+        v = re.search(r"modelVersionId=(\d+)", src)
+        if not m:
+            continue
+        try:
+            if v:
+                data = json.loads(_civitai_get(f"https://civitai.com/api/v1/model-versions/{v.group(1)}")[0])
+                images = data.get("images") or []
+            else:
+                data = json.loads(_civitai_get(f"https://civitai.com/api/v1/models/{m.group(1)}")[0])
+                images = ((data.get("modelVersions") or [{}])[0] or {}).get("images") or []
+
+            def level(i):
+                lv = i.get("nsfwLevel")
+                if isinstance(lv, int):
+                    return lv
+                return NSFW_LEVELS.get(str(i.get("nsfw") or lv or "none").lower(), 1)
+            images = [i for i in images if i.get("url") and i.get("type", "image") == "image"]
+            if not images:
+                continue
+            pick = min(images, key=level)
+            # kleine Fassung statt Original (Civitai liefert per /width=450/ verkleinert)
+            body, ctype = _civitai_get(re.sub(r"/original=true/", "/width=450/", pick["url"]), timeout=30)
+            ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
+            path = os.path.join(folder, "preview" + ext)
+            with open(path, "wb") as fh:
+                fh.write(body)
+            with open(meta_path, "w", encoding="utf-8") as fh:
+                json.dump({"nsfwLevel": level(pick), "source": src, "image": pick["url"]}, fh, indent=1)
+            return path, level(pick)
+        except Exception as e:  # Netz, Civitai, kaputte Antwort: spaeter noch einmal
+            log(f"Civitai-Vorschau fuer {os.path.basename(folder)} nicht geladen: {e}")
+    _preview_failed[folder] = time.time()
+    return None, 0
+
+
+def character_image(name):
+    """Bild einer Figur: reference.png im Figurenordner, sonst Vorschau von Civitai. Gibt (Pfad, nsfwLevel) oder (None, 0)."""
+    f = load_characters().get(str(name).strip().lower())
+    if not f:
+        return None, 0
+    for n in CHARACTER_IMAGES:
+        p = os.path.join(f["_folder"], n)
+        if os.path.isfile(p):
+            return p, 1
+    return civitai_preview(f["_folder"], card_sources(f))
+
+
+def extra_image(name):
+    """Vorschau eines Extras (von Civitai, zwischengespeichert im Extra-Ordner). Gibt (Pfad, nsfwLevel) oder (None, 0)."""
+    x = load_extras().get(str(name).strip().lower())
+    if not x:
+        return None, 0
+    return civitai_preview(x["_folder"], card_sources(x))
+
+
+def has_card_image(x, own=()):
+    return (any(os.path.isfile(os.path.join(x["_folder"], n)) for n in own + PREVIEW_IMAGES)
+            or bool(card_sources(x)))
+
+
+def local_cards():
+    """Private Zusatzkarten (cards.local.json): Kategorien im Format von Chat/ui/cards/catalog.json. NSFW-Karten
+    stehen nur hier - so kommen sie weder ins Repo noch in die veroeffentlichte exe des Chats."""
+    try:
+        data = _load_json(os.path.join(HERE, "cards.local.json"), {}) or {}
+    except RuntimeError as e:   # kaputtes JSON: Chat zeigt dann nur die Karten aus dem Repo
+        print(e, file=sys.stderr)
+        return []
+    cats = data.get("categories") if isinstance(data, dict) else None
+    return cats if isinstance(cats, list) else []
+
+
+def character_cards():
+    """Figuren fuer die Karten im Bilder-Reiter des Chats: Name, Anzeigename, Outfits, NSFW-tauglich, Bild vorhanden."""
+    cards = []
+    for f in load_characters().values():
+        cards.append({"name": f["name"], "display_name": f.get("display_name") or f["name"],
+                      "outfits": [o for o in (f.get("outfits") or {}) if o != "default"],
+                      "adult": bool(f.get("adult")), "families": lora_families(f),
+                      "image": has_card_image(f, CHARACTER_IMAGES)})
+    return cards
+
+
+def extra_cards():
+    """Extras (Zusatz-LoRAs) fuer die Karten im Bilder-Reiter des Chats: Name, Anzeigename, Art, Beschreibung, Bild."""
+    return [{"name": x["name"], "display_name": x.get("display_name") or x["name"],
+             "kind": EXTRA_KINDS.get(x.get("kind", ""), x.get("kind", "")), "description": x.get("description", ""),
+             "families": lora_families(x), "tags_only": bool(x.get("tags")) and not x.get("loras"),
+             "image": has_card_image(x)} for x in load_extras().values()]
+
+
+def lora_families(x):
+    """Modellfamilien, fuer die eine Figur bzw. ein Extra eine vorhandene LoRA-Datei hat."""
+    return sorted(fam for fam, lo in (x.get("loras") or {}).items() if lo.get("file") and lora_exists(lo["file"]))
 
 
 def list_characters(args):
@@ -818,6 +975,7 @@ MODEL_DIRS = {"UNETLoader": ("unet_name", ("diffusion_models", "unet")),
               "LoraLoader": ("lora_name", ("loras",)),
               "LoadBackgroundRemovalModel": ("bg_removal_name", ("background_removal",))}
 CUSTOM_NODES = {"ApplyTiledDiffusion": "ComfyUI-MooshieTiledDiffusion",
+                "UltimateSDUpscaleNoUpscale": "ComfyUI_UltimateSDUpscale",
                 "PaintByNumbers": "comfyui-paint-by-numbers", "MalenNachZahlen": "comfyui-paint-by-numbers"}
 
 
@@ -1063,7 +1221,9 @@ def _styles(r, style_text):
 NSFW_BLOCK = re.compile(
     r"\b(child|children|kid|kids|"
     r"toddler|baby|infant|preteen|"
-    r"young\s*boy|kinder|"
+    r"loli|lolis|lolicon|shota|shotas|shotacon|"
+    r"teen|teens|teenage|teenager|underage|aged\s*down|"
+    r"young\s*boy|young\s*girl|little\s*girl|little\s*boy|elementary\s*school|kindergarten|kinder|"
     r"minderjaehrig|minderjährig)\b",
     re.I)
 
@@ -1074,6 +1234,16 @@ def nsfw_guard(text):
     if m:
         raise RuntimeError(f"NSFW-Anfrage abgelehnt: '{m.group(0)}' deutet auf eine minderjaehrige Person hin. "
                            "NSFW-Rezepte zeigen nur Erwachsene.")
+
+
+def _hue(rgb):
+    """Farbton in Grad (0-360) fuer ein Feld aus RGB-Werten (letzte Achse = Kanal)."""
+    import numpy as np
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    mx, mn = rgb.max(-1), rgb.min(-1)
+    d = np.maximum(mx - mn, 1e-6)
+    h = np.where(mx == r, ((g - b) / d) % 6, np.where(mx == g, (b - r) / d + 2, (r - g) / d + 4))
+    return h * 60.0
 
 
 def _chroma_cutout(im):
@@ -1092,16 +1262,30 @@ def _chroma_cutout(im):
     spread = float(np.percentile(np.sqrt(((sample - bg) ** 2).sum(-1)), 95))   # Verlauf/Rauschen im Hintergrund
     ch = int(np.argmax(bg))
     others = [c for c in range(3) if c != ch]
-    vivid = bg[ch] - bg[others].max() > 40
-    if vivid:
-        # kraeftige Farbe kommt in der Figur nicht vor -> ueberall entfernen, weich am Rand
+    bg_dom = float(bg[ch] - bg[others].max())
+    if bg_dom > 20:
+        # farbiger Hintergrund - auch stumpfes Graugruen, das Modelle oft statt Gruen malen. Die Farbe kommt in der
+        # Figur nicht vor (Gruen nur ohne "green" im Prompt). Entscheidend ist der Farbton und der Vorrang des
+        # Farbkanals im Verhaeltnis zur Helligkeit, nicht die Helligkeit: so verschwinden auch abgedunkelte Reste
+        # zwischen Haarstraehnen. Der Farbton-Abstand schuetzt aehnliche Farben der Figur (z. B. Lila bei Blau).
+        mx = rgb.max(-1)
         dominance = rgb[..., ch] - rgb[..., others].max(-1)
-        coverage = np.clip((dist - max(30.0, spread + 6)) / 65, 0, 1)
-        new = np.where((dominance > 25) & (dist < 110), np.minimum(alpha, coverage * 255), alpha)
-        edge = Image.fromarray(((new < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(5))
-        edge = np.asarray(edge) > 0
+        rel = dominance / np.maximum(mx, 1.0)
+        rel_bg = bg_dom / max(float(bg.max()), 1.0)
+        hue_gap = np.abs((_hue(rgb) - _hue(bg[None, None, :])[0, 0] + 180.0) % 360.0 - 180.0)
+        near_hue = np.clip((35.0 - hue_gap) / 15.0, 0, 1)
+        key = np.clip((rel / rel_bg - 0.55) / 0.35, 0, 1) * near_hue
+        key = np.where(dominance > 10, key, 0)
+        new = np.minimum(alpha, (1 - key) * 255)
         limit = rgb[..., others].max(-1)
-        rgb[..., ch] = np.where(edge & (rgb[..., ch] > limit), limit, rgb[..., ch])   # Farbsaum weg
+        # Farbstich weg: Pixel im Farbton des Hintergrunds ueberall, alle Farben in einem Streifen am Rand
+        try:
+            from scipy import ndimage
+            band = ndimage.distance_transform_edt(new >= 250) <= max(8, max(new.shape) // 80)
+        except ImportError:
+            band = np.asarray(Image.fromarray(((new < 250) * 255).astype(np.uint8)).filter(ImageFilter.MaxFilter(9))) > 0
+        spill = (band | (near_hue > 0)) & (rgb[..., ch] > limit)
+        rgb[..., ch] = np.where(spill, limit, rgb[..., ch])
     else:
         # gedeckte Farbe: nur zusammenhaengende Flaechen nahe der Hintergrundfarbe, die an "aussen" grenzen
         new = alpha.copy()
@@ -1124,6 +1308,44 @@ def _chroma_cutout(im):
     return Image.fromarray(np.dstack([rgb, new]).clip(0, 255).astype(np.uint8), "RGBA")
 
 
+BORDER_ALIAS = {"none": "none", "kein": "none", "keiner": "none", "ohne": "none", "white": "white", "weiss": "white",
+                "weiß": "white", "black": "black", "schwarz": "black"}
+BORDER_COLORS = {"white": (255, 255, 255), "black": (0, 0, 0)}
+
+
+def _png_text(im):
+    """Text-Bloecke eines PNG (ComfyUI: prompt/workflow, Bild-MCP: lokalki) zum Weiterschreiben beim Speichern."""
+    from PIL import PngImagePlugin
+    info = PngImagePlugin.PngInfo()
+    for k, v in (getattr(im, "text", None) or {}).items():
+        info.add_text(k, v)
+    return info
+
+
+def _sticker_border(im, color):
+    """Gleichmaessig breite Kontur hinter der freigestellten Figur (2,5 % der laengeren Figurseite, Kante geglaettet).
+    Das Bild waechst dafuer um die Randbreite."""
+    import numpy as np
+    from PIL import Image
+    from scipy import ndimage
+    bbox = im.getchannel("A").getbbox()
+    if not bbox:
+        return im
+    width = max(4, round(0.025 * max(bbox[2] - bbox[0], bbox[3] - bbox[1])))
+    pad = width + 2
+    alpha = np.pad(np.asarray(im.getchannel("A")), pad)
+    dist = ndimage.distance_transform_edt(alpha < 128)
+    ring = np.clip(width + 0.5 - dist, 0, 1)
+    layer = np.zeros(alpha.shape + (4,), np.uint8)
+    layer[..., :3] = color
+    layer[..., 3] = (ring * 255).astype(np.uint8)
+    out = Image.fromarray(layer, "RGBA")
+    figure = Image.new("RGBA", out.size, (0, 0, 0, 0))
+    figure.paste(im, (pad, pad))
+    out.alpha_composite(figure)
+    return out
+
+
 def post_process(r, args, pngs):
     """Sticker/Icons: zusaetzliche Formate (WebP 512, ICO). output = z. B. 'png,webp,ico'."""
     kind = r.get("post_processing")
@@ -1134,13 +1356,18 @@ def post_process(r, args, pngs):
     from PIL import Image
     wanted = [x.strip().lower() for x in str(args.get("output") or r.get("default_output", "png,webp")).split(",")]
     new = []
+    border = BORDER_ALIAS.get(str(args.get("border") or "none").strip().lower(), "none") if kind == "sticker" else "none"
     for p in pngs:
-        im = Image.open(p).convert("RGBA")
+        src = Image.open(p)
+        meta = _png_text(src)   # Prompt/Seed (lokalki) und Workflow von ComfyUI bleiben im PNG
+        im = src.convert("RGBA")
         if r.get("cutout") == "chroma":
             im = _chroma_cutout(im)
+        if border != "none":
+            im = _sticker_border(im, BORDER_COLORS[border])
         bbox = im.getchannel("A").getbbox()
-        if r.get("cutout") == "chroma":
-            (im.crop(bbox) if bbox else im).save(p)   # auch das PNG ohne Hintergrundreste
+        if r.get("cutout") == "chroma" or border != "none":
+            (im.crop(bbox) if bbox else im).save(p, pnginfo=meta)   # auch das PNG ohne Hintergrundreste
         if bbox:
             im = im.crop(bbox)
         base = os.path.splitext(p)[0]
@@ -1215,6 +1442,43 @@ def build_animation(r, args, pngs):
     return list(result.values())
 
 
+# Eingaben, die im PNG (Text-Block "lokalki") landen - zum Nachlesen und Uebernehmen im Chat
+META_KEYS = ("prompt", "negative", "style", "format", "width", "height", "target_size", "cm", "crop", "border",
+             "strength", "character", "outfit", "character_details", "extras", "output", "variants")
+
+# Bildausschnitt-Tags im Prompt -> Parameter crop (Sticker-Rezepte setzen den Ausschnitt selbst)
+FRAMING_TAGS = {"full body": "full_body", "upper body": "upper_body", "cowboy shot": "upper_body",
+                "portrait": "shoulders", "head and shoulders": "shoulders", "close-up": "head", "face focus": "head"}
+
+
+def _sticker_prompt(r, prompt, args):
+    """Sticker/Icons: Hintergrund und Ausschnitt bestimmt das Rezept. Widersprechende Tags im Prompt (z. B. aus den
+    Prompt-Karten 'transparent background', 'portrait') wuerden die Freistellung bzw. den Ausschnitt stoeren:
+    Hintergrund-Tags fallen weg, ein Ausschnitt-Tag wird zum Parameter crop (sofern crop nicht gesetzt ist)."""
+    cutout = r.get("cutout") or r.get("post_processing") in ("sticker", "icon")
+    if not prompt or not (cutout or r.get("crop")) or r.get("prompt_type") == "text":
+        return prompt
+    parts, dropped, framing = [], [], None
+    for p in [x.strip() for x in prompt.split(",")]:
+        bare = re.sub(r"^\(+|(:[0-9.]+)?\)+$", "", p).strip().lower()   # Gewichtung (tag:1.2) ignorieren
+        if cutout and "background" in bare and len(bare.split()) <= 4:
+            dropped.append(bare)
+            continue
+        if r.get("crop") and bare in FRAMING_TAGS:
+            framing = framing or FRAMING_TAGS[bare]
+            dropped.append(bare)
+            continue
+        if p:
+            parts.append(p)
+    if framing and not args.get("crop"):
+        args["crop"] = framing
+    if dropped:
+        args["_hints"] = args.get("_hints", []) + [
+            "aus dem Prompt genommen (Hintergrund/Ausschnitt bestimmt das Sticker-Rezept): " + ", ".join(dropped)
+            + (f"; Ausschnitt = {args['crop']}" if framing and args.get("crop") == framing else "")]
+    return ", ".join(parts)
+
+
 def run_recipe(area, args):
     recipes = load_recipes()
     hint = {}
@@ -1229,7 +1493,7 @@ def run_recipe(area, args):
         raise RuntimeError("NSFW-Rezepte nehmen kein Eingabebild an.")
     prompt = (args.get("prompt") or "").strip()
     if r.get("nsfw"):
-        nsfw_guard(prompt + " " + str(args.get("style") or ""))
+        nsfw_guard(prompt + " " + str(args.get("style") or "") + " " + str(args.get("character_details") or ""))
     if args.get("cm") and not args.get("target_size"):  # Druckgroesse in cm bei 300 dpi
         args["target_size"] = int(round(float(args["cm"]) / 2.54 * 300))
     if r.get("input_image") and not args.get("image") and args.get("character"):
@@ -1244,6 +1508,7 @@ def run_recipe(area, args):
     if r.get("input_image") and not args.get("image"):
         raise RuntimeError(f"Rezept {r['name']} braucht ein Eingabebild (Parameter image = Pfad oder upload:<name>).")
 
+    prompt = _sticker_prompt(r, prompt, args)
     fname = _wf_file(r, args)
     wf = load_wf(r, fname)
     crop = None
@@ -1297,6 +1562,11 @@ def run_recipe(area, args):
         color = "blue" if re.search(r"\bgreen\b|gruen|grün", full_prompt, re.I) else "green"
         args["_background_value"] = BACKGROUNDS[color][1 if r.get("prompt_type") == "text" else 0]
     fill_workflow(wf, full_prompt, negative, seed, args, vals, required)
+    # Eingaben fuers PNG (Text-Block "lokalki"): Rechtsklick "Prompt anzeigen" im Chat, auch fuer alte Bilder lesbar
+    areas = load_areas()
+    args["_meta"] = {"version": 1, "tool": (areas.get(area) or {}).get("tool", "image_" + str(area)), "recipe": r["name"],
+                     "seed": seed, "full_prompt": full_prompt, "full_negative": negative,
+                     **{k: args[k] for k in META_KEYS if args.get(k) not in (None, "")}}
 
     models = sorted({n["inputs"].get(MODEL_DIRS[n["class_type"]][0]) for n in wf.values()
                      if n.get("class_type") in ("UNETLoader", "CheckpointLoaderSimple", "ControlNetLoader", "UpscaleModelLoader")})
@@ -1319,7 +1589,8 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
                        char_info, size_info, seed):
     log(f"sende Auftrag (Rezept {r['name']}, {fname}) ... ComfyUI wird ggf. erst gestartet")
     # ohne client_id: ComfyUI meldet den Fortschritt dann an alle (z. B. an das Tray-Programm)
-    res = http("POST", "/prompt", {"prompt": wf}, timeout=timeout)
+    res = http("POST", "/prompt", {"prompt": wf, "extra_data": {"extra_pnginfo": {"lokalki": args.get("_meta") or {}}}},
+               timeout=timeout)
     if res.get("node_errors"):
         raise RuntimeError("Workflow-Fehler: " + json.dumps(res["node_errors"])[:800])
     pid = res.get("prompt_id")
@@ -1343,7 +1614,7 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
 
     out_dir = args.get("save_to") or OUTPUT_DIR
     os.makedirs(out_dir, exist_ok=True)
-    saved, content, infos = [], [], []
+    saved, images, infos = [], [], []
     for out in entry.get("outputs", {}).values():
         infos += [t for t in out.get("pbn_info", []) if isinstance(t, str)]
         files = out.get("pbn_files", []) + [i for i in out.get("images", []) if i.get("type") in (None, "output")]
@@ -1360,12 +1631,16 @@ def _run_recipe_send(r, args, wf, fname, timeout, started, stat, models, lora_li
                 fh.write(data)
             saved.append(target)
             if f in out.get("images", []):
-                content.append({"type": "image", "mimeType": "image/png",
-                                "data": base64.b64encode(_chat_image(data)).decode("ascii")})
+                images.append(target)
     if not saved:
         raise RuntimeError("Fertig, aber ComfyUI hat kein Bild ausgegeben (fehlt ein SaveImage-Knoten?).")
 
     extra = post_process(r, args, [p for p in saved if p.lower().endswith(".png")])
+    content = []
+    for target in images:   # erst nach der Nachbearbeitung lesen: der Chat bekommt das freigestellte Bild
+        with open(target, "rb") as fh:
+            content.append({"type": "image", "mimeType": "image/png",
+                            "data": base64.b64encode(_chat_image(fh.read())).decode("ascii")})
     if r.get("post_processing") == "animation":
         saved = extra
         content = content[:1]
@@ -1506,6 +1781,9 @@ OPT_PROPS = {
              "description": "Bildausschnitt: full_body (Standard), upper_body (ab Taille), shoulders "
                             "(Kopf und Schultern, z. B. Emoji-Sticker/Profilbild), head (nur Gesicht). Den Ausschnitt "
                             "hier setzen und im Prompt nicht widersprechen."},
+    "border": {"type": "string", "enum": ["none", "white", "black"],
+               "description": "Sticker: Kontur um die freigestellte Figur - none (Standard, sauber transparent), "
+                              "white (weisser Rand wie bei gestanzten Aufklebern), black"},
     "cm": {"type": "number", "description": "Druckgroesse der langen Seite in cm (300 dpi), z. B. 8"},
     "variants": {"type": "string", "description": "Sticker-Set: Gefuehle/Posen kommagetrennt, z. B. 'happy, sad, "
                                                    "angry, thumbs up' (je Variante ein Sticker, max. 16)"},
@@ -1556,6 +1834,8 @@ def build_tools():
                 props["variants"] = OPT_PROPS["variants"]
             if r.get("crop"):
                 props["crop"] = OPT_PROPS["crop"]
+            if r.get("post_processing") == "sticker":
+                props["border"] = OPT_PROPS["border"]
             if "%STRENGTH" in text:
                 props["strength"] = OPT_PROPS["strength"]
             if "%DESCRIPTION%" in text:
@@ -1577,7 +1857,9 @@ def build_tools():
                                   "mehrere in einem Bild mit Komma (z. B. 'figur_a, figur_b'): "
                                   + ", ".join(f"{f['name']} = {f.get('display_name', '')}" for f in figs)}
             props["outfit"] = {"type": "string", "description": "Outfit der Figur (Standard 'default', 'none' = "
-                               "Kleidung frei im Prompt)"}
+                               "Kleidung frei im Prompt); bei mehreren Figuren auch je Figur: 'figur_a=none, figur_b=default'"}
+            props["character_details"] = {"type": "string", "description": "Merkmale je Figur (Kleidung, Haare, Pose ...), "
+                                          "kommen direkt hinter ihre Ausloesewoerter: 'figur_a: red hair, skirt; figur_b: black hair'"}
             lines.append("Figuren (Parameter character, Ausloesewoerter werden automatisch gesetzt): "
                          + ", ".join(f["name"] for f in figs))
         fams = {family(r) for r in ready}
@@ -1776,6 +2058,96 @@ def image_path(rel):
     return p if inside and os.path.isfile(p) else None
 
 
+def image_info(rel):
+    """Eingaben eines fertigen Bildes aus dem PNG: Text-Block "lokalki" (Bild-MCP ab 05.12.2026); fuer aeltere Bilder
+    aus dem Workflow, den ComfyUI mitschreibt (Text-Block "prompt": Seed, Texte, Rezept aus dem Dateinamen).
+    Zusatzformate (.webp, .ico ...) lesen das PNG gleichen Namens."""
+    p = image_path(rel)
+    if p and not p.lower().endswith(".png"):
+        p = image_path(os.path.splitext(rel)[0] + ".png") or image_path(re.sub(r"_emoji$", "", os.path.splitext(rel)[0]) + ".png")
+    if not p or not p.lower().endswith(".png"):
+        return None
+    from PIL import Image
+    with Image.open(p) as im:
+        text = dict(getattr(im, "text", None) or {})
+        size = im.size
+    copy = os.path.join(COMFY_DIR, "output", os.path.basename(p))
+    if not text and os.path.isfile(copy):   # aeltere Sticker verloren die Daten beim Freistellen; ComfyUI hat noch eine Kopie
+        with Image.open(copy) as im:
+            text = dict(getattr(im, "text", None) or {})
+    # Bildgroesse eigens benannt: width/height in den Angaben sind die angefragte Groesse
+    info = {"file": os.path.basename(p), "image_width": size[0], "image_height": size[1]}
+    try:
+        meta = json.loads(text.get("lokalki") or "null")
+    except ValueError:
+        meta = None
+    if isinstance(meta, dict) and meta:
+        info.update(meta)
+        info["source"] = "lokalki"
+        return info
+    try:
+        wf = json.loads(text.get("prompt") or "null")
+    except ValueError:
+        wf = None
+    if not isinstance(wf, dict):
+        info["source"] = "none"
+        return info
+    info["source"] = "comfyui"
+    nodes = {k: n for k, n in wf.items() if isinstance(n, dict)}
+    sampler = next((n for n in nodes.values() if n.get("class_type") in ("KSampler", "KSamplerAdvanced")
+                    and isinstance(n.get("inputs", {}).get("positive"), list)), None)
+    for n in nodes.values():
+        for k in ("seed", "noise_seed"):
+            if isinstance(n.get("inputs", {}).get(k), int):
+                info.setdefault("seed", n["inputs"][k])
+
+    def text_of(ref):
+        node = nodes.get(str(ref[0])) if isinstance(ref, list) else None
+        while node and node.get("class_type") != "CLIPTextEncode":   # z. B. ControlNet dazwischen
+            ref = node.get("inputs", {}).get("positive") or node.get("inputs", {}).get("conditioning")
+            node = nodes.get(str(ref[0])) if isinstance(ref, list) else None
+        return node["inputs"].get("text") if node else None
+    if sampler:
+        info["full_prompt"] = text_of(sampler["inputs"].get("positive"))
+        info["full_negative"] = text_of(sampler["inputs"].get("negative"))
+    save = next((n for n in nodes.values() if n.get("class_type") == "SaveImage"), None)
+    prefix = (save or {}).get("inputs", {}).get("filename_prefix")
+    recipes = load_recipes()
+    if isinstance(prefix, str) and prefix in recipes:
+        info["recipe"] = prefix
+        # eigener Prompt geschaetzt: der gesendete ohne die festen Tags des Rezepts (und ohne Ausschnitt/Hintergrund)
+        fixed = _recipe_fixed_tokens(recipes[prefix])
+        for k, out in (("full_prompt", "prompt"), ("full_negative", "negative")):
+            if isinstance(info.get(k), str):
+                own = [t for t in _tokens(info[k]) if t.lower() not in fixed[out]]
+                info[out] = ", ".join(own)
+    return {k: v for k, v in info.items() if v not in (None, "")}
+
+
+def _tokens(text):
+    return [t.strip() for t in text.split(",") if t.strip()]
+
+
+def _recipe_fixed_tokens(r):
+    """Feste Tags aus den Workflows eines Rezepts: Texte mit %PROMPT% bzw. %NEGATIVE% ohne die Platzhalter."""
+    fixed = {"prompt": set(), "negative": set()}
+    files = {r.get("workflow", "workflow.json"), *[t for t in (r.get("workflow_when") or {}).values() if not t.startswith("!")]}
+    for fname in files:
+        wf = _load_json(os.path.join(r["_folder"], fname)) or {}
+        for node in wf.values():
+            for val in (node.get("inputs", {}) if isinstance(node, dict) else {}).values():
+                if not isinstance(val, str):
+                    continue
+                for ph, out in (("%PROMPT%", "prompt"), ("%NEGATIVE%", "negative")):
+                    if ph in val:
+                        fixed[out].update(t.lower() for t in _tokens(val) if "%" not in t)
+    for tags, _ in CROPS.values():
+        fixed["prompt"].update(t.lower() for t in _tokens(tags))
+    for tag, _ in BACKGROUNDS.values():
+        fixed["prompt"].add(tag)
+    return fixed
+
+
 def list_images(limit=3000):
     """Fertige Bilder im Bilder-Ordner, neueste zuerst (ohne versteckte Ordner wie .thumbs)."""
     root = os.path.abspath(OUTPUT_DIR)
@@ -1818,6 +2190,9 @@ def image_thumb(p, size=320):
         im.save(cache, "JPEG", quality=82)
     with open(cache, "rb") as f:
         return f.read()
+
+
+SIBLING_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".webm", ".mp4")
 
 
 def move_to_trash(p):
@@ -1887,6 +2262,15 @@ def http_service(host, port):
         def _json(self, code, obj, extra=None):
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), extra=extra)
 
+        def _card_image(self, p, level):
+            """Kartenbild als JPEG (320 px); X-Nsfw-Level wie bei Civitai (1 jugendfrei … 8+ explizit)."""
+            if not p:
+                return self._json(404, {"error": "Kein Bild (reference.png fehlt, kein Civitai-Link oder Civitai nicht erreichbar)"})
+            try:
+                return self._send(200, image_thumb(p), "image/jpeg", extra={"X-Nsfw-Level": str(level or 1)})
+            except Exception as e:
+                return self._json(415, {"error": f"Keine Vorschau: {e}"})
+
         def _deny(self, browser=False):
             kind = 'Basic realm="LokalKI Bild-MCP", charset="UTF-8"' if browser else "Bearer"
             self._json(401, {"error": "API-Key fehlt oder ist falsch"}, {"WWW-Authenticate": kind})
@@ -1918,6 +2302,34 @@ def http_service(host, port):
                 if not key_ok(self.headers):
                     return self._deny(browser=True)
                 return self._file(urllib.parse.unquote(path[len("/images/"):]))
+            if path.startswith("/image-info/"):   # Prompt, Seed, Rezept eines fertigen Bildes (aus dem PNG)
+                if not key_ok(self.headers):
+                    return self._deny()
+                info = image_info(urllib.parse.unquote(path[len("/image-info/"):]))
+                return self._json(200, info) if info else self._json(404, {"error": "Bild nicht gefunden"})
+            if path in ("/cards", "/cards/"):   # private Zusatzkarten (cards.local.json, z. B. NSFW) fuer den Chat
+                if not key_ok(self.headers):
+                    return self._deny()
+                return self._json(200, {"categories": local_cards()})
+            if path in ("/characters", "/characters/"):   # Figuren als Karten im Bilder-Reiter des Chats
+                if not key_ok(self.headers):
+                    return self._deny()
+                return self._json(200, {"characters": character_cards(),   # dazu: Rezept -> Modellfamilie (Figuren je Modell)
+                                        "recipe_families": {n: family(r) for n, r in load_recipes().items()}})
+            if path.startswith("/characters/") and path.endswith("/image"):
+                if not key_ok(self.headers):
+                    return self._deny()
+                p, level = character_image(urllib.parse.unquote(path[len("/characters/"):-len("/image")]))
+                return self._card_image(p, level)
+            if path in ("/extras", "/extras/"):   # Extras (Zusatz-LoRAs) als Karten im Bilder-Reiter des Chats
+                if not key_ok(self.headers):
+                    return self._deny()
+                return self._json(200, {"extras": extra_cards()})
+            if path.startswith("/extras/") and path.endswith("/image"):
+                if not key_ok(self.headers):
+                    return self._deny()
+                p, level = extra_image(urllib.parse.unquote(path[len("/extras/"):-len("/image")]))
+                return self._card_image(p, level)
             if path.startswith("/thumbs/"):
                 if not key_ok(self.headers):
                     return self._deny()
@@ -1928,7 +2340,7 @@ def http_service(host, port):
                     return self._send(200, image_thumb(p), "image/jpeg")
                 except Exception as e:
                     return self._json(415, {"error": f"Keine Vorschau: {e}"})
-            self._json(404, {"error": "Unbekannte Adresse. Moeglich: POST /mcp, POST /upload, GET /images/..."})
+            self._json(404, {"error": "Unbekannte Adresse. Moeglich: POST /mcp, POST /upload, GET /images/..., GET /image-info/..., GET /characters, GET /extras, GET /cards"})
 
         def do_DELETE(self):
             self._send(405, extra={"Allow": "POST"})
@@ -1968,11 +2380,17 @@ def http_service(host, port):
                 return self._upload(body, parts.query)
             if parts.path == "/images/delete":   # Bilder-Reiter des Chats: in den Papierkorb
                 try:
-                    p = image_path(str(json.loads(body.decode("utf-8")).get("path") or ""))
+                    req = json.loads(body.decode("utf-8"))
+                    p = image_path(str(req.get("path") or ""))
                     if not p:
                         return self._json(404, {"error": "Datei nicht gefunden"})
-                    move_to_trash(p)
-                    return self._json(200, {"ok": True})
+                    # siblings: auch die Zusatzformate desselben Bildes (gleicher Name, z. B. .webp, .ico)
+                    stem = os.path.splitext(p)[0]
+                    others = [stem + e for e in SIBLING_EXTS if req.get("siblings") and os.path.isfile(stem + e)
+                              and os.path.normcase(stem + e) != os.path.normcase(p)]
+                    for x in [p] + others:
+                        move_to_trash(x)
+                    return self._json(200, {"ok": True, "deleted": 1 + len(others)})
                 except Exception as e:
                     return self._json(500, {"error": str(e)})
             try:

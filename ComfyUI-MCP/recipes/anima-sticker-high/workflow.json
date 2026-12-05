@@ -23,7 +23,7 @@
   "11": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "masterpiece, best quality, score_7, safe, sticker, simple background, white background, %CROP%, thick outline, %PROMPT%",
+      "text": "masterpiece, best quality, score_7, safe, simple background, %BACKGROUND%, %CROP%, %PROMPT%",
       "clip": [
         "45",
         0
@@ -33,7 +33,7 @@
   "12": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, detailed background, scenery, text, watermark, %NEGATIVE%",
+      "text": "worst quality, low quality, score_1, score_2, score_3, artist name, blurry, jpeg artifacts, chromatic aberration, detailed background, scenery, text, watermark, grey background, gradient background, white border, white outline, border, frame, multiple views, %NEGATIVE%",
       "clip": [
         "45",
         0
@@ -228,7 +228,7 @@
         0
       ],
       "positive": [
-        "11",
+        "51",
         0
       ],
       "negative": [
@@ -307,6 +307,19 @@
         "93",
         0
       ]
+    }
+  },
+  "51": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "text": "masterpiece, best quality, score_7, safe, simple background, %BACKGROUND%",
+      "clip": [
+        "45",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Kachel-Prompt (neutral)"
     }
   }
 }

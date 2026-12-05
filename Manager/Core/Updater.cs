@@ -441,8 +441,8 @@ internal sealed class Updater : IDisposable
         Directory.Delete(disabled, true);
         File.Delete(archive);
 
-        // Zusatzknoten, den Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft Knoten.Pruefen
-        await NodesFromGitHubAsync("Mooshieblob1/ComfyUI-MooshieTiledDiffusion", "ComfyUI-MooshieTiledDiffusion");
+        // Zusatzknoten, die Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft CustomNodes.Check
+        await RecipeNodesAsync();
         CustomNodes.Check();
     }
 
@@ -471,9 +471,19 @@ internal sealed class Updater : IDisposable
             throw new Exception($"Installation endete mit Code {code}. Fehlt python3-venv? sudo apt install python3-venv " +
                                 "(Protokoll: Data/Logs/comfyui-install.log, falls kein Terminal da war)");
 
-        // Zusatzknoten, den Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft CustomNodes.Check
-        await NodesFromGitHubAsync("Mooshieblob1/ComfyUI-MooshieTiledDiffusion", "ComfyUI-MooshieTiledDiffusion");
+        // Zusatzknoten, die Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft CustomNodes.Check
+        await RecipeNodesAsync();
         CustomNodes.Check();
+    }
+
+    /// <summary>Zusatzknoten der Rezepte: gekacheltes Hochskalieren (MultiDiffusion bzw. Ultimate SD Upscale mit Tile-ControlNet).</summary>
+    private async Task RecipeNodesAsync()
+    {
+        await NodesFromGitHubAsync("Mooshieblob1/ComfyUI-MooshieTiledDiffusion", "ComfyUI-MooshieTiledDiffusion");
+        await NodesFromGitHubAsync("ssitu/ComfyUI_UltimateSDUpscale", "ComfyUI_UltimateSDUpscale");
+        // Das ZIP enthält das Git-Submodul nicht; bei leerem Ordner lädt der Knoten das Skript beim ersten Start selbst
+        Directory.CreateDirectory(Path.Combine(Paths.ComfyUI, "ComfyUI", "custom_nodes", "ComfyUI_UltimateSDUpscale",
+                                               "repositories", "ultimate_sd_upscale"));
     }
 
     /// <summary>ComfyUI-Knoten als ZIP vom GitHub-Repo (Standardzweig) nach custom_nodes\name.</summary>

@@ -45,7 +45,7 @@ Start `Local_KI_Manager.exe`. The Manager
 | links the custom ComfyUI nodes | junction `Tools\ComfyUI\ComfyUI\custom_nodes\…` → `ComfyUI-MCP\custom_nodes\…` |
 | hides what is missing | llama-swap does not offer models without an installed program or without a model file (`config.aktiv.yaml`); the status window shows „ausgeblendet (…)“ (hidden) |
 
-Install or update later: status window → **Versionen** (versions) → „fehlt → installieren“ (missing → install) or „→ vX (Update)“. ComfyUI comes with the additional node `ComfyUI-MooshieTiledDiffusion`, which some recipes need.
+Install or update later: status window → **Versionen** (versions) → „fehlt → installieren“ (missing → install) or „→ vX (Update)“. ComfyUI comes with the additional nodes `ComfyUI-MooshieTiledDiffusion` and `ComfyUI_UltimateSDUpscale`, which the “high” recipes need for upscaling.
 
 > Running programs (VS Code, Copilot CLI) only see a newly set key after a restart.
 

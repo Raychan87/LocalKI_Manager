@@ -73,9 +73,25 @@
     </section>
 
     <section id="imageView" class="view" hidden>
+      <!-- links: Prompt-Karten (Kategorien, Suche, Kartenraster) oder die Galerie -->
+      <div id="imageLeft">
+        <div id="cardTabs"></div>
+        <div id="cardTools" class="bar">
+          <input id="cardSearch" type="search" placeholder="Karten suchen – deutsch oder englisch …">
+          <label class="check small" title="Zeigt die Kategorie NSFW und freizügige Karten. Nur mit Erwachsenen."><input id="cardNsfw" type="checkbox">NSFW zeigen</label>
+        </div>
+        <div id="cardArtNote" hidden></div>
+        <div id="cardGrid"></div>
+        <div id="gallery" hidden></div>
+      </div>
+      <!-- rechts: Szene aus den gewählten Karten, Werkzeug und Felder -->
       <div id="imageForm">
         <label>Werkzeug<select id="imageTool"></select></label>
         <p id="imageToolDescription" class="muted small"></p>
+        <div id="scene" hidden>
+          <div class="sceneHead"><span>Szene</span><span class="spacer"></span><button id="sceneClear" class="btn flat small" title="Alle Karten aus der Szene nehmen">leeren</button></div>
+          <div id="sceneChips"></div>
+        </div>
         <div id="imageFields"></div>
         <div id="imageStatus" class="muted small"></div>
         <div class="bar">
@@ -84,7 +100,6 @@
         </div>
         <details id="imageDetails" hidden><summary class="muted small">Details zum letzten Bild</summary><pre></pre></details>
       </div>
-      <div id="gallery"></div>
     </section>
 
     <!-- Dateibereich: Ordner des Chats, Änderungen der KI, Anhänge; darunter die geöffnete Datei -->
@@ -124,7 +139,7 @@
 </div>
 
 <div id="contextMenu" hidden></div>
-<div id="lightbox" hidden><img alt=""></div>
+<div id="lightbox" hidden><img alt=""><button id="lightboxPrev" class="lightboxNav prev" title="Vorheriges Bild (←)">‹</button><button id="lightboxNext" class="lightboxNav next" title="Nächstes Bild (→)">›</button><span id="lightboxCount"></span></div>
 <div id="toast" hidden></div>
 
 <div id="settings" class="modal" hidden>
@@ -285,6 +300,20 @@
   </div>
 </div>
 
+<div id="imageInfoDialog" class="modal" hidden>
+  <div class="modalContent wide">
+    <h2 id="imageInfoTitle">Prompt und Einstellungen</h2>
+    <p id="imageInfoNote" class="muted small" hidden></p>
+    <div id="imageInfoBody" class="imageInfoBody"></div>
+    <div class="bar">
+      <button id="imageInfoCopy" class="btn flat">Alles kopieren</button>
+      <span class="spacer"></span>
+      <button id="imageInfoClose" class="btn flat">Schließen</button>
+      <button id="imageInfoApply" class="btn accent" title="Werkzeug, Rezept, Seed, Prompt und Karten in den Reiter „Bilder“ übernehmen">In Bilder übernehmen</button>
+    </div>
+  </div>
+</div>
+
 <div id="providerDialog" class="modal" hidden>
   <div class="modalContent wide">
     <h2 id="providerTitle">Anbieter</h2>
@@ -317,5 +346,6 @@
 <script src="code.js"></script>
 <script src="lib/mermaid/mermaid.min.js"></script>
 <script src="app.js"></script>
+<script src="cards.js"></script>
 </body>
 </html>

@@ -512,7 +512,8 @@ document.addEventListener("drop", (e) => {
 // ------------------------------------------------------------------ Bilder: Rechtsklick, Großansicht
 
 function setupImage(img, original, extra) {
-  img.addEventListener("click", () => { const l = $("#lightbox"); l.querySelector("img").src = img.src; l.hidden = false; });
+  img.dataset.zoom = "1";
+  img.addEventListener("click", () => openLightbox(img));
   img.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     const entries = [
@@ -521,6 +522,7 @@ function setupImage(img, original, extra) {
       ["💬 Im Chat anhängen", () => { showTab("chatView"); post({ type: "imageAsAttachment", url: img.src, target: "chat" }); }],
       ["🖼 Als Eingabebild (Bilder)", () => { showTab("imageView"); post({ type: "imageAsAttachment", url: img.src, target: "image" }); }],
       ["🔍 Groß anzeigen", () => img.click()],
+      ["📝 Prompt anzeigen", () => post({ type: "imageInfo", original, url: img.src })],
       ...(extra || []),
     ];
     showMenu(e.clientX, e.clientY, entries);
@@ -718,8 +720,127 @@ document.addEventListener("scroll", (e) => { if (openSelect && e.target !== sele
 addEventListener("resize", closeSelectList);
 addEventListener("blur", closeSelectList);
 
-$("#lightbox").onclick = () => $("#lightbox").hidden = true;
+$("#lightbox").onclick = () => { $("#lightbox").hidden = true; lightboxPc = false; };
+
+/** Großansicht; ← → blättern durch die Bilder derselben Liste (Galerie bzw. Chat). */
+let lightboxList = [], lightboxIndex = 0;
+function openLightbox(img) {
+  lightboxPc = false;
+  const scope = img.closest("#gallery, #messages") || img.parentElement;
+  lightboxList = [...scope.querySelectorAll("img[data-zoom]")];
+  lightboxIndex = Math.max(0, lightboxList.indexOf(img));
+  showLightbox();
+}
+function showLightbox() {
+  const l = $("#lightbox"), img = lightboxList[lightboxIndex];
+  if (!img) return;
+  l.querySelector("img").src = img.src;
+  $("#lightboxPrev").hidden = $("#lightboxNext").hidden = lightboxList.length < 2;
+  $("#lightboxCount").textContent = lightboxList.length > 1 ? `${lightboxIndex + 1} / ${lightboxList.length}` : "";
+  l.hidden = false;
+}
+// Großansicht der „ComfyUI Bilder“: blättert über die Vorschau rechts (die Bilder kommen einzeln über den Bild-MCP)
+let lightboxPc = false;
+function openPcLightbox(m) { lightboxPc = true; lightboxList = []; showPcLightbox(m); }
+function showPcLightbox(m) {
+  const l = $("#lightbox"), n = pcImages.list.length;
+  l.querySelector("img").src = m.preview?.data || "";
+  const i = pcImages.list.findIndex((x) => x.path === m.path);
+  $("#lightboxPrev").hidden = $("#lightboxNext").hidden = n < 2;
+  $("#lightboxCount").textContent = n > 1 ? `${i + 1} / ${n}` : "";
+  l.hidden = false;
+}
+function stepLightbox(d) {
+  if (lightboxPc) { stepPcImage(d, 0); return; }
+  if (lightboxList.length < 2) return;
+  lightboxIndex = (lightboxIndex + d + lightboxList.length) % lightboxList.length;
+  showLightbox();
+}
+$("#lightboxPrev").onclick = (e) => { e.stopPropagation(); stepLightbox(-1); };
+$("#lightboxNext").onclick = (e) => { e.stopPropagation(); stepLightbox(1); };
 document.addEventListener("keydown", (e) => {
+  if ($("#lightbox").hidden) return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); }
+  if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); }
+});
+// ------------------------------------------------------------------ „Prompt anzeigen“ (Rechtsklick auf fertige Bilder)
+
+let imageInfoMeta = null;
+// Angaben, die der Bild-MCP im PNG speichert (Text-Block „lokalki“), in der Reihenfolge der Anzeige
+const INFO_FIELDS = [["recipe", "Rezept"], ["tool", "Werkzeug"], ["seed", "Seed"], ["prompt", "Prompt"], ["character", "Figur"],
+  ["character_details", "Merkmale je Figur"], ["outfit", "Outfit"], ["negative", "Negativ-Prompt"], ["style", "Stil"],
+  ["extras", "Extras"], ["crop", "Ausschnitt"], ["border", "Rand"], ["format", "Format"], ["width", "Breite"], ["height", "Höhe"],
+  ["target_size", "Auflösung"], ["cm", "cm"], ["strength", "Stärke"], ["variants", "Varianten"], ["output", "Ausgabe"],
+  ["size", "Bildgröße"], ["file", "Datei"]];
+
+function showImageInfo(m) {
+  const info = m.info;
+  if (!info) { toast(m.error || "Zu diesem Bild sind keine Angaben gespeichert."); return; }
+  const meta = { ...info };
+  // Rückfall Galerie: Rezept und Seed stehen im Ausgabetext des Bild-MCP
+  for (const [k, re] of [["recipe", /^Rezept: (\S+)/m], ["seed", /^Seed: (\d+)/m]]) {
+    const x = (info.text || "").match(re); if (x && !meta[k]) meta[k] = x[1];
+  }
+  if (meta.image_width && meta.image_height) meta.size = `${meta.image_width} × ${meta.image_height} px`;
+  imageInfoMeta = meta;
+  const body = $("#imageInfoBody"); body.innerHTML = "";
+  const row = (box, label, value, long) => {
+    const v = el("div", "value" + (long ? " long" : ""), String(value));
+    const k = el("button", "btn flat", "Kopieren"); k.onclick = () => { post({ type: "copyText", text: String(value) }); toast("Kopiert."); };
+    box.append(el("div", "key", label), v, k);
+  };
+  for (const [k, label] of INFO_FIELDS) {
+    if (meta[k] == null || meta[k] === "") continue;
+    row(body, label, k === "tool" ? toolLabel(meta[k]).replace(/^🖼 /, "") : meta[k], k === "prompt" || k === "negative");
+  }
+  if (meta.full_prompt || meta.full_negative) {
+    const d = el("details"); d.append(el("summary", "muted small", "Komplett gesendet (mit den festen Tags des Rezepts)"));
+    const inner = el("div"); d.append(inner);
+    if (meta.full_prompt) row(inner, "Prompt", meta.full_prompt, true);
+    if (meta.full_negative) row(inner, "Negativ", meta.full_negative, true);
+    body.append(d);
+  }
+  const note = { comfyui: "Älteres Bild: Angaben aus dem Workflow von ComfyUI ermittelt – der Prompt ohne die festen Tags des Rezepts, Karten und Figuren nicht getrennt.",
+                 gallery: "Nur die Angaben aus der Galerie (der Bild-MCP hatte zu diesem Bild nichts gespeichert).",
+                 none: "Zu diesem Bild sind keine Angaben gespeichert." }[meta.source];
+  $("#imageInfoNote").textContent = note || ""; $("#imageInfoNote").hidden = !note;
+  $("#imageInfoTitle").textContent = "Prompt und Einstellungen" + (m.name ? " – " + m.name : "");
+  $("#imageInfoApply").disabled = !(meta.prompt || meta.full_prompt);
+  $("#imageInfoDialog").hidden = false;
+}
+$("#imageInfoClose").onclick = () => $("#imageInfoDialog").hidden = true;
+$("#imageInfoCopy").onclick = () => {
+  const m = imageInfoMeta; if (!m) return;
+  const lines = INFO_FIELDS.filter(([k]) => m[k] != null && m[k] !== "").map(([k, label]) => `${label}: ${m[k]}`);
+  post({ type: "copyText", text: lines.join("\n") }); toast("Kopiert.");
+};
+/** Werkzeug, Rezept, Seed, Prompt (Karten werden wieder Karten) und übrige Felder in den Reiter „Bilder“. */
+$("#imageInfoApply").onclick = () => {
+  const meta = imageInfoMeta; if (!meta) return;
+  showTab("imageView");
+  const s = $("#imageTool");
+  if (meta.tool && [...s.options].some((o) => o.value === meta.tool)) s.value = meta.tool;
+  showImageFields();
+  const set = (k, v) => {
+    const f = $(`#imageFields [data-field="${k}"]`);
+    if (!f || v == null || v === "") return;
+    if (f.tagName === "SELECT" && ![...f.options].some((o) => o.value === String(v))) f.append(Object.assign(el("option", null, String(v)), { value: String(v) }));
+    f.value = String(v);
+  };
+  set("recipe", meta.recipe);   // zuerst: die Karten richten sich nach der Modellfamilie des Rezepts
+  const withCards = typeof cardsLoad === "function" && toolHasPrompt() && cards.catalog;
+  let own = meta.prompt || meta.full_prompt || "", ownNegative = meta.negative || "";
+  if (withCards) ({ own, ownNegative } = cardsLoad({ ...meta, prompt: own }));
+  else for (const k of ["character", "character_details", "outfit", "style", "extras"]) set(k, meta[k]);
+  set("prompt", own); set("negative", ownNegative);
+  for (const k of ["format", "target_size", "crop", "border", "seed", "width", "height", "cm", "output", "variants", "strength"]) set(k, meta[k]);
+  if (withCards) { showImageLeft(); sceneChanged(); }
+  $("#imageInfoDialog").hidden = true;
+  toast("Übernommen. Mit demselben Seed entsteht dasselbe Bild – Seed leeren für eine Abwandlung.", 4000);
+};
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#imageInfoDialog").hidden) { $("#imageInfoDialog").hidden = true; return; }
   if (e.key === "Escape" && !$("#providerDialog").hidden) { $("#providerDialog").hidden = true; providerEdit = null; return; }
   if (e.key === "Escape" && !$("#agentDialog").hidden) { $("#agentDialog").hidden = true; return; }
   if (e.key === "Escape" && !$("#skillDialog").hidden) { $("#skillDialog").hidden = true; return; }
@@ -1130,7 +1251,9 @@ $("#imageTool").onchange = showImageFields;
 
 /** Aus der Werkzeugbeschreibung: Rezepte ("- name*: wofür"), Stile ("Stile (Parameter style): a, b"). */
 function choicesFrom(description) {
-  const recipes = [...description.matchAll(/^- ([\w.-]+)(\*?): (.*)$/gm)].map((m) => ({ name: m[1], isDefault: !!m[2], text: m[3] }));
+  // nur der Block „Rezepte (…):“ bis zur nächsten Leerzeile bzw. Überschrift – „Prompt-Regeln“ sehen gleich aus
+  const block = (description.match(/^Rezepte \(.*\n((?:- .*\n?)+)/m) || [])[1] || "";
+  const recipes = [...block.matchAll(/^- ([\w.-]+)(\*?): (.*)$/gm)].map((m) => ({ name: m[1], isDefault: !!m[2], text: m[3] }));
   const styles = (description.match(/^Stile \(Parameter style\): (.*)$/m)?.[1] || "").split(",").map((s) => s.trim()).filter(Boolean);
   return { recipes, styles };
 }
@@ -1138,19 +1261,25 @@ function choicesFrom(description) {
 // Beschriftung der Eingabefelder (Parameternamen des Bild-MCP → deutsch)
 const FIELD_LABELS = { prompt: "Prompt", image: "Bild", image2: "Bild 2", recipe: "Rezept", format: "Format", character: "Figur",
   outfit: "Outfit", style: "Stil", crop: "Ausschnitt", variants: "Varianten", output: "Ausgabe", motion: "Bewegung", duration: "Dauer",
-  formats: "Formate", negative: "Negativ-Prompt", width: "Breite", height: "Höhe", seed: "Seed", target_size: "Zielgröße",
+  formats: "Formate", negative: "Negativ-Prompt", width: "Breite", height: "Höhe", seed: "Seed", target_size: "Auflösung",
   strength: "Stärke", description: "Beschreibung", extras: "Extras", cm: "cm", refine: "Nachschliff", type: "Art", colors: "Farben",
   detail: "Detail", palette: "Palette", title: "Titel", area: "Bereich" };
 
 function showImageFields() {
   const w = state.tools.find((x) => x.name === $("#imageTool").value);
+  // Prompt und Figuren beim Werkzeugwechsel behalten
+  const keep = { prompt: $('#imageFields [data-field="prompt"]')?.value || "" };
   const z = $("#imageFields"); z.innerHTML = ""; state.imageInputs = {};
   $("#imageToolDescription").textContent = w ? (w.description.split("\n")[0] || "") : "";
-  if (!w) return;
+  if (!w) { if (typeof cardsToolChanged === "function") cardsToolChanged(); return; }
   const { recipes, styles } = choicesFrom(w.description);
   const required = new Set(w.schema.required || []);
   // Parameternamen des Bild-MCP (englisch, siehe oben)
-  const order = ["prompt", "image", "image2", "recipe", "format", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
+  const order = ["recipe", "format", "target_size", "image", "image2", "prompt", "character", "outfit", "style", "crop", "variants", "output", "motion", "duration", "formats"];
+  // Mit Prompt-Karten (cards.js) laufen Figur, Outfit, Rezept-Stil und Extras über die Szene; Stärke und Beschreibung
+  // (Nachschliff) stellt nur der Assistent im Chat ein
+  const viaCards = new Set(w.schema.properties.prompt ? ["character", "character_details", "outfit", "style", "extras"] : []);
+  for (const k of ["strength", "description"]) viaCards.add(k);
   const props = Object.entries(w.schema.properties).filter(([k]) => k !== "save_to")
     .sort(([a], [b]) => ((order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)));
   // selten gebrauchte Felder zugeklappt
@@ -1158,6 +1287,7 @@ function showImageFields() {
   const moreFields = el("div"); moreFields.style.cssText = "display:flex;flex-direction:column;gap:10px;margin-top:8px";
   more.append(moreFields);
   for (const [k, p] of props) {
+    if (viaCards.has(k)) continue;
     const target = order.includes(k) || required.has(k) ? z : moreFields;
     const l = el("label"); l.title = p.description || "";
     l.append(el("span", null, (FIELD_LABELS[k] || k) + (required.has(k) ? " *" : "")));
@@ -1186,12 +1316,19 @@ function showImageFields() {
     } else if (k === "format") {
       f = el("select"); f.append(Object.assign(el("option", null, "(Standard)"), { value: "" }));
       for (const [v, a] of [["square", "quadratisch"], ["portrait", "hoch"], ["landscape", "quer"], ["16:9", "16:9"], ["9:16", "9:16"], ["21:9", "21:9"]]) f.append(Object.assign(el("option", null, a), { value: v }));
+    } else if (k === "target_size") {
+      // Auflösung als Auswahl: lange Bildseite 1k … 8k
+      f = el("select"); f.append(Object.assign(el("option", null, "(Standard)"), { value: "" }));
+      for (let n = 1; n <= 8; n++) f.append(Object.assign(el("option", null, `${n}k  ·  ${n * 1024} px`), { value: String(n * 1024) }));
+      l.title = "Lange Bildseite des fertigen Bildes. Gilt für Rezepte der Stufe „high“; ist ein Wert kleiner als das Rezept mindestens erzeugt, nimmt der Bild-MCP das Minimum.";
     } else if (p.type === "integer" || p.type === "number") { f = el("input"); f.type = "number"; f.step = p.type === "integer" ? "1" : "any"; f.placeholder = p.description || ""; }
     else { f = el("input"); f.placeholder = p.description || ""; }
     f.dataset.field = k; f.dataset.type = p.type || "string";
+    if (keep[k]) f.value = keep[k];
     l.append(f); target.append(l);
   }
   if (moreFields.children.length) z.append(more);
+  if (typeof cardsToolChanged === "function") cardsToolChanged();
 }
 
 function activeDropField() { return state.dropField || "image"; }
@@ -1215,24 +1352,82 @@ $("#imageRun").onclick = () => {
     args[f.dataset.field] = f.dataset.type === "integer" ? parseInt(v, 10) : f.dataset.type === "number" ? parseFloat(v) : v;
   }
   const w = state.tools.find((x) => x.name === tool);
-  for (const p of w?.schema?.required || []) if (!(p in args) && !state.imageInputs[p]) { toast(`Bitte „${FIELD_LABELS[p] || p}“ ausfüllen.`); return; }
+  // Szene der Prompt-Karten einsetzen (Prompt, Figuren, Negativ, Stile, Extras) und prüfen
+  if (typeof cardsArgs === "function" && !cardsArgs(args, tool)) return;
+  for (const p of w?.schema?.required || []) if (!(p in args) && !state.imageInputs[p]) { toast(p === "prompt" ? "Bitte Karten wählen oder eigenen Text schreiben." : `Bitte „${FIELD_LABELS[p] || p}“ ausfüllen.`); return; }
   const images = {}; for (const [k, a] of Object.entries(state.imageInputs)) images[k] = { name: a.name, data: a.data };
   state.imageBusy = true; $("#imageRun").textContent = "■ Abbrechen"; $("#imageStatus").textContent = "läuft … (lädt ggf. erst ComfyUI)";
   post({ type: "imageTool", tool, arguments: args, images });
+  if (typeof cardsStarted === "function") cardsStarted();
 };
+
+/** Seitenverhältnis je Bild-URL: Die Zeilen der Galerie springen beim Neuzeichnen nicht. */
+const galleryRatios = new Map();
+const GALLERY_ROW = 200;   // Zielhöhe einer Galeriezeile in px
+
+/** Bündige Zeilen (wie Google Fotos): So viele Bilder je Zeile, dass die Zeilenhöhe möglichst nah an GALLERY_ROW liegt;
+ *  die Zeile füllt die Breite ganz, jedes Bild bleibt vollständig. Die letzte Zeile behält die Zielhöhe. */
+function layoutGallery() {
+  const g = $("#gallery");
+  const figs = [...g.querySelectorAll(":scope > figure")];
+  const cs = getComputedStyle(g);
+  const width = g.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 0.5;
+  if (!figs.length || width <= 0) return;
+  const gap = parseFloat(cs.columnGap) || 0;
+  const fs = getComputedStyle(figs[0]);
+  const border = parseFloat(fs.borderLeftWidth) + parseFloat(fs.borderRightWidth) || 0;   // Rahmen zählt nicht zum Bild
+  const ratio = (f) => +f.style.getPropertyValue("--r") || 1;
+  const heightOf = (row) => (width - (gap + border) * row.length + gap) / row.reduce((s, f) => s + ratio(f), 0);
+  // Breiten mit Nachkommastellen: Die Zeile schließt rechts bündig ab, alle Bilder einer Zeile sind gleich hoch
+  const place = (row, h) => row.forEach((f) => { f.style.width = (ratio(f) * h + border).toFixed(2) + "px"; });
+  let row = [];
+  for (const f of figs) {
+    const before = row.length ? heightOf(row) : Infinity;
+    row.push(f);
+    const h = heightOf(row);
+    if (h > GALLERY_ROW) continue;
+    if (row.length > 1 && before - GALLERY_ROW < GALLERY_ROW - h) {
+      // ohne das neue Bild liegt die Zeile näher an der Zielhöhe: Zeile davor abschließen
+      row.pop(); place(row, before); row = [f];
+      continue;
+    }
+    place(row, h); row = [];
+  }
+  if (row.length) {
+    place(row, Math.min(heightOf(row), GALLERY_ROW));
+  }
+}
+let galleryLayoutPending = false;
+function queueGalleryLayout() {
+  if (galleryLayoutPending) return;
+  galleryLayoutPending = true;
+  requestAnimationFrame(() => { galleryLayoutPending = false; layoutGallery(); });
+}
+new ResizeObserver(queueGalleryLayout).observe($("#gallery"));
 
 function showGallery(list) {
   const g = $("#gallery"); g.innerHTML = "";
-  if (!list.length) { g.append(el("p", "muted", "Noch keine Bilder. Links Werkzeug wählen, Prompt eingeben, „Erzeugen“.")); return; }
+  if (!list.length) { g.append(el("p", "muted", "Noch keine Bilder. Rechts Werkzeug wählen, Karten antippen oder Prompt schreiben, „Erzeugen“.")); return; }
   for (const b of list) {
-    const f = el("figure"); const img = el("img"); img.src = b.url; img.loading = "lazy";
+    const f = el("figure"); const img = el("img");
+    const setRatio = (r) => f.style.setProperty("--r", r.toFixed(4));
+    if (b.w > 0 && b.h > 0) galleryRatios.set(b.url, b.w / b.h);   // Größe aus der Galerie-Liste (Dateikopf)
+    if (galleryRatios.has(b.url)) setRatio(galleryRatios.get(b.url));
+    img.addEventListener("load", () => {
+      if (!img.naturalHeight) return;
+      const r = img.naturalWidth / img.naturalHeight;
+      if (galleryRatios.get(b.url) === r && f.style.getPropertyValue("--r")) return;
+      galleryRatios.set(b.url, r); setRatio(r); queueGalleryLayout();
+    });
+    img.src = b.url; img.loading = "lazy";
     setupImage(img, b.original, [["🗑 Aus Galerie löschen", () => post({ type: "deleteFromGallery", url: b.url })]]);
     f.append(img, el("figcaption", null, (b.prompt || b.tool || "") + (b.time ? " · " + new Date(b.time).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "")));
     const info = imageInfo(b.info);
-    if (info) f.append(el("div", "imageInfo", info));
+    if (info) { const d = el("div", "imageInfo", info); d.title = info; f.append(d); }
     f.title = b.prompt || "";
     g.append(f);
   }
+  queueGalleryLayout();
 }
 
 // ------------------------------------------------------------------ Agenten
@@ -2089,7 +2284,7 @@ function openFolderFile(path) {
 }
 
 function openAttachment(a) {
-  if (a.kind === "image") { const lb = $("#lightbox"); $("img", lb).src = a.url; lb.hidden = false; return; }
+  if (a.kind === "image") { const i = el("img"); i.src = a.url; lightboxList = [i]; lightboxIndex = 0; showLightbox(); return; }
   if (!leaveOpenFile()) return;
   post({ type: "attachmentOpen", url: a.url, name: a.name });
 }
@@ -2110,6 +2305,11 @@ function showFile(m) {
       actions = [attach];
     }
     showViewer(title, m.size + (m.preview?.modified ? " · " + m.preview.modified : ""), previewView(m.preview || { kind: "other" }), actions);
+    if (m.source === "pcImage") {
+      const im = $("#viewerBody img");
+      if (im) { im.style.cursor = "zoom-in"; im.title = "Groß anzeigen (← → blättern)"; im.onclick = () => openPcLightbox(m); }
+      if (lightboxPc && !$("#lightbox").hidden) showPcLightbox(m);
+    }
     markOpenFile();
     runAfterOpen(m);
     return;
@@ -2384,7 +2584,35 @@ $("#fileImages").addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); selectPcImages(pcImages.list.map((i) => i.path), pcImages.anchor); }
   else if (e.key === "Delete" && pcImages.selected.size) { e.preventDefault(); deletePcImages(selectedPcImages()); }
   else if (e.key === "Escape" && pcImages.selected.size) { e.preventDefault(); selectPcImages([], null); }
+  else if (PC_ARROWS[e.key] && !e.ctrlKey && !e.altKey && !e.shiftKey) { e.preventDefault(); stepPcImage(...PC_ARROWS[e.key]); }
 });
+// ← → auch, wenn ein PC-Bild rechts offen ist und der Fokus nicht in einem Eingabefeld steht
+const PC_ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || files.open?.source !== "pcImage" || !$("#lightbox").hidden) return;
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const t = document.activeElement;
+  if (t?.closest("#fileImages") || t?.matches?.("input, textarea, select, [contenteditable]") || document.querySelector(".modal:not([hidden])")) return;
+  e.preventDefault(); stepPcImage(PC_ARROWS[e.key][0], 0);
+});
+
+/** Nächstes PC-Bild markieren und rechts zeigen; dy = eine Zeile im Raster hoch/runter. */
+function stepPcImage(dx, dy) {
+  const list = pcImages.list; if (!list.length) return;
+  const current = files.open?.source === "pcImage" ? files.open.path : pcImages.anchor;
+  let i = list.findIndex((x) => x.path === current);
+  let step = dx;
+  if (dy) {
+    const thumbs = [...document.querySelectorAll("#fileImages .thumb")];
+    const top = thumbs[0]?.offsetTop;
+    step = dy * Math.max(1, thumbs.filter((t) => t.offsetTop === top).length);
+  }
+  i = i < 0 ? 0 : Math.min(list.length - 1, Math.max(0, i + step));
+  const image = list[i];
+  selectPcImages([image.path], image.path);
+  document.querySelector(`#fileImages .thumb[data-path="${CSS.escape(image.path)}"]`)?.scrollIntoView({ block: "nearest" });
+  openPcImage(image);
+}
 
 const selectedPcImages = () => pcImages.list.filter((i) => pcImages.selected.has(i.path));
 
@@ -2443,6 +2671,7 @@ function pcImageMenu(ev, image) {
     ["🎨 Als Eingabebild (Bilder)", () => { showTab("imageView"); action("input"); }, many],
     ["📋 Bild kopieren", () => action("copy"), many],
     [many ? `💾 ${images.length} Bilder speichern in …` : "💾 Speichern unter …", () => action("save")],
+    ["📝 Prompt anzeigen", () => post({ type: "imageInfo", path: image.path }), many],
     null,
     [many ? `🗑 ${images.length} Bilder löschen (auf dem PC, Papierkorb)` : "🗑 Löschen (auf dem PC, Papierkorb)", () => deletePcImages(many ? images : [image])],
   ]);
@@ -2568,6 +2797,12 @@ bridge.listen((m) => {
       $("#imageDetails").hidden = false; $("#imageDetails pre").textContent = m.text; if (m.error) $("#imageDetails").open = true;
       break;
     case "gallery": state.gallery = m.list; showGallery(m.list); break;
+    case "imageInfo": showImageInfo(m); break;
+    case "cardArt": cardArt(m); break;
+    case "cardCharacters": cardCharacters(m); break;
+    case "cardLocal": cardLocal(m); break;
+    case "cardExtras": cardExtras(m); break;
+    case "cardImage": cardImage(m); break;
   }
 });
 

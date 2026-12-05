@@ -23,7 +23,7 @@
   "11": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "masterpiece, best quality, score_7, safe, %PROMPT%",
+      "text": "masterpiece, best quality, score_7, safe",
       "clip": [
         "45",
         0

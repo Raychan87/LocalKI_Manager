@@ -215,7 +215,7 @@
   "11": {
     "class_type": "CLIPTextEncode",
     "inputs": {
-      "text": "masterpiece, best quality, score_7, safe, highly detailed, clean lineart, %DESCRIPTION%",
+      "text": "masterpiece, best quality, score_7, safe, highly detailed, clean lineart",
       "clip": [
         "45",
         0
