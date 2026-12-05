@@ -9,6 +9,9 @@ Zwei Betriebsarten:
       POST /mcp        MCP "Streamable HTTP" (lange Bildauftraege mit Lebenszeichen als Event-Stream)
       POST /upload     Eingabebild hochladen (roh oder multipart) -> {"image": "upload:<name>"}
       GET  /images/..  fertige Dateien aus dem Bilder-Ordner herunterladen
+      GET  /images/    Liste der fertigen Bilder (neueste zuerst; Bilder-Reiter des Chats)
+      GET  /thumbs/..  Vorschaubild (JPEG, zwischengespeichert in <Bilder-Ordner>/.thumbs)
+      POST /images/delete  {"path": ...} Bild in den Papierkorb
       GET  /health     Lebenszeichen ohne Key (fuer den Local KI Manager)
     Schutz: API-Key aus LLAMA_SWAP_KEY als "Authorization: Bearer <Key>" oder Browser-Anmeldung (Passwort = Key).
     Ohne Key nur auf 127.0.0.1.
@@ -1758,6 +1761,85 @@ def _progress_text(f, sec):
     return f"bereitet vor … ({sec} s)"
 
 
+IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
+THUMB_DIR = ".thumbs"   # Vorschaubilder im Bilder-Ordner (versteckt, wird nicht aufgelistet)
+
+
+def image_path(rel):
+    """Datei im Bilder-Ordner (ohne Ausbruch); None wenn nicht vorhanden oder ausserhalb."""
+    root = os.path.realpath(OUTPUT_DIR)
+    p = os.path.realpath(os.path.join(root, rel.replace("/", os.sep)))
+    try:
+        inside = os.path.commonpath([root, p]) == root and p != root
+    except ValueError:   # anderes Laufwerk
+        inside = False
+    return p if inside and os.path.isfile(p) else None
+
+
+def list_images(limit=3000):
+    """Fertige Bilder im Bilder-Ordner, neueste zuerst (ohne versteckte Ordner wie .thumbs)."""
+    root = os.path.abspath(OUTPUT_DIR)
+    found = []
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for f in files:
+            if f.lower().endswith(IMAGE_TYPES):
+                p = os.path.join(folder, f)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                found.append((st.st_mtime, os.path.relpath(p, root).replace(os.sep, "/"), st.st_size))
+    found.sort(reverse=True)
+    return [{"path": r, "size": s, "modified": int(m)} for m, r, s in found[:limit]]
+
+
+def image_thumb(p, size=320):
+    """Vorschaubild (JPEG) fuer den Bilder-Reiter des Chats; zwischengespeichert in .thumbs."""
+    import hashlib
+    from PIL import Image, ImageOps
+    st = os.stat(p)
+    key = hashlib.sha1(f"{p}|{st.st_mtime_ns}|{st.st_size}|{size}".encode("utf-8")).hexdigest()
+    cache = os.path.join(os.path.realpath(OUTPUT_DIR), THUMB_DIR, key + ".jpg")
+    if os.path.isfile(cache):
+        with open(cache, "rb") as f:
+            return f.read()
+    with Image.open(p) as im:
+        im = ImageOps.exif_transpose(im)
+        im.thumbnail((size, size))
+        if im.mode in ("RGBA", "LA", "P"):
+            im = im.convert("RGBA")
+            back = Image.new("RGB", im.size, (40, 37, 48))
+            back.paste(im, mask=im.split()[-1])
+            im = back
+        else:
+            im = im.convert("RGB")
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        im.save(cache, "JPEG", quality=82)
+    with open(cache, "rb") as f:
+        return f.read()
+
+
+def move_to_trash(p):
+    """In den Papierkorb: Windows ueber die Shell, Linux mit 'gio trash'."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class SHFILEOPSTRUCTW(ctypes.Structure):
+            _fields_ = [("hwnd", wintypes.HWND), ("wFunc", wintypes.UINT), ("pFrom", wintypes.LPCWSTR),
+                        ("pTo", wintypes.LPCWSTR), ("fFlags", ctypes.c_ushort), ("fAnyOperationsAborted", wintypes.BOOL),
+                        ("hNameMappings", ctypes.c_void_p), ("lpszProgressTitle", wintypes.LPCWSTR)]
+        # FO_DELETE; FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI; pFrom endet mit zwei Nullzeichen
+        op = SHFILEOPSTRUCTW(None, 3, p + "\0", None, 0x0040 | 0x0010 | 0x0004 | 0x0400, False, None, None)
+        r = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+        if r != 0 or op.fAnyOperationsAborted or os.path.exists(p):
+            raise OSError(f"Papierkorb: Fehler {r}")
+    else:
+        import subprocess
+        subprocess.run(["gio", "trash", p], check=True, capture_output=True)
+
+
 def http_service(host, port):
     import hmac
     import mimetypes
@@ -1828,10 +1910,24 @@ def http_service(host, port):
                                         "key": bool(MCP_KEY)})
             if path == "/mcp":   # keine vom Server angestossenen Nachrichten
                 return self._send(405, extra={"Allow": "POST"})
+            if path in ("/images", "/images/"):   # Liste fuer den Bilder-Reiter des Chats
+                if not key_ok(self.headers):
+                    return self._deny()
+                return self._json(200, {"images": list_images()})
             if path.startswith("/images/"):
                 if not key_ok(self.headers):
                     return self._deny(browser=True)
                 return self._file(urllib.parse.unquote(path[len("/images/"):]))
+            if path.startswith("/thumbs/"):
+                if not key_ok(self.headers):
+                    return self._deny()
+                p = image_path(urllib.parse.unquote(path[len("/thumbs/"):]))
+                if not p:
+                    return self._json(404, {"error": "Datei nicht gefunden"})
+                try:
+                    return self._send(200, image_thumb(p), "image/jpeg")
+                except Exception as e:
+                    return self._json(415, {"error": f"Keine Vorschau: {e}"})
             self._json(404, {"error": "Unbekannte Adresse. Moeglich: POST /mcp, POST /upload, GET /images/..."})
 
         def do_DELETE(self):
@@ -1858,7 +1954,7 @@ def http_service(host, port):
 
         def do_POST(self):
             parts = urllib.parse.urlparse(self.path)
-            if parts.path not in ("/mcp", "/upload"):
+            if parts.path not in ("/mcp", "/upload", "/images/delete"):
                 return self._json(404, {"error": "Unbekannte Adresse"})
             if not self._origin_ok():
                 return self._json(403, {"error": "Fremde Herkunft (Origin) abgelehnt"})
@@ -1870,6 +1966,15 @@ def http_service(host, port):
             body = self.rfile.read(length) if length else b""
             if parts.path == "/upload":
                 return self._upload(body, parts.query)
+            if parts.path == "/images/delete":   # Bilder-Reiter des Chats: in den Papierkorb
+                try:
+                    p = image_path(str(json.loads(body.decode("utf-8")).get("path") or ""))
+                    if not p:
+                        return self._json(404, {"error": "Datei nicht gefunden"})
+                    move_to_trash(p)
+                    return self._json(200, {"ok": True})
+                except Exception as e:
+                    return self._json(500, {"error": str(e)})
             try:
                 msg = json.loads(body.decode("utf-8"))
             except ValueError:

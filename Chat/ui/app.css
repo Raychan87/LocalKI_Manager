@@ -17,24 +17,30 @@
   color-scheme: light;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14.5px/1.55 "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", system-ui, sans-serif; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font: 14.5px/1.55 "Segoe UI", "Segoe UI Emoji", "Segoe UI Symbol", system-ui, sans-serif; }
 button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 .muted { color: var(--muted); }
 .small { font-size: 12.5px; }
 .spacer { flex: 1; }
 
-#app { display: flex; height: 100vh; }
+/* border-top: durchgängige Linie direkt unter der Fenster-Titelleiste, wie die übrigen Ränder */
+#app { display: flex; height: 100%; overflow: hidden; border-top: 1px solid var(--line); }
 
 /* ---------------- Seitenleiste */
 #sidebar { width: 250px; flex: none; position: relative; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 12px; gap: 10px; min-width: 0; }
 #sidebarResize { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 3; }
 .sidebarTop { display: flex; gap: 6px; align-items: center; }
-.sidebarTop #newChat { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#newChat { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tabs { display: flex; gap: 4px; flex: 1; min-width: 0; }
+#tabs .tab { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; }
+#tabs .tab .icon { font-size: 14px; }
 /* eingeklappt: schmale Leiste mit ☰, ＋, ⚙ und Verbindungspunkt */
 #sidebar.collapsed { width: 52px !important; padding: 12px 6px; align-items: center; }
 #sidebar.collapsed #sidebarResize, #sidebar.collapsed #projectArea, #sidebar.collapsed #chatList, #sidebar.collapsed #connectionText,
-#sidebar.collapsed #settingsButton .label { display: none; }
+#sidebar.collapsed #settingsButton .label, #sidebar.collapsed #tabs .label { display: none; }
+#sidebar.collapsed #tabs { flex-direction: column; flex: none; }
+#sidebar.collapsed #tabs .tab { width: 38px; padding: 6px 0; }
 #sidebar.collapsed .sidebarTop { flex-direction: column; }
 #sidebar.collapsed #newChat { width: 38px; padding: 6px 0; text-align: center; font-size: 0; }
 #sidebar.collapsed #newChat::before { content: "＋"; font-size: 15px; }
@@ -72,15 +78,13 @@ body.resizing.rows { cursor: row-resize; }
 .toggle.on { color: var(--text); border-color: var(--accentLine); background: var(--accentSoft); }
 
 /* ---------------- Kopf */
-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-header { display: flex; align-items: center; gap: 16px; padding: 8px 18px; border-bottom: 1px solid var(--line); }
-#tabs { display: flex; gap: 4px; }
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
 .tab { background: none; border: 0; padding: 6px 12px; border-radius: 8px; cursor: pointer; color: var(--muted); }
 .tab.active { color: var(--text); background: var(--surface); }
-#modelStatus { margin-left: auto; min-width: 0; font-size: 12.5px; display: flex; align-items: center; column-gap: 14px; row-gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
+#modelStatus { min-width: 0; font-size: 12px; display: flex; align-items: center; column-gap: 14px; row-gap: 2px; flex-wrap: wrap; justify-content: flex-end; }
 #modelStatus .model { display: flex; align-items: center; gap: 6px; color: var(--text); }
 #modelStatus .state { color: var(--green); } #modelStatus .state.loading { color: var(--yellow); }
-#live { flex: none; display: flex; gap: 14px; align-items: center; color: var(--muted); white-space: nowrap; }
+#live { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; gap: 14px; align-items: center; color: var(--muted); white-space: nowrap; }
 #live b { color: var(--text); font-weight: 600; } #live .accent { color: var(--accent); font-weight: 600; }
 .progressRow { display: flex; align-items: center; gap: 10px; margin: 6px 0 2px; font-size: 12.5px; }
 .progressBar { flex: 1; height: 8px; background: var(--sidebar); border-radius: 4px; overflow: hidden; min-width: 80px; }
@@ -158,11 +162,10 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 .notice { text-align: center; color: var(--muted); font-size: 12.5px; margin: -8px auto 14px; }
 
 /* ---------------- Eingabe */
-#composer { max-width: 860px; width: calc(100% - 44px); margin: 0 auto 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 8px 10px 6px; }
+#composer { max-width: 860px; width: calc(100% - 44px); margin: 0 auto 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 8px 10px 6px; }
 #composer.dragOver { border-color: var(--accent); background: var(--dragOver); }
 #messageInput { width: 100%; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 6px 4px; max-height: 260px; }
 .bar { display: flex; align-items: center; gap: 8px; }
-#modelSelect { background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; max-width: 280px; }
 #attachments { display: flex; flex-wrap: wrap; gap: 6px; }
 #attachments:not(:empty) { padding: 4px 4px 6px; }
 .attachmentPreview { position: relative; background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 26px 4px 8px; font-size: 12.5px; display: flex; align-items: center; gap: 6px; max-width: 240px; }
@@ -201,9 +204,19 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 .settingsContent { width: min(720px, 92vw); }
 #settingsTabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
 #settingsTabs .tab.active { background: var(--surface2); }
-/* Alle Seiten in derselben Rasterzelle: Höhe = höchste Seite, nur die aktive ist sichtbar */
-#settingsPages { display: grid; }
-.settingsPage { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 10px; visibility: hidden; min-width: 0; }
+/* Alle Seiten in derselben Rasterzelle: Höhe = höchste Seite, nur die aktive ist sichtbar.
+   Passt der Dialog nicht ins Fenster, werden die Listen (Agenten, Skills, Ordner, Gedächtnis) kürzer und bekommen
+   eine eigene Scrollleiste – der Dialog selbst scrollt dann nicht. */
+#settingsPages { display: grid; grid-template-rows: minmax(0, 1fr); flex: 0 1 auto; min-height: 0; }
+.settingsPage { grid-area: 1 / 1; display: flex; flex-direction: column; gap: 10px; visibility: hidden; min-width: 0; min-height: 0; }
+.settingsPage > * { flex-shrink: 0; }
+.settingsPage > .entryList { flex-shrink: 1; min-height: 90px; overflow-y: auto; padding-right: 2px; }
+/* Agenten zweispaltig und etwas kompakter: die Standard-Agenten passen ohne Scrollleiste */
+#agentList { display: grid; grid-template-columns: 1fr 1fr; align-content: start; }
+#agentList > .muted { grid-column: 1 / -1; }
+#agentList:empty { display: none; }
+#agentList .entry { gap: 8px; padding: 5px 8px; }
+#agentList .entry .info { line-height: 1.4; }
 .settingsPage.active { visibility: visible; }
 .settingsPage > p { margin: 0; }
 #settingsSystemPrompt { resize: vertical; }
@@ -246,7 +259,6 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 .chatEntry .projectTag { font-size: 11px; color: var(--muted); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 
 /* ---------------- Eingabeleiste: Agent, Ordner */
-#agentSelect { background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; max-width: 190px; }
 #composer { position: relative; }
 #folderPanel { position: absolute; bottom: calc(100% + 6px); left: 0; right: 0; z-index: 30; background: var(--surface2); border: 1px solid var(--line);
   border-radius: 12px; padding: 12px 14px; box-shadow: 0 8px 24px var(--shadow); display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
@@ -288,9 +300,9 @@ figure .imageInfo { margin: 2px 0 0; font-size: 11px; }
 
 /* ---------------- Dateibereich (rechts), Code-Ansicht, Editor, Diff */
 #mainRow { flex: 1; display: flex; min-height: 0; }
-#mainRow > .view { min-width: 480px; }   /* der Chat wird nicht schmaler (Dateibereich daneben) */
+#mainRow > .view { min-width: 640px; }   /* der Chat wird nicht schmaler (Dateibereich daneben); 640: Knopfleiste bleibt einzeilig */
 #filesButton { flex: none; }
-#filePanel { width: 520px; flex: none; position: relative; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--bg); min-width: 0; }
+#filePanel { width: 520px; flex: none; position: relative; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--sidebar); min-width: 0; }
 #filePanel[hidden] { display: none; }
 #filePanelResize { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 2; }
 #filePanel .panelHead { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -379,9 +391,26 @@ body.draggingChat #projectNone.visible { display: flex; }
 .chatEntry[draggable="true"] { -webkit-user-drag: element; }
 .fileChip.open { cursor: pointer; } .fileChip.open:hover { text-decoration: underline; }
 
-/* Eingabeleiste: Knöpfe brechen bei schmalem Chat um, Auswahlfelder dürfen schrumpfen */
-#composer .bar { flex-wrap: wrap; row-gap: 6px; }
-#agentSelect, #modelSelect { min-width: 0; flex: 0 1 auto; text-overflow: ellipsis; }
+/* Eingabeleiste: zwei Zeilen unter dem Text; alle Bedienelemente gleich hoch, gleich gerundet, gleicher Rahmen */
+#composer .bar { gap: 6px; margin-top: 6px; }
+#composer .bar.selects { display: flex; }
+#composer .bar.actions { flex-wrap: wrap; }
+.ctl { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 0 11px;
+  background: var(--surface2); border: 1px solid var(--line); border-radius: 8px; color: var(--text); font-size: 13px; cursor: pointer; white-space: nowrap; }
+.ctl:hover { border-color: var(--lineHover); }
+.ctl.toggle { color: var(--muted); background: transparent; }
+.ctl.toggle.on { color: var(--text); border-color: var(--accentLine); background: var(--accentSoft); }
+.ctl.iconCtl { width: 32px; padding: 0; font-size: 15px; }
+.ctl.accent { background: var(--accentDark); border-color: var(--accentLine); padding: 0 16px; }
+.ctl.accent:hover { background: var(--accentHover); }
+.ctl:disabled { opacity: .5; cursor: default; }
+select.ctl { display: block; padding: 0 8px; text-overflow: ellipsis; overflow: hidden; min-width: 0; text-align: left; }
+#agentSelect { flex: 2 1 0; }
+#modelSelect { flex: 3 1 0; }
+
+/* Statuszeile unter der Eingabe: live Token/s, geladene Modelle, Dateibereich */
+#statusBar { max-width: 860px; width: calc(100% - 44px); margin: 0 auto 8px; display: flex; align-items: center; gap: 12px; min-height: 26px; padding: 0 6px; }
+#statusBar #filesButton { flex: none; font-size: 12px; padding: 2px 10px; }
 
 /* Eigene Kontextmenüs: Trennlinie, ausgegraute Einträge; Umbenennen im Ordner-Baum */
 #contextMenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }
@@ -440,3 +469,17 @@ body.draggingChat #projectNone.visible { display: flex; }
   #printArea table { display: table; }
   #printArea .dataTable td, #printArea .dataTable th { position: static; max-width: none; white-space: pre-wrap; }
 }
+
+/* Dateibereich → Bilder: Vorschaubilder der fertigen Bilder auf dem PC, nach Tag gruppiert */
+.imageGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; padding: 2px 4px 6px; }
+.imageGrid .thumb { position: relative; aspect-ratio: 1; border-radius: 7px; overflow: hidden; background: var(--surface); border: 1px solid var(--line); cursor: pointer; }
+.imageGrid { user-select: none; }
+.imageGrid .thumb.active { outline: 2px solid var(--accent); outline-offset: -1px; }
+/* markiert (Mehrfachauswahl): Rahmen und leichte Tönung über dem Bild */
+.imageGrid .thumb.selected { outline: 2px solid var(--accent); outline-offset: -1px; }
+.imageGrid .thumb.selected::after { content: ""; position: absolute; inset: 0; background: var(--accentSoft); pointer-events: none; }
+#fileImages:focus { outline: none; }
+.imageGrid .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.imageGrid .thumb:hover { border-color: var(--lineHover); }
+#fileImages > .group { margin: 8px 6px 4px; }
+#fileImages > .muted { padding: 6px 8px; }

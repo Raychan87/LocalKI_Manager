@@ -165,6 +165,18 @@ public partial class MainWindow : Window, IChatHost
         previous?.Dispose();
     }
 
+    public void SetMinWidth(double width, double scale)
+    {
+        if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(() => SetMinWidth(width, scale)); return; }
+        // CSS-Pixel → Gerätepixel → Avalonia-Einheiten; ist das Fenster schmaler, wird es verbreitert
+        double scaling = RenderScaling > 0 ? RenderScaling : 1;
+        MinWidth = Math.Max(BaseMinimumWidth, Math.Ceiling(width * (scale > 0 ? scale : 1) / scaling));
+        if (WindowState == WindowState.Normal && Bounds.Width < MinWidth) Width = MinWidth;
+    }
+
+    /// <summary>Mindestbreite aus MainWindow.axaml, bis die Oberfläche ihre eigene meldet.</summary>
+    private const double BaseMinimumWidth = 760;
+
     public void SetDarkMode(bool dark)
     {
         if (!Dispatcher.UIThread.CheckAccess()) { Dispatcher.UIThread.Post(() => SetDarkMode(dark)); return; }

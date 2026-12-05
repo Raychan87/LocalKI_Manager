@@ -16,8 +16,12 @@
     <div id="sidebarResize" title="Breite ziehen"></div>
     <div class="sidebarTop">
       <button id="sidebarToggle" class="btn flat icon" title="Seitenleiste ein-/ausklappen (Strg+B)">☰</button>
-      <button id="newChat" class="btn wide" title="Neuer Chat (Strg+N)">＋ Neuer Chat</button>
+      <nav id="tabs">
+        <button class="tab active" data-target="chatView" title="Chat"><span class="icon">💬</span><span class="label">Chat</span></button>
+        <button class="tab" data-target="imageView" title="Bilder erzeugen"><span class="icon">🎨</span><span class="label">Bilder</span></button>
+      </nav>
     </div>
+    <button id="newChat" class="btn wide" title="Neuer Chat (Strg+N)">＋ Neuer Chat</button>
     <div id="projectArea">
       <div class="group projectsHeader"><span>Projekte</span><button id="projectAdd" class="action" title="Neues Projekt">＋</button></div>
       <div id="projectList"></div>
@@ -31,15 +35,6 @@
   </aside>
 
   <main>
-    <header>
-      <nav id="tabs">
-        <button class="tab active" data-target="chatView">Chat</button>
-        <button class="tab" data-target="imageView">Bilder</button>
-      </nav>
-      <div id="live" class="small"></div>
-      <div id="modelStatus" class="muted"></div>
-      <button id="filesButton" class="toggle" title="Dateibereich: Ordner des Chats, Änderungen der KI, Anhänge">🗂 Dateien</button>
-    </header>
     <div id="mainRow">
 
     <section id="chatView" class="view">
@@ -53,17 +48,27 @@
         <div id="folderPanel" hidden></div>
       <div id="attachments"></div>
         <textarea id="messageInput" rows="1" placeholder="Nachricht … (Enter senden · Umschalt+Enter neue Zeile)"></textarea>
-        <div class="bar">
-          <label class="btn flat icon" title="Datei oder Bild anhängen">📎<input id="fileInput" type="file" multiple hidden></label>
-          <select id="agentSelect" title="Agent"></select>
-          <select id="modelSelect" title="Modell"></select>
-          <button id="folderButton" class="toggle" title="Ordner, auf die die KI in diesem Chat zugreifen darf">📁 Ordner</button>
-          <button id="toggleWeb" class="toggle on" title="Websuche erlauben">🌐 Web</button>
-          <button id="toggleImages" class="toggle on" title="Bild-Werkzeuge erlauben">🖼 Bilder</button>
-          <button id="toggleMemory" class="toggle on" title="Gedächtnis nutzen (lesen und sich etwas merken)">🧠</button>
-          <span class="spacer"></span>
-          <button id="sendButton" class="btn accent" title="Senden (Enter)">Senden</button>
+        <!-- Zeile 1: Agent und Modell teilen sich die Breite; Zeile 2: Anhang und Schalter links, Senden rechts -->
+        <div class="bar selects">
+          <select id="agentSelect" class="ctl" title="Agent"></select>
+          <select id="modelSelect" class="ctl" title="Modell"></select>
         </div>
+        <div class="bar actions">
+          <label class="ctl" title="Datei oder Bild anhängen">📎 Anhänge<input id="fileInput" type="file" multiple hidden></label>
+          <button id="folderButton" class="ctl toggle" title="Ordner, auf die die KI in diesem Chat zugreifen darf">📁 Ordner</button>
+          <button id="toggleWeb" class="ctl toggle on" title="Websuche erlauben">🌐 Web</button>
+          <button id="toggleImages" class="ctl toggle on" title="Bild-Werkzeuge erlauben">🖼 Bilder</button>
+          <button id="toggleMemory" class="ctl toggle on" title="Gedächtnis nutzen (lesen und sich etwas merken)">🧠 Gedächtnis</button>
+          <span class="spacer"></span>
+          <button id="sendButton" class="ctl accent" title="Senden (Enter)">Senden</button>
+        </div>
+      </div>
+      <!-- Statuszeile: live Token/s links, geladene Modelle und Dateibereich rechts -->
+      <div id="statusBar">
+        <div id="live" class="small"></div>
+        <span class="spacer"></span>
+        <div id="modelStatus" class="muted"></div>
+        <button id="filesButton" class="toggle" title="Dateibereich: Ordner des Chats, Änderungen der KI, Anhänge, Bilder des PCs">🗂 Dateien</button>
       </div>
     </section>
 
@@ -90,6 +95,7 @@
           <button class="tab active" data-page="fileTree">Ordner</button>
           <button class="tab" data-page="fileChanges">Geändert</button>
           <button class="tab" data-page="fileAttachments">Anhänge</button>
+          <button class="tab" data-page="fileImages" title="Fertige Bilder auf dem PC (Bilder-Ordner von ComfyUI, über den Bild-MCP)">ComfyUI Bilder</button>
         </nav>
         <span class="spacer"></span>
         <button id="fileRefresh" class="btn flat small" title="Neu einlesen">⟳</button>
@@ -99,6 +105,7 @@
         <div id="fileTree" class="filePage active"></div>
         <div id="fileChanges" class="filePage"></div>
         <div id="fileAttachments" class="filePage"></div>
+        <div id="fileImages" class="filePage"></div>
       </div>
       <div id="fileSplit" title="Höhe ziehen"></div>
       <div id="fileViewer" hidden>
@@ -142,7 +149,7 @@
           <label>Port Bild-MCP<input id="settingsMcpPort" type="number" min="1" max="65535"></label>
         </div>
         <label>API-Key (LLAMA_SWAP_KEY)<input id="settingsKey" type="password" autocomplete="off"></label>
-        <label class="small"><input id="settingsDeleteKey" type="checkbox"> gespeicherten Key löschen (dann gilt die Umgebungsvariable LLAMA_SWAP_KEY)</label>
+        <label class="small"><span><input id="settingsDeleteKey" type="checkbox"> gespeicherten Key löschen (dann gilt die Umgebungsvariable LLAMA_SWAP_KEY)</span></label>
       </section>
       <section id="settingsProviders" class="settingsPage">
         <p class="muted small">Neben dem Local KI Manager lassen sich Modelle anderer Dienste mit OpenAI-kompatibler Schnittstelle einbinden (z. B. Blablador, OpenRouter, Ollama, LM Studio). Sie erscheinen in der Modellauswahl unter dem Namen des Anbieters. Änderungen an Anbietern gelten sofort (ohne „Speichern &amp; verbinden“), auch für Local KI Translate.</p>

@@ -18,6 +18,8 @@ internal sealed class MainWindow : Form, IChatHost
     private bool dark;
     private readonly ChatController controller;
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
+    /// <summary>Mindestbreite, bis die Oberfläche ihre eigene meldet (<see cref="SetMinWidth"/>).</summary>
+    private const int BaseMinimumWidth = 760;
 
     public MainWindow()
     {
@@ -26,7 +28,7 @@ internal sealed class MainWindow : Form, IChatHost
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(Math.Max(800, settings.WindowWidth), Math.Max(600, settings.WindowHeight));
-        MinimumSize = new Size(760, 520);
+        MinimumSize = new Size(BaseMinimumWidth, 520);
         // Bis die Oberfläche ihr Design meldet ({type:"theme"}): nach der Einstellung, damit beim Start nichts aufblitzt
         dark = settings.Theme switch { "light" => false, "dark" => true, _ => !SystemUsesLightTheme() };
         BackColor = web.DefaultBackgroundColor = dark ? DarkBackground : LightBackground;
@@ -140,6 +142,15 @@ internal sealed class MainWindow : Form, IChatHost
         using Image image = Image.FromFile(path);
         Clipboard.SetImage(new Bitmap(image));
         return Task.CompletedTask;
+    }
+
+    public void SetMinWidth(double width, double scale)
+    {
+        if (InvokeRequired) { BeginInvoke(() => SetMinWidth(width, scale)); return; }
+        // CSS-Pixel → Gerätepixel, dazu Rahmen und Titelleiste (Fenster- minus Innenbreite); WinForms verbreitert das Fenster selbst
+        int frame = Width - ClientSize.Width;
+        int needed = (int)Math.Ceiling(width * (scale > 0 ? scale : 1)) + frame;
+        MinimumSize = new Size(Math.Max(BaseMinimumWidth, needed), MinimumSize.Height);
     }
 
     public void SetDarkMode(bool isDark)

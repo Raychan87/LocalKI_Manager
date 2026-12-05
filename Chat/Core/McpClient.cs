@@ -118,6 +118,45 @@ internal sealed class McpClient : IDisposable
         return await http.GetByteArrayAsync(i >= 0 ? baseUrl + url[i..] : url, ct);
     }
 
+    // ---------------- Bilder-Ordner des PCs (Dateibereich → „Bilder“); Pfade relativ zum Bilder-Ordner, mit „/“
+
+    /// <summary>Liste der fertigen Bilder (GET /images/), neueste zuerst.</summary>
+    public async Task<JsonArray> ListImagesAsync(CancellationToken ct)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(30000);
+        using HttpResponseMessage r = await http.GetAsync(baseUrl + "/images/", cts.Token);
+        string text = await r.Content.ReadAsStringAsync(cts.Token);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) throw new Exception("Der Bild-MCP kennt die Bilderliste noch nicht – bitte im Manager neu starten.");
+        if (!r.IsSuccessStatusCode) throw new Exception($"Bild-MCP: {(int)r.StatusCode} {text.Truncate(200)}");
+        // Das "images"-Array hängt noch am geparsten Objekt; losgelöst zurückgeben (DeepClone), sonst wirft
+        // das Wiedereinhängen in die Antwort an die Oberfläche „The node already has a parent".
+        JsonArray? images = (JsonNode.Parse(text) as JsonObject)?["images"] as JsonArray;
+        return images is null ? new JsonArray() : images.DeepClone().AsArray();
+    }
+
+    private static string Escape(string rel) => string.Join("/", rel.Split('/').Select(Uri.EscapeDataString));
+
+    /// <summary>Vorschaubild (JPEG) eines Bildes.</summary>
+    public async Task<byte[]> ThumbAsync(string rel, CancellationToken ct) => await http.GetByteArrayAsync(baseUrl + "/thumbs/" + Escape(rel), ct);
+
+    /// <summary>Bild in voller Größe.</summary>
+    public async Task<byte[]> ImageAsync(string rel, CancellationToken ct) => await http.GetByteArrayAsync(baseUrl + "/images/" + Escape(rel), ct);
+
+    /// <summary>Bild auf dem PC in den Papierkorb.</summary>
+    public async Task DeleteImageAsync(string rel, CancellationToken ct)
+    {
+        using var content = new StringContent(new JsonObject { ["path"] = rel }.ToJsonString(), Encoding.UTF8, "application/json");
+        using HttpResponseMessage r = await http.PostAsync(baseUrl + "/images/delete", content, ct);
+        if (!r.IsSuccessStatusCode)
+        {
+            string text = await r.Content.ReadAsStringAsync(ct);
+            string? error = null;
+            try { error = JsonNode.Parse(text)?["error"]?.GetValue<string>(); } catch { }
+            throw new Exception(error ?? $"Bild-MCP: {(int)r.StatusCode}");
+        }
+    }
+
     private static int? Int(JsonNode? n) => n is JsonValue v && v.TryGetValue(out double d) ? (int)d : null;
 
     private async Task<JsonNode?> RpcAsync(string method, JsonObject parameters, Action<McpProgress>? onProgress, CancellationToken ct, int timeoutMs)

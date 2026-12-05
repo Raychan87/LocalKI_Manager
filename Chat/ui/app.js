@@ -656,6 +656,7 @@ function showTab(target) {
   // Dateibereich gehört zum Chat
   $("#filesButton").hidden = target !== "chatView";
   $("#filePanel").hidden = target !== "chatView" || !files.wanted;
+  fitLayout();
 }
 for (const r of document.querySelectorAll("#tabs .tab")) r.onclick = () => showTab(r.dataset.target);
 
@@ -1103,6 +1104,8 @@ function showAgents() {
       const skills = a.skills == null ? "" : a.skills.length ? ` · Skills: ${a.skills.length}` : " · ohne Skills";
       info.append(el("span", null, a.name), el("span", "muted small", a.description || "—"),
                   el("span", "muted small", (tools ? "Werkzeuge: " + tools : "ohne Web/Bilder") + skills + (subs.length ? " · Sub-Agenten: " + subs.join(", ") : "")));
+      // zweispaltig werden lange Zeilen gekürzt: voller Text als Tooltip
+      for (const line of info.children) line.title = line.textContent;
       const edit = el("button", "btn flat", "Bearbeiten …"); edit.onclick = () => openAgent(a);
       e.append(el("span", "icon", a.icon), info, edit);
       z.append(e);
@@ -1487,7 +1490,7 @@ const CHANGE_KINDS = {
 function setFilePanel(show) {
   files.wanted = show;
   $("#filePanel").hidden = !show || $("#chatView").hidden;
-  if (!$("#filePanel").hidden) fitPanel();
+  fitLayout();
   $("#filesButton").classList.toggle("on", show);
   if (show) refreshFilePanel();
 }
@@ -1498,10 +1501,11 @@ for (const t of document.querySelectorAll("#fileTabs .tab")) t.onclick = () => s
 function showFilePage(id) {
   for (const t of document.querySelectorAll("#fileTabs .tab")) t.classList.toggle("active", t.dataset.page === id);
   for (const p of document.querySelectorAll(".filePage")) p.classList.toggle("active", p.id === id);
+  if (id === "fileImages" && !pcImages.loaded) loadPcImages();
 }
 
 // ---------------- Größen: Seitenleiste (ein-/ausklappen, Breite), Dateibereich (Breite, Höhe der Liste); gemerkt
-const CHAT_MIN = 480, SIDEBAR_MIN = 200, SIDEBAR_MAX = 420, PANEL_MIN = 300;
+const CHAT_MIN = 640, SIDEBAR_MIN = 200, SIDEBAR_MAX = 420, PANEL_MIN = 300;
 const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
 const store = (key, value) => { try { localStorage.setItem(key, String(value)); } catch { } };
 const sidebarWidth = () => $("#sidebar").getBoundingClientRect().width;
@@ -1513,12 +1517,25 @@ function fitPanel(width) {
   $("#filePanel").style.width = w + "px";
   return w;
 }
+/**
+ * Nach jeder Größenänderung: Dateibereich einpassen und dem Fenster die Mindestbreite melden
+ * (Seitenleiste + Chat + ggf. Dateibereich), damit rechts nichts abgeschnitten wird. scale = Gerätepixel je CSS-Pixel (inkl. Zoom).
+ */
+let reportedMinWidth = "";
+function fitLayout() {
+  const panelOpen = !$("#filePanel").hidden;
+  if (panelOpen) fitPanel();
+  const width = Math.ceil(sidebarWidth() + CHAT_MIN + (panelOpen ? PANEL_MIN : 0)), scale = devicePixelRatio || 1;
+  if (`${width}/${scale}` === reportedMinWidth) return;
+  reportedMinWidth = `${width}/${scale}`;
+  post({ type: "minWidth", width, scale });
+}
 function setSidebarWidth(w) { $("#sidebar").style.width = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, w)) + "px"; }
 function setSidebarCollapsed(collapsed) {
   $("#sidebar").classList.toggle("collapsed", collapsed);
   $("#sidebarToggle").title = (collapsed ? "Seitenleiste ausklappen" : "Seitenleiste einklappen") + " (Strg+B)";
   store("sidebarCollapsed", collapsed ? 1 : 0);
-  if (!$("#filePanel").hidden) fitPanel();
+  fitLayout();
 }
 $("#sidebarToggle").onclick = () => setSidebarCollapsed(!$("#sidebar").classList.contains("collapsed"));
 addEventListener("keydown", (e) => {
@@ -1528,7 +1545,8 @@ if (Number(stored("sidebarWidth")) >= SIDEBAR_MIN) setSidebarWidth(Number(stored
 if (stored("sidebarCollapsed") === "1") setSidebarCollapsed(true);
 if (Number(stored("filePanelWidth")) >= PANEL_MIN) $("#filePanel").style.width = stored("filePanelWidth") + "px";
 if (stored("fileListHeight")) $("#filePanel").style.setProperty("--listHeight", stored("fileListHeight") + "px");
-addEventListener("resize", () => { if (!$("#filePanel").hidden) fitPanel(); });
+addEventListener("resize", fitLayout);
+fitLayout();
 
 /** Ziehen mit der Maus: move(ev) bei Bewegung, done() am Ende. */
 function drag(e, rows, move, done) {
@@ -1541,7 +1559,12 @@ function drag(e, rows, move, done) {
   document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
 }
 $("#sidebarResize").onmousedown = (e) => drag(e, false,
-  (ev) => { setSidebarWidth(ev.clientX); if (!$("#filePanel").hidden) fitPanel(); },
+  (ev) => {
+    // nur so breit, dass Chat und Dateibereich ihr Minimum behalten (sonst würde das Fenster breiter)
+    const room = innerWidth - CHAT_MIN - ($("#filePanel").hidden ? 0 : PANEL_MIN);
+    setSidebarWidth(Math.min(ev.clientX, Math.max(sidebarWidth(), room)));
+    fitLayout();
+  },
   () => store("sidebarWidth", Math.round(sidebarWidth())));
 $("#filePanelResize").onmousedown = (e) => drag(e, false,
   (ev) => fitPanel(innerWidth - ev.clientX),
@@ -1558,6 +1581,7 @@ function refreshFilePanel() {
   loadFolder("", $("#fileTree"));
   showChangeList();
   showAttachmentList();
+  if ($("#fileImages").classList.contains("active")) loadPcImages();
 }
 
 let foldersTimer = null;
@@ -1613,6 +1637,7 @@ function formatSize(b) { return b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).t
 
 function markOpenFile() {
   for (const r of document.querySelectorAll("#fileTree .treeRow")) r.classList.toggle("active", files.open?.source === "folder" && r.dataset.path === files.open.path);
+  for (const t of document.querySelectorAll("#fileImages .thumb")) t.classList.toggle("active", files.open?.source === "pcImage" && t.dataset.path === files.open.path);
 }
 
 // ---------------- Kontextmenü im Ordner-Baum: Aktionen des Nutzers (auch bei „Nur lesen“ – das gilt nur für die KI;
@@ -1896,7 +1921,14 @@ function showFile(m) {
   if (m.text == null) {
     files.open = { source: m.source, path: m.path, name: m.name };
     const title = m.source === "attachment" ? m.name : m.path;
-    showViewer(title, m.size + (m.preview?.modified ? " · " + m.preview.modified : ""), previewView(m.preview || { kind: "other" }), [external]);
+    let actions = [external];
+    if (m.source === "pcImage") {
+      // Bild vom PC: kein Standardprogramm (liegt ggf. auf einem anderen Rechner), dafür anhängen
+      const attach = el("button", "btn flat small", "📎 Anhängen"); attach.title = "Als Anhang an den Chat";
+      attach.onclick = () => post({ type: "pcImageAction", action: "attach", path: m.path });
+      actions = [attach];
+    }
+    showViewer(title, m.size + (m.preview?.modified ? " · " + m.preview.modified : ""), previewView(m.preview || { kind: "other" }), actions);
     markOpenFile();
     runAfterOpen(m);
     return;
@@ -1912,13 +1944,19 @@ function showFile(m) {
     onDirty: (d) => { open.dirty = d; save.disabled = !d; $("#viewerInfo").textContent = m.size + (d ? " · geändert" : ""); },
   });
   // Bearbeiten und Suchen gehen im Text (bei Dokumenten und Tabellen erst dorthin umschalten)
-  edit.onclick = () => { open.showText?.(); open.editor.setReadOnly(false); edit.hidden = true; save.hidden = false; save.disabled = true; open.editor.focus(); };
+  // Abbrechen: Bearbeiten beenden, Ungespeichertes verwerfen (nach Rückfrage) – die Datei wird neu geladen
+  const cancel = el("button", "btn flat small", "Abbrechen"); cancel.hidden = true; cancel.title = "Bearbeiten beenden, Änderungen verwerfen";
+  cancel.onclick = () => {
+    if (open.dirty && !confirm(`Änderungen an „${open.name}“ verwerfen?`)) return;
+    open.dirty = false; files.open = null; openFolderFile(open.path);
+  };
+  edit.onclick = () => { open.showText?.(); open.editor.setReadOnly(false); edit.hidden = true; save.hidden = false; cancel.hidden = false; save.disabled = true; open.editor.focus(); };
   save.onclick = () => doSave(open.editor.text());
   findButton.onclick = () => { open.showText?.(); open.editor.find(!open.editor.root.querySelector("textarea").readOnly); };
   files.open = open;
   const info = m.size + (m.source === "attachment" ? " · Anhang" : open.writable ? "" : " · nur lesen");
   let content = open.editor.root;
-  const actions = [findButton, edit, save, external];
+  const actions = [findButton, edit, cancel, save, external];
   // CSV/TSV: Tabelle oder Text; Markdown/AsciiDoc: fertige Ansicht oder Text
   const kind = docKind(m.name);
   if (kind) {
@@ -2073,6 +2111,143 @@ function showAttachmentList() {
   }
 }
 
+// ---------------- Bilder des PCs (Bilder-Ordner von ComfyUI über den Bild-MCP; klappt auch vom Notebook)
+
+// selected: markierte Pfade (Mehrfachauswahl wie im Explorer: Strg = einzeln, Umschalt = Bereich ab anchor)
+const pcImages = { loaded: false, list: [], pending: new Map(), cache: new Map(), observer: null, counter: 0, selected: new Set(), anchor: null };
+
+function loadPcImages() {
+  pcImages.loaded = true;
+  if (!pcImages.list.length) { const z = $("#fileImages"); z.innerHTML = ""; z.append(el("div", "muted small", "lädt …")); }
+  post({ type: "pcImages" });
+}
+
+function dayLabel(d) {
+  const today = new Date().toDateString(), yesterday = new Date(Date.now() - 864e5).toDateString();
+  if (d.toDateString() === today) return "Heute";
+  if (d.toDateString() === yesterday) return "Gestern";
+  return d.toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+/** Raster der Vorschaubilder, neueste zuerst, je Tag eine Gruppe; Vorschaubilder erst laden, wenn sie sichtbar werden. */
+function showPcImages(m) {
+  const z = $("#fileImages"); z.innerHTML = "";
+  pcImages.list = m.images || [];
+  // Auswahl behalten, soweit die Bilder noch da sind
+  const paths = new Set(pcImages.list.map((i) => i.path));
+  for (const p of [...pcImages.selected]) if (!paths.has(p)) pcImages.selected.delete(p);
+  if (!paths.has(pcImages.anchor)) pcImages.anchor = null;
+  pcImages.observer?.disconnect();
+  if (m.error) { z.append(el("div", "muted small", m.error)); pcImages.loaded = false; return; }
+  if (!pcImages.list.length) { z.append(el("div", "muted small", "Noch keine fertigen Bilder auf dem PC.")); return; }
+  pcImages.observer = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) { pcImages.observer.unobserve(e.target); requestThumb(e.target); }
+  }, { root: $("#fileLists"), rootMargin: "300px" });
+  let grid = null, group = null;
+  for (const image of pcImages.list) {
+    const d = new Date(image.modified * 1000);
+    const g = dayLabel(d);
+    if (g !== group) { group = g; z.append(el("div", "group", g)); grid = el("div", "imageGrid"); z.append(grid); }
+    const t = el("div", "thumb"); t.dataset.path = image.path;
+    t.title = `${image.path}\n${d.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · ${formatSize(image.size)}`;
+    t.onclick = (ev) => clickPcImage(ev, image);
+    t.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      // Rechtsklick außerhalb der Auswahl: nur dieses Bild markieren (wie im Explorer)
+      if (!pcImages.selected.has(image.path)) selectPcImages([image.path], image.path);
+      pcImageMenu(ev, image);
+    };
+    grid.append(t);
+    if (pcImages.cache.has(image.path)) setThumb(t, pcImages.cache.get(image.path));
+    else pcImages.observer.observe(t);
+  }
+  markOpenFile();
+  markPcSelection();
+}
+
+/** Klick: allein markieren und öffnen; Strg: dazu/weg; Umschalt: Bereich ab dem letzten Klick (mit Strg: zur Auswahl dazu). */
+function clickPcImage(ev, image) {
+  const ctrl = ev.ctrlKey || ev.metaKey;
+  if (ev.shiftKey && pcImages.anchor) {
+    const order = pcImages.list.map((i) => i.path);
+    const a = order.indexOf(pcImages.anchor), b = order.indexOf(image.path);
+    const range = order.slice(Math.min(a, b), Math.max(a, b) + 1);
+    selectPcImages(ctrl ? [...pcImages.selected, ...range] : range, pcImages.anchor);
+    return;
+  }
+  if (ctrl) {
+    const next = new Set(pcImages.selected);
+    if (next.has(image.path)) next.delete(image.path); else next.add(image.path);
+    selectPcImages([...next], image.path);
+    return;
+  }
+  selectPcImages([image.path], image.path);
+  openPcImage(image);
+}
+
+function selectPcImages(paths, anchor) {
+  pcImages.selected = new Set(paths);
+  pcImages.anchor = anchor;
+  markPcSelection();
+}
+function markPcSelection() {
+  for (const t of document.querySelectorAll("#fileImages .thumb")) t.classList.toggle("selected", pcImages.selected.has(t.dataset.path));
+}
+
+// Tastatur, wenn die Bilder den Fokus haben: Strg+A alle, Entf löschen, Esc Auswahl aufheben
+$("#fileImages").tabIndex = -1;
+$("#fileImages").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); selectPcImages(pcImages.list.map((i) => i.path), pcImages.anchor); }
+  else if (e.key === "Delete" && pcImages.selected.size) { e.preventDefault(); deletePcImages(selectedPcImages()); }
+  else if (e.key === "Escape" && pcImages.selected.size) { e.preventDefault(); selectPcImages([], null); }
+});
+
+const selectedPcImages = () => pcImages.list.filter((i) => pcImages.selected.has(i.path));
+
+function deletePcImages(images) {
+  if (!images.length) return;
+  const question = images.length === 1 ? `„${images[0].path.split("/").pop()}“ auf dem PC in den Papierkorb verschieben?`
+                                       : `${images.length} Bilder auf dem PC in den Papierkorb verschieben?`;
+  if (!confirm(question)) return;
+  if (files.open?.source === "pcImage" && images.some((i) => i.path === files.open.path)) closeViewer();
+  if (images.length === 1) post({ type: "pcImageAction", action: "delete", path: images[0].path });
+  else post({ type: "pcImageAction", action: "delete", paths: images.map((i) => i.path) });
+}
+
+function requestThumb(t) {
+  const id = "t" + (++pcImages.counter);
+  pcImages.pending.set(id, t);
+  post({ type: "pcThumb", id, path: t.dataset.path });
+}
+function setThumb(t, data) { const i = el("img"); i.src = data; i.alt = ""; i.draggable = false; t.append(i); }
+function pcThumb(m) {
+  const t = pcImages.pending.get(m.id); pcImages.pending.delete(m.id);
+  if (!t) return;
+  if (m.data) { pcImages.cache.set(t.dataset.path, m.data); setThumb(t, m.data); }
+  else t.append(el("span", "muted small", "?"));
+}
+
+function openPcImage(image) {
+  if (files.open?.source === "pcImage" && files.open.path === image.path) return;
+  if (!leaveOpenFile()) return;
+  post({ type: "pcImageOpen", path: image.path, modified: new Date(image.modified * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) });
+}
+
+/** Kontextmenü für die markierten Bilder; Kopieren und Eingabebild gehen nur mit einem Bild. */
+function pcImageMenu(ev, image) {
+  const images = selectedPcImages(), many = images.length > 1;
+  const action = (a) => many ? post({ type: "pcImageAction", action: a, paths: images.map((i) => i.path) })
+                             : post({ type: "pcImageAction", action: a, path: image.path });
+  showMenu(ev.clientX, ev.clientY, [
+    [many ? `📎 ${images.length} Bilder an den Chat anhängen` : "📎 Als Anhang an den Chat", () => action("attach")],
+    ["🎨 Als Eingabebild (Bilder)", () => { showTab("imageView"); action("input"); }, many],
+    ["📋 Bild kopieren", () => action("copy"), many],
+    [many ? `💾 ${images.length} Bilder speichern in …` : "💾 Speichern unter …", () => action("save")],
+    null,
+    [many ? `🗑 ${images.length} Bilder löschen (auf dem PC, Papierkorb)` : "🗑 Löschen (auf dem PC, Papierkorb)", () => deletePcImages(many ? images : [image])],
+  ]);
+}
+
 addEventListener("keydown", (e) => {
   // Strg+S im Dateibereich auch, wenn der Fokus nicht im Editor steht
   if (!e.defaultPrevented && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && files.open?.editor && files.open.dirty) {
@@ -2180,6 +2355,8 @@ bridge.listen((m) => {
       }
       break;
     case "fileAction": fileAction(m); break;
+    case "pcImages": showPcImages(m); break;
+    case "pcThumb": pcThumb(m); break;
     case "fileImage": fileImage(m); break;
     case "pasteText": pasteText(m.text); break;
     case "imageProgress": fillProgress($("#imageStatus"), m); break;

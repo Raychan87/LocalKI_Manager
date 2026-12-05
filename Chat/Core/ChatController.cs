@@ -31,6 +31,12 @@ internal interface IChatHost
 
     /// <summary>Ordner wählen; null = abgebrochen.</summary>
     Task<string?> PickFolderAsync(string title);
+
+    /// <summary>
+    /// Mindestbreite der Oberfläche in CSS-Pixeln (Seitenleiste + Chat + ggf. Dateibereich); scale = Gerätepixel je CSS-Pixel
+    /// (Bildschirmskalierung und Zoom). Das Fenster wird nicht schmaler und ggf. verbreitert.
+    /// </summary>
+    void SetMinWidth(double width, double scale);
 }
 
 /// <summary>
@@ -286,6 +292,9 @@ internal sealed class ChatController : IDisposable
                 case "theme":
                     host.SetDarkMode(m!["dark"]?.GetValue<bool>() ?? true);
                     break;
+                case "minWidth":
+                    host.SetMinWidth(m!["width"]?.GetValue<double>() ?? 0, m["scale"]?.GetValue<double>() ?? 1);
+                    break;
                 case "toolToggles":
                     settings.ImageToolsEnabled = m!["images"]?.GetValue<bool>() ?? true;
                     settings.WebToolsEnabled = m["web"]?.GetValue<bool>() ?? true;
@@ -468,6 +477,10 @@ internal sealed class ChatController : IDisposable
                 case "fileSaveAs": await SaveFileAsAsync(m!); break;
                 case "fileImage": PostFileImage(m!); break;
                 case "capture": await CaptureAsync(m!); break;
+                case "pcImages": await PostPcImagesAsync(); break;
+                case "pcThumb": await PostPcThumbAsync(m!); break;
+                case "pcImageOpen": await OpenPcImageAsync(m!); break;
+                case "pcImageAction": await PcImageActionAsync(m!); break;
                 case "pasteText": Post(new JsonObject { ["type"] = "pasteText", ["text"] = await host.ReadTextAsync() }); break;
                 case "renameChat":
                 {
@@ -833,6 +846,163 @@ internal sealed class ChatController : IDisposable
         await File.WriteAllBytesAsync(temp, png);
         await host.CopyImageAsync(temp);
         Post(ChatRunner.Notice("Bild der Ansicht kopiert."));
+    }
+
+    // ---------------- Bilder-Ordner des PCs (Dateibereich → „Bilder“): über den Bild-MCP, klappt auch vom Notebook
+
+    private static string ImageMime(string path) => FilePreview.MimeType(path) is var m && m.StartsWith("image/") ? m : "image/png";
+
+    private async Task PostPcImagesAsync()
+    {
+        try { Post(new JsonObject { ["type"] = "pcImages", ["images"] = await mcp.ListImagesAsync(CancellationToken.None) }); }
+        catch (Exception ex) { Post(new JsonObject { ["type"] = "pcImages", ["images"] = new JsonArray(), ["error"] = McpError(ex) }); }
+    }
+
+    private static string McpError(Exception ex) => ex is HttpRequestException or TaskCanceledException
+        ? "Bild-MCP nicht erreichbar (" + ex.Message + ")" : ex.Message;
+
+    private async Task PostPcThumbAsync(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        string? data = null;
+        try { data = "data:image/jpeg;base64," + Convert.ToBase64String(await mcp.ThumbAsync(path, CancellationToken.None)); }
+        catch { }
+        Post(new JsonObject { ["type"] = "pcThumb", ["id"] = m["id"]?.GetValue<string>(), ["data"] = data });
+    }
+
+    /// <summary>Bild groß in der Ansicht des Dateibereichs.</summary>
+    private async Task OpenPcImageAsync(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            byte[] data = await mcp.ImageAsync(path, CancellationToken.None);
+            Post(new JsonObject
+            {
+                ["type"] = "file", ["source"] = "pcImage", ["path"] = path, ["name"] = path.Split('/')[^1], ["text"] = null,
+                ["size"] = FileTools.Size(data.Length), ["writable"] = false,
+                ["preview"] = new JsonObject
+                {
+                    ["kind"] = "image", ["data"] = $"data:{ImageMime(path)};base64,{Convert.ToBase64String(data)}",
+                    ["modified"] = m["modified"]?.GetValue<string>(),
+                },
+            });
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Bild nicht geladen: " + McpError(ex))); }
+    }
+
+    /// <summary>Rechtsklick auf ein Bild: attach (Chat), input (Eingabebild „Bilder“), copy, save, delete.</summary>
+    private async Task PcImageActionAsync(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "", action = m["action"]?.GetValue<string>() ?? "";
+        string name = path.Split('/')[^1];
+        // Mehrfachauswahl: paths statt path
+        if (m["paths"] is JsonArray many)
+        {
+            await PcImagesActionAsync(many.Select(n => n?.GetValue<string>() ?? "").Where(x => x.Length > 0).ToList(), action);
+            return;
+        }
+        try
+        {
+            if (action == "delete")
+            {
+                await mcp.DeleteImageAsync(path, CancellationToken.None);
+                Post(ChatRunner.Notice("In den Papierkorb (auf dem PC): " + name));
+                await PostPcImagesAsync();
+                return;
+            }
+            byte[] data = await mcp.ImageAsync(path, CancellationToken.None);
+            switch (action)
+            {
+                case "attach":
+                case "input":
+                    Post(new JsonObject
+                    {
+                        ["type"] = "attachment", ["target"] = action == "input" ? "image" : "chat", ["name"] = name,
+                        ["mime"] = ImageMime(path), ["data"] = Convert.ToBase64String(data),
+                    });
+                    break;
+                case "copy":
+                {
+                    string temp = Path.Combine(Path.GetTempPath(), "local-ki-chat-copy" + Path.GetExtension(name));
+                    await File.WriteAllBytesAsync(temp, data);
+                    await host.CopyImageAsync(temp);
+                    Post(ChatRunner.Notice("Bild kopiert."));
+                    break;
+                }
+                case "save":
+                {
+                    string? target = await host.AskSaveFileAsync("Bild speichern unter", name, Path.GetExtension(name));
+                    if (target == null) return;
+                    await File.WriteAllBytesAsync(target, data);
+                    Post(ChatRunner.Notice("Gespeichert: " + target));
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Bild: " + McpError(ex))); }
+    }
+
+    /// <summary>Aktion für mehrere Bilder des PCs (Dateibereich → ComfyUI Bilder): anhängen, in einen Ordner speichern, löschen.</summary>
+    private async Task PcImagesActionAsync(List<string> paths, string action)
+    {
+        if (paths.Count == 0) return;
+        string? folder = null;
+        if (action == "save" && (folder = await host.PickFolderAsync("Bilder speichern in")) == null) return;
+        int done = 0;
+        var errors = new List<string>();
+        foreach (string path in paths)
+        {
+            string name = path.Split('/')[^1];
+            try
+            {
+                switch (action)
+                {
+                    case "delete":
+                        await mcp.DeleteImageAsync(path, CancellationToken.None);
+                        break;
+                    case "attach":
+                    {
+                        byte[] data = await mcp.ImageAsync(path, CancellationToken.None);
+                        Post(new JsonObject
+                        {
+                            ["type"] = "attachment", ["target"] = "chat", ["name"] = name,
+                            ["mime"] = ImageMime(path), ["data"] = Convert.ToBase64String(data),
+                        });
+                        break;
+                    }
+                    case "save":
+                    {
+                        byte[] data = await mcp.ImageAsync(path, CancellationToken.None);
+                        await File.WriteAllBytesAsync(FreeFileName(Path.Combine(folder!, name)), data);
+                        break;
+                    }
+                    default: return;
+                }
+                done++;
+            }
+            catch (Exception ex) { errors.Add(name + ": " + McpError(ex)); }
+        }
+        string summary = action switch
+        {
+            "delete" => $"{done} Bilder in den Papierkorb (auf dem PC).",
+            "save" => $"{done} Bilder gespeichert in: {folder}",
+            _ => $"{done} Bilder angehängt.",
+        };
+        Post(ChatRunner.Notice(errors.Count == 0 ? summary : summary + " Fehler: " + string.Join("; ", errors)));
+        if (action == "delete") await PostPcImagesAsync();
+    }
+
+    /// <summary>Freier Dateiname: „bild.png“, sonst „bild (2).png“, „bild (3).png“ …</summary>
+    private static string FreeFileName(string path)
+    {
+        if (!File.Exists(path)) return path;
+        string folder = Path.GetDirectoryName(path)!, stem = Path.GetFileNameWithoutExtension(path), extension = Path.GetExtension(path);
+        for (int i = 2; ; i++)
+        {
+            string candidate = Path.Combine(folder, $"{stem} ({i}){extension}");
+            if (!File.Exists(candidate)) return candidate;
+        }
     }
 
     /// <summary>Anhang ansehen: Textdateien im Dateibereich, andere mit dem Standardprogramm.</summary>
