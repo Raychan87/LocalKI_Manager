@@ -17,6 +17,15 @@ internal interface IChatHost
 
     Task CopyImageAsync(string path);
 
+    /// <summary>Text aus der Zwischenablage (eigenes Kontextmenü → Einfügen); null = keiner.</summary>
+    Task<string?> ReadTextAsync();
+
+    /// <summary>
+    /// Bild (PNG) eines Ausschnitts der Oberfläche; Rechteck in CSS-Pixeln, viewWidth = Breite der Oberfläche in CSS-Pixeln
+    /// (daraus der Maßstab). null = geht auf diesem System nicht (Linux: WebKitGTK bietet das nicht).
+    /// </summary>
+    Task<byte[]?> CapturePngAsync(double x, double y, double width, double height, double viewWidth);
+
     /// <summary>Die Oberfläche ist jetzt hell bzw. dunkel: Fenster (Titelleiste, Hintergrund) anpassen.</summary>
     void SetDarkMode(bool dark);
 
@@ -433,6 +442,33 @@ internal sealed class ChatController : IDisposable
                     PostChatList();
                     break;
                 }
+                case "chatMove":
+                {
+                    // Chat in ein Projekt verschieben bzw. heraus (projectId null); Einstellungen des Chats bleiben
+                    string id = m!["id"]!.GetValue<string>();
+                    string? projectId = Projects.Load(m["projectId"]?.GetValue<string>())?.Id;
+                    Conversation? c = chat?.Id == id ? chat : History.Load(id);
+                    if (c == null || c.ProjectId == projectId) break;
+                    c.ProjectId = projectId;
+                    if (c.Messages.Count > 0 && (c != chat || running == null)) History.Save(c, touch: false);
+                    if (c == chat) Post(new JsonObject { ["type"] = "chatProject", ["id"] = id, ["projectId"] = projectId });
+                    PostChatList();
+                    break;
+                }
+                case "changeGet": PostChange(m!["id"]?.GetValue<string>() ?? ""); break;
+                case "folderList": PostFolder(m!); break;
+                case "fileOpen": PostFile(m!); break;
+                case "fileSave": await SaveFileAsync(m!); break;
+                case "attachmentOpen": OpenAttachment(m!); break;
+                case "fileExternal": OpenExternal(m!); break;
+                case "fileRename": UserFileAction(m!, "rename"); break;
+                case "fileDuplicate": UserFileAction(m!, "duplicate"); break;
+                case "fileDelete": await DeleteUserFileAsync(m!); break;
+                case "fileAttach": AttachFile(m!); break;
+                case "fileSaveAs": await SaveFileAsAsync(m!); break;
+                case "fileImage": PostFileImage(m!); break;
+                case "capture": await CaptureAsync(m!); break;
+                case "pasteText": Post(new JsonObject { ["type"] = "pasteText", ["text"] = await host.ReadTextAsync() }); break;
                 case "renameChat":
                 {
                     string id = m!["id"]!.GetValue<string>();
@@ -564,12 +600,12 @@ internal sealed class ChatController : IDisposable
     // ------------------------------------------------------------------ Rückfragen (Datei-Werkzeuge, Befehle)
 
     /// <summary>Rückfrage in der Oberfläche zeigen und auf „Erlauben“/„Ablehnen“ warten (Stopp = abgelehnt).</summary>
-    private async Task<bool> ConfirmAsync(string title, string detail, CancellationToken ct)
+    private async Task<bool> ConfirmAsync(string title, FileChange change, CancellationToken ct)
     {
         string id = Guid.NewGuid().ToString("N")[..10];
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         confirmations[id] = answer;
-        Post(new JsonObject { ["type"] = "confirm", ["id"] = id, ["title"] = title, ["detail"] = detail });
+        Post(new JsonObject { ["type"] = "confirm", ["id"] = id, ["title"] = title, ["change"] = ChangeJson(change, full: true) });
         using (ct.Register(() => answer.TrySetCanceled()))
         {
             try { return await answer.Task; }
@@ -579,6 +615,246 @@ internal sealed class ChatController : IDisposable
                 Post(new JsonObject { ["type"] = "confirmDone", ["id"] = id });
             }
         }
+    }
+
+    // ------------------------------------------------------------------ Geändert (Datei-Aktionen der KI je Chat)
+
+    private static string ChangesFolder(string chatId) => Path.Combine(History.FilesFolder(chatId), "changes");
+
+    private static JsonObject ChangeJson(FileChange c, bool full) => new()
+    {
+        ["id"] = c.Id, ["kind"] = c.Kind, ["path"] = c.Path, ["target"] = c.Target, ["time"] = c.Time.ToString("o"),
+        ["detail"] = c.Detail, ["shell"] = c.Shell,
+        ["before"] = full ? c.Before : null, ["after"] = full ? c.After : null,
+    };
+
+    /// <summary>Ausgeführte Datei-Aktion im Chat festhalten (Inhalt vorher/nachher als Datei, Kurzfassung im Chat).</summary>
+    private void RecordChange(Conversation c, FileChange change)
+    {
+        try
+        {
+            Directory.CreateDirectory(ChangesFolder(c.Id));
+            File.WriteAllText(Path.Combine(ChangesFolder(c.Id), change.Id + ".json"), System.Text.Json.JsonSerializer.Serialize(change));
+        }
+        catch { }
+        c.Changes.Add(new ChangeSummary { Id = change.Id, Kind = change.Kind, Path = change.Path, Target = change.Target, Time = change.Time });
+        if (chat == c) Post(new JsonObject { ["type"] = "fileChanged", ["change"] = ChangeJson(change, full: false) });
+    }
+
+    private void PostChange(string id)
+    {
+        if (chat == null || id.Contains('/') || id.Contains('\\') || id.Contains("..")) return;
+        string file = Path.Combine(ChangesFolder(chat.Id), id + ".json");
+        if (!File.Exists(file)) { Post(ChatRunner.Notice("Diese Änderung ist nicht mehr gespeichert.")); return; }
+        FileChange? change = System.Text.Json.JsonSerializer.Deserialize<FileChange>(File.ReadAllText(file));
+        if (change != null) Post(new JsonObject { ["type"] = "change", ["change"] = ChangeJson(change, full: true) });
+    }
+
+    // ------------------------------------------------------------------ Dateibereich (Ordner des Chats, Anhänge)
+
+    /// <summary>Datei-Werkzeuge mit den Ordnern, die die Oberfläche gerade für den Chat gewählt hat.</summary>
+    private FileTools BrowseTools(JsonNode m)
+    {
+        List<FolderGrant> folders = m["folders"] is JsonArray a
+            ? a.Select(f => new FolderGrant { LocationId = f?["locationId"]?.GetValue<string>() ?? "", Write = f?["write"]?.GetValue<bool>() == true }).ToList()
+            : chat?.Folders ?? new();
+        return new FileTools(FileTools.Grants(folders, settings.Locations), false, PermissionModes.Yolo, (_, _, _) => Task.FromResult(false));
+    }
+
+    private void PostFolder(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        var list = new JsonArray();
+        string? error = null;
+        try
+        {
+            foreach (FileTools.Entry e in BrowseTools(m).Browse(path))
+                list.Add(new JsonObject { ["name"] = e.Name, ["path"] = e.Path, ["folder"] = e.Folder, ["size"] = e.Size, ["link"] = e.Link });
+        }
+        catch (Exception ex) { error = ex.Message; }
+        Post(new JsonObject { ["type"] = "folder", ["path"] = path, ["entries"] = list, ["error"] = error });
+    }
+
+    private void PostFile(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            FileTools tools = BrowseTools(m);
+            var (text, size, writable) = tools.Open(path);
+            Post(new JsonObject
+            {
+                ["type"] = "file", ["source"] = "folder", ["path"] = path, ["name"] = Path.GetFileName(path), ["text"] = text,
+                ["size"] = FileTools.Size(size), ["writable"] = writable,
+                // keine Textdatei: Vorschau (Bild, PDF, Tabelle, Dokument) oder nur Infos
+                ["preview"] = text == null ? FilePreview.Build(tools.FullPath(path)) : null,
+            });
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Datei nicht lesbar: " + ex.Message)); }
+    }
+
+    private async Task SaveFileAsync(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            await BrowseTools(m).SaveAsync(path, m["text"]?.GetValue<string>() ?? "");
+            Post(new JsonObject { ["type"] = "fileSaved", ["path"] = path });
+        }
+        catch (Exception ex) { Post(new JsonObject { ["type"] = "fileSaved", ["path"] = path, ["error"] = ex.Message }); }
+    }
+
+    /// <summary>Endungen, die beim Öffnen etwas ausführen würden: werden nicht mit dem Standardprogramm geöffnet.</summary>
+    private static readonly HashSet<string> RunnableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi", ".msp", ".scr",
+        ".pif", ".lnk", ".url", ".reg", ".hta", ".cpl", ".jar", ".appimage", ".sh", ".run", ".desktop", ".application", ".appref-ms",
+    };
+
+    private static void StartWithDefaultProgram(string full)
+    {
+        if (RunnableExtensions.Contains(Path.GetExtension(full)))
+            throw new Exception("ausführbare Dateien werden aus dem Chat heraus nicht gestartet.");
+        Process.Start(new ProcessStartInfo(full) { UseShellExecute = true });
+    }
+
+    /// <summary>Datei aus dem Dateibereich (Ordner oder Anhang) mit dem Standardprogramm des Systems öffnen.</summary>
+    private void OpenExternal(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            string full;
+            if (path.StartsWith(DataUrlPrefix, StringComparison.Ordinal))
+            {
+                full = Path.GetFullPath(Path.Combine(Settings.DataFolder, Uri.UnescapeDataString(path[DataUrlPrefix.Length..])));
+                if (!full.StartsWith(Path.GetFullPath(History.ChatsFolder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return;
+            }
+            else full = BrowseTools(m).FullPath(path);
+            StartWithDefaultProgram(full);
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Lässt sich nicht öffnen: " + ex.Message)); }
+    }
+
+    // ---------------- Kontextmenü im Ordner-Baum (der Nutzer, nicht die KI: auch bei „Nur lesen“, nicht unter „Geändert“)
+
+    private void UserFileAction(JsonNode m, string action)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            FileTools tools = BrowseTools(m);
+            string newPath = action == "rename" ? tools.UserRename(path, m["name"]?.GetValue<string>() ?? "") : tools.UserDuplicate(path);
+            Post(new JsonObject { ["type"] = "fileAction", ["action"] = action, ["path"] = path, ["newPath"] = newPath });
+        }
+        catch (Exception ex)
+        {
+            Post(new JsonObject { ["type"] = "fileAction", ["action"] = action, ["path"] = path, ["error"] = ex.Message });
+            Post(ChatRunner.Notice((action == "rename" ? "Nicht umbenannt: " : "Nicht dupliziert: ") + ex.Message));
+        }
+    }
+
+    private async Task DeleteUserFileAsync(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            await BrowseTools(m).UserDeleteAsync(path);
+            Post(new JsonObject { ["type"] = "fileAction", ["action"] = "delete", ["path"] = path });
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Nicht gelöscht: " + ex.Message)); }
+    }
+
+    /// <summary>Datei als Anhang an die nächste Chat-Nachricht (wie „Im Chat anhängen“ bei Bildern).</summary>
+    private void AttachFile(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            string full = BrowseTools(m).FullPath(path);
+            if (new FileInfo(full).Length > 25_000_000) throw new Exception("zu groß (max. 25 MB).");
+            Post(new JsonObject
+            {
+                ["type"] = "attachment", ["target"] = "chat", ["name"] = Path.GetFileName(full), ["mime"] = FilePreview.MimeType(full),
+                ["data"] = Convert.ToBase64String(File.ReadAllBytes(full)),
+            });
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Nicht angehängt: " + ex.Message)); }
+    }
+
+    private async Task SaveFileAsAsync(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        try
+        {
+            string full = BrowseTools(m).FullPath(path);
+            string? target = await host.AskSaveFileAsync("Speichern unter", Path.GetFileName(full), Path.GetExtension(full));
+            if (target == null) return;
+            if (Path.GetFullPath(target).Equals(Path.GetFullPath(full), StringComparison.OrdinalIgnoreCase)) return;
+            File.Copy(full, target, true);
+            Post(ChatRunner.Notice("Gespeichert: " + target));
+        }
+        catch (Exception ex) { Post(ChatRunner.Notice("Nicht gespeichert: " + ex.Message)); }
+    }
+
+    /// <summary>Bild für die fertige Ansicht von Markdown/AsciiDoc (relativer Pfad, schon zu „Ort/relativ“ aufgelöst).</summary>
+    private void PostFileImage(JsonNode m)
+    {
+        string path = m["path"]?.GetValue<string>() ?? "";
+        string? data = null;
+        try
+        {
+            string full = BrowseTools(m).FullPath(path);
+            JsonObject p = FilePreview.Build(full);
+            if (p["kind"]?.GetValue<string>() == "image") data = p["data"]?.GetValue<string>();
+            else if (Path.GetExtension(full).Equals(".svg", StringComparison.OrdinalIgnoreCase) && new FileInfo(full).Length < 5_000_000)
+                data = "data:image/svg+xml;base64," + Convert.ToBase64String(File.ReadAllBytes(full));   // als <img>: Skripte darin laufen nicht
+        }
+        catch { }
+        Post(new JsonObject { ["type"] = "fileImage", ["id"] = m["id"]?.GetValue<string>(), ["data"] = data });
+    }
+
+    /// <summary>Bild der Ansicht (Screenshot): in die Zwischenablage oder als PNG speichern.</summary>
+    private async Task CaptureAsync(JsonNode m)
+    {
+        double Get(string key) => m[key]?.GetValue<double>() ?? 0;
+        byte[]? png = await host.CapturePngAsync(Get("x"), Get("y"), Get("width"), Get("height"), Get("viewWidth"));
+        if (png == null) { Post(ChatRunner.Notice("Ein Bild der Ansicht geht auf diesem System nicht.")); return; }
+        string name = Path.GetFileNameWithoutExtension(m["name"]?.GetValue<string>() ?? "Ansicht") + ".png";
+        if (m["mode"]?.GetValue<string>() == "save")
+        {
+            string? target = await host.AskSaveFileAsync("Bild speichern unter", name, ".png");
+            if (target == null) return;
+            await File.WriteAllBytesAsync(target, png);
+            Post(ChatRunner.Notice("Gespeichert: " + target));
+            return;
+        }
+        string temp = Path.Combine(Path.GetTempPath(), "local-ki-chat-capture.png");
+        await File.WriteAllBytesAsync(temp, png);
+        await host.CopyImageAsync(temp);
+        Post(ChatRunner.Notice("Bild der Ansicht kopiert."));
+    }
+
+    /// <summary>Anhang ansehen: Textdateien im Dateibereich, andere mit dem Standardprogramm.</summary>
+    private void OpenAttachment(JsonNode m)
+    {
+        string url = m["url"]?.GetValue<string>() ?? "";
+        if (!url.StartsWith(DataUrlPrefix, StringComparison.Ordinal)) return;
+        string root = Path.GetFullPath(History.ChatsFolder);
+        string full = Path.GetFullPath(Path.Combine(Settings.DataFolder, Uri.UnescapeDataString(url[DataUrlPrefix.Length..])));
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return;
+        string? text = FileTools.ReadText(full, out long size);
+        if (text != null && text.Length > FileTools.MaxPreviewChars) text = null;
+        JsonObject? preview = text == null ? FilePreview.Build(full) : null;
+        if (text != null || preview?["kind"]?.GetValue<string>() != "other")
+            Post(new JsonObject
+            {
+                ["type"] = "file", ["source"] = "attachment", ["path"] = url, ["name"] = m["name"]?.GetValue<string>() ?? Path.GetFileName(full),
+                ["text"] = text, ["size"] = FileTools.Size(size), ["writable"] = false, ["preview"] = preview,
+            });
+        else
+            try { StartWithDefaultProgram(full); }
+            catch (Exception ex) { Post(ChatRunner.Notice("Anhang lässt sich nicht öffnen: " + ex.Message)); }
     }
 
     // ------------------------------------------------------------------ Agenten, Ordner, Projekte, Gedächtnis
@@ -788,6 +1064,10 @@ internal sealed class ChatController : IDisposable
             ["type"] = "chat", ["id"] = chat.Id, ["title"] = chat.Title, ["model"] = chat.Model,
             ["agentId"] = chat.AgentId ?? agents.Get(settings.LastAgent).Id, ["projectId"] = chat.ProjectId,
             ["folders"] = FoldersJson(chat.Folders), ["mode"] = chat.Mode, ["commands"] = chat.Commands,
+            ["changes"] = new JsonArray(chat.Changes.Select(c => (JsonNode)new JsonObject
+            {
+                ["id"] = c.Id, ["kind"] = c.Kind, ["path"] = c.Path, ["target"] = c.Target, ["time"] = c.Time.ToString("o"),
+            }).ToArray()),
             ["messages"] = new JsonArray(chat.Messages.Select((n, i) => (JsonNode)ChatRunner.ToJson(n, i)).ToArray()),
         });
     }
@@ -827,10 +1107,11 @@ internal sealed class ChatController : IDisposable
         if (m["mode"]?.GetValue<string>() is string permission) chat.Mode = PermissionModes.Normalize(permission);
         if (m["commands"] is JsonValue cv && cv.TryGetValue(out bool commands)) chat.Commands = commands;
         chat.Memory = memory;
+        Conversation runChat = chat;
         var options = new RunOptions
         {
             Agent = agent, Project = Projects.Load(chat.ProjectId), Web = webTools, Images = imageTools, Memory = memory,
-            Files = new FileTools(FileTools.Grants(chat.Folders, settings.Locations), chat.Commands, chat.Mode, ConfirmAsync),
+            Files = new FileTools(FileTools.Grants(chat.Folders, settings.Locations), chat.Commands, chat.Mode, ConfirmAsync, change => RecordChange(runChat, change)),
             Skills = Skills.For(agent, settings),
             // Sub-Agenten ohne eigenes Modell nehmen das des Chats; nicht (mehr) vorhandene Modelle fallen weg
             SubAgents = agent.SubAgents

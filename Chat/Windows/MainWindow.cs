@@ -67,7 +67,7 @@ internal sealed class MainWindow : Form, IChatHost
         w.SetVirtualHostNameToFolderMapping("data.local", Settings.DataFolder, CoreWebView2HostResourceAccessKind.Allow);
         w.Settings.AreDevToolsEnabled = Debugger.IsAttached;
         w.Settings.IsStatusBarEnabled = false;
-        w.Settings.AreDefaultContextMenusEnabled = true;   // Text kopieren/einfügen; Bilder haben ein eigenes Menü
+        w.Settings.AreDefaultContextMenusEnabled = false;  // eigene Menüs in der Oberfläche (Text, Bilder, Dateien)
         w.Settings.IsZoomControlEnabled = true;
         w.WebMessageReceived += async (_, e) => await controller.HandleMessageAsync(e.WebMessageAsJson);
         // Links nie im Fenster öffnen, sondern im Standard-Browser
@@ -91,14 +91,35 @@ internal sealed class MainWindow : Form, IChatHost
 
     public Task<string?> AskSaveFileAsync(string title, string fileName, string extension)
     {
+        bool image = FilePreview.IsImage(extension);
         using var d = new SaveFileDialog
         {
             Title = title,
             FileName = fileName,
-            Filter = $"Bild (*{extension})|*{extension}|Alle Dateien (*.*)|*.*",
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            Filter = extension.Length > 0 ? $"{(image ? "Bild" : "Datei")} (*{extension})|*{extension}|Alle Dateien (*.*)|*.*" : "Alle Dateien (*.*)|*.*",
+            InitialDirectory = Environment.GetFolderPath(image ? Environment.SpecialFolder.MyPictures : Environment.SpecialFolder.MyDocuments),
         };
         return Task.FromResult(d.ShowDialog(this) == DialogResult.OK ? d.FileName : null);
+    }
+
+    public Task<string?> ReadTextAsync() => Task.FromResult(Clipboard.ContainsText() ? Clipboard.GetText() : null);
+
+    public async Task<byte[]?> CapturePngAsync(double x, double y, double width, double height, double viewWidth)
+    {
+        if (web.CoreWebView2 == null) return null;
+        using var stream = new MemoryStream();
+        await web.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+        stream.Position = 0;
+        using var all = new Bitmap(stream);
+        // CSS-Pixel → Pixel des Bildes (Bildschirmskalierung und Zoom stecken im Maßstab)
+        double scale = viewWidth > 0 ? all.Width / viewWidth : 1;
+        var area = Rectangle.Intersect(new Rectangle(0, 0, all.Width, all.Height), Rectangle.Round(new RectangleF(
+            (float)(x * scale), (float)(y * scale), (float)(width * scale), (float)(height * scale))));
+        if (area.Width <= 0 || area.Height <= 0) return null;
+        using Bitmap part = all.Clone(area, all.PixelFormat);
+        using var output = new MemoryStream();
+        part.Save(output, System.Drawing.Imaging.ImageFormat.Png);
+        return output.ToArray();
     }
 
     public Task<string?> PickFolderAsync(string title)

@@ -30,17 +30,35 @@ const state = {
   running: [], gallery: [], imageInputs: {}, imageBusy: false, providers: [],
   agents: [], defaultAgentIds: [], locations: [], projects: [], memory: [], skills: [],
   currentProject: null,                       // in der Seitenleiste gewähltes Projekt (Filter der Chatliste)
-  chat: { projectId: null, folders: [], mode: "askChanges", commands: false },   // Einstellungen des offenen Chats
+  chat: { projectId: null, folders: [], mode: "askChanges", commands: false, changes: [] },   // Einstellungen des offenen Chats
+  chatAttachments: [],                        // Anhänge des offenen Chats (Dateibereich → „Anhänge“)
+  dragChat: null,                             // gerade gezogener Chat (Drag & Drop in Projekte)
 };
+/** Dateibereich: gewünscht offen, aufgeklappte Ordner, geöffnete Datei {source, path, editor, dirty, writable}. */
+const files = { wanted: false, expanded: new Set(), open: null, pending: new Map() };
 
 // ------------------------------------------------------------------ Markdown
 
 marked.setOptions({ gfm: true, breaks: true });
 mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "strict" });
-DOMPurify.addHook("afterSanitizeAttributes", (n) => { if (n.tagName === "A") { n.setAttribute("target", "_blank"); n.setAttribute("rel", "noopener"); } });
+/** Fertige Ansicht von Dokumenten: relative Bilder lädt C# aus dem Ordner (data-src statt src, siehe documentView). */
+let holdRelativeImages = false;
+DOMPurify.addHook("afterSanitizeAttributes", (n) => {
+  if (n.tagName === "A") { n.setAttribute("target", "_blank"); n.setAttribute("rel", "noopener"); }
+  if (holdRelativeImages && n.tagName === "IMG") {
+    const src = n.getAttribute("src") || "";
+    if (src && !/^(data:|blob:|[a-z][a-z0-9+.-]*:)/i.test(src)) { n.setAttribute("data-src", src); n.removeAttribute("src"); }
+  }
+});
 
 function markdown(target, text, finished) {
   target.innerHTML = DOMPurify.sanitize(marked.parse(text || ""));
+  decorateCode(target, finished);
+  for (const img of target.querySelectorAll("img")) setupImage(img, null);
+}
+
+/** Codeblöcke einfärben und mit Kopf (Sprache, Kopieren) versehen; Mermaid-Diagramme zeichnen (finished). */
+function decorateCode(target, finished) {
   for (const code of target.querySelectorAll("pre > code")) {
     const language = (code.className.match(/language-([\w-]+)/) || [])[1] || "";
     if (language === "mermaid" && finished) {
@@ -60,7 +78,6 @@ function markdown(target, text, finished) {
     const d = target.querySelectorAll(".mermaid");
     if (d.length) mermaid.run({ nodes: d }).catch((e) => { for (const x of d) if (!x.querySelector("svg")) { x.className = ""; x.innerHTML = "<pre></pre>"; x.firstChild.textContent = "Diagramm-Fehler: " + e.message; } });
   }
-  for (const img of target.querySelectorAll("img")) setupImage(img, null);
 }
 
 // ------------------------------------------------------------------ Hilfen
@@ -101,11 +118,16 @@ function showUser(n) {
   if (images.length || files.length) {
     const l = el("div", "attachmentList");
     for (const a of images) { const i = el("img"); i.src = a.url; i.alt = a.name; setupImage(i, null); l.append(i); }
-    for (const a of files) l.append(el("span", "fileChip", "📄 " + a.name));
+    for (const a of files) {
+      const chip = el("span", "fileChip" + (a.url ? " open" : ""), "📄 " + a.name);
+      if (a.url) { chip.title = "Anhang ansehen"; chip.onclick = () => openAttachment(a); }
+      l.append(chip);
+    }
     w.append(l);
   }
   w.dataset.text = n.text || "";
   w.dataset.attachments = String((n.attachments || []).length);
+  for (const a of n.attachments || []) if (a.url) state.chatAttachments.push(a);
   if (n.index != null) w.dataset.index = n.index;
   if (n.text) w.append(el("div", "bubble", n.text));
   const actions = el("div", "userActions");
@@ -269,7 +291,9 @@ function showToolResult(n) {
 }
 
 function showChat(c) {
+  if (state.chatId !== c.id) closeViewerForChatSwitch();
   state.chatId = c.id;
+  state.chatAttachments = [];
   const v = $("#messages"); v.innerHTML = "";
   if (!c.messages.length) {
     v.innerHTML = `<div id="welcome"><h1>Local KI Chat</h1><p class="muted">Frag etwas, häng Dateien oder Bilder an (📎, Ziehen oder Strg+V) – das Modell kann im Web suchen und Bilder erzeugen.</p></div>`;
@@ -282,7 +306,8 @@ function showChat(c) {
   regenerateButton();
   if (c.model && state.models.some((m) => m.id === c.model)) $("#modelSelect").value = c.model;
   // Einstellungen dieses Chats: Agent, Projekt, Ordner, Modus, Befehle
-  state.chat = { projectId: c.projectId || null, folders: c.folders || [], mode: c.mode || "askChanges", commands: !!c.commands };
+  state.chat = { projectId: c.projectId || null, folders: c.folders || [], mode: c.mode || "askChanges", commands: !!c.commands, changes: c.changes || [] };
+  refreshFilePanel();
   if (c.agentId && state.agents.some((a) => a.id === c.agentId)) {
     const changed = $("#agentSelect").value !== c.agentId;
     $("#agentSelect").value = c.agentId;
@@ -474,7 +499,7 @@ document.addEventListener("paste", (e) => {
   addAttachments(files);
 });
 
-for (const type of ["dragenter", "dragover"]) document.addEventListener(type, (e) => { e.preventDefault(); if (!$("#chatView").hidden) $("#composer").classList.add("dragOver"); });
+for (const type of ["dragenter", "dragover"]) document.addEventListener(type, (e) => { e.preventDefault(); if (!state.dragChat && !$("#chatView").hidden) $("#composer").classList.add("dragOver"); });
 document.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("#composer").classList.remove("dragOver"); });
 document.addEventListener("drop", (e) => {
   e.preventDefault(); $("#composer").classList.remove("dragOver");
@@ -501,14 +526,63 @@ function setupImage(img, original, extra) {
     showMenu(e.clientX, e.clientY, entries);
   });
 }
+/** Eigenes Kontextmenü. entries: [Text, Aktion, ausgegraut?] oder null (Trennlinie). Fokus und Auswahl bleiben, wo sie sind. */
 function showMenu(x, y, entries) {
   const m = $("#contextMenu"); m.innerHTML = "";
-  for (const [t, f] of entries) { const b = el("button", null, t); b.onclick = () => { m.hidden = true; f(); }; m.append(b); }
+  for (const entry of entries) {
+    if (!entry) { if (m.lastChild && m.lastChild.tagName !== "HR") m.append(el("hr")); continue; }
+    const [t, f, disabled] = entry;
+    const b = el("button", null, t); b.disabled = !!disabled;
+    b.onmousedown = (e) => e.preventDefault();
+    b.onclick = () => { m.hidden = true; f(); };
+    m.append(b);
+  }
+  if (m.lastChild?.tagName === "HR") m.lastChild.remove();
   m.hidden = false;
   m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + "px";
   m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + "px";
 }
 document.addEventListener("click", (e) => { if (!e.target.closest("#contextMenu")) $("#contextMenu").hidden = true; });
+
+// Rechtsklick überall: das eingebaute Menü der Webansicht (Zurück, Aktualisieren, Teilen …) ist aus. Bilder, Chats und
+// Dateien haben eigene Menüs (preventDefault dort); sonst Textfelder bzw. markierter Text.
+const TEXT_INPUTS = ["text", "search", "url", "email", "number", "password", "tel", ""];
+let pasteTarget = null;
+document.addEventListener("contextmenu", (e) => {
+  if (e.defaultPrevented) return;
+  e.preventDefault();
+  const field = e.target.closest?.("textarea, input");
+  if (field && (field.tagName === "TEXTAREA" || TEXT_INPUTS.includes(field.getAttribute("type") || ""))) { fieldMenu(e, field); return; }
+  const text = String(getSelection() || "");
+  if (text) showMenu(e.clientX, e.clientY, [["Kopieren", () => post({ type: "copyText", text })]]);
+  else $("#contextMenu").hidden = true;
+});
+
+/** Menü für Eingabefelder: Ausschneiden, Kopieren, Einfügen, Alles markieren (Änderungen über execCommand: Strg+Z geht). */
+function fieldMenu(e, field) {
+  const start = field.selectionStart ?? 0, end = field.selectionEnd ?? 0;
+  const selected = field.value.slice(start, end);
+  const secret = field.type === "password";
+  const editable = !field.readOnly && !field.disabled;
+  const restore = () => { field.focus(); try { field.setSelectionRange(start, end); } catch { } };
+  showMenu(e.clientX, e.clientY, [
+    ["Ausschneiden", () => { post({ type: "copyText", text: selected }); restore(); document.execCommand("delete"); }, !selected || !editable || secret],
+    ["Kopieren", () => post({ type: "copyText", text: selected }), !selected || secret],
+    ["Einfügen", () => { pasteTarget = { field, start, end }; post({ type: "pasteText" }); }, !editable],
+    null,
+    ["Alles markieren", () => { field.focus(); field.select(); }, !field.value],
+  ]);
+}
+
+/** Antwort auf „Einfügen“: Text aus der Zwischenablage an der gemerkten Stelle einsetzen. */
+function pasteText(text) {
+  const t = pasteTarget; pasteTarget = null;
+  if (!t || text == null || !t.field.isConnected) return;
+  t.field.focus();
+  try { t.field.setSelectionRange(t.start, t.end); } catch { }
+  if (t.field.tagName !== "TEXTAREA") text = text.replace(/\r?\n/g, " ");
+  document.execCommand("insertText", false, text);
+}
 $("#lightbox").onclick = () => $("#lightbox").hidden = true;
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("#providerDialog").hidden) { $("#providerDialog").hidden = true; providerEdit = null; return; }
@@ -542,9 +616,25 @@ function showChatList(list) {
     const del = el("button", "action", "🗑"); del.title = "Löschen";
     e.append(t);
     const project = !state.currentProject && c.projectId ? state.projects.find((p) => p.id === c.projectId) : null;
-    if (project) { const tag = el("span", "projectTag", "📁 " + project.name); tag.title = "Projekt " + project.name; e.append(tag); }
+    if (project) { const tag = el("span", "projectTag", "📚 " + project.name); tag.title = "Projekt " + project.name; e.append(tag); }
     e.append(rename, del);
     e.onclick = (ev) => { if (ev.target === rename || ev.target === del || ev.target.tagName === "INPUT") return; if (!state.busy) { showTab("chatView"); post({ type: "openChat", id: c.id }); } };
+    // in ein Projekt ziehen bzw. heraus; Rechtsklick: verschieben
+    e.draggable = true;
+    e.ondragstart = (ev) => {
+      state.dragChat = c;
+      ev.dataTransfer.setData("text/plain", c.title); ev.dataTransfer.effectAllowed = "move";
+      $("#projectNone").classList.toggle("visible", !!c.projectId);
+      document.body.classList.add("draggingChat");
+    };
+    e.ondragend = () => { state.dragChat = null; document.body.classList.remove("draggingChat"); for (const t of document.querySelectorAll(".dropTarget")) t.classList.remove("dropTarget"); };
+    e.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      const entries = state.projects.filter((p) => p.id !== c.projectId).map((p) => [`In Projekt „${p.name}“ verschieben`, () => post({ type: "chatMove", id: c.id, projectId: p.id })]);
+      if (c.projectId) entries.push(["Aus dem Projekt nehmen", () => post({ type: "chatMove", id: c.id, projectId: null })]);
+      if (!entries.length) entries.push(["Noch keine Projekte – ＋ bei „Projekte“", () => {}]);
+      showMenu(ev.clientX, ev.clientY, entries);
+    };
     rename.onclick = () => {
       const i = el("input"); i.value = c.title; t.replaceWith(i); i.focus(); i.select();
       const done = (ok) => { if (ok && i.value.trim()) post({ type: "renameChat", id: c.id, title: i.value.trim() }); else i.replaceWith(t); };
@@ -563,6 +653,9 @@ function markChatList() { for (const e of document.querySelectorAll(".chatEntry"
 function showTab(target) {
   for (const r of document.querySelectorAll("#tabs .tab")) r.classList.toggle("active", r.dataset.target === target);
   for (const a of document.querySelectorAll(".view")) a.hidden = a.id !== target;
+  // Dateibereich gehört zum Chat
+  $("#filesButton").hidden = target !== "chatView";
+  $("#filePanel").hidden = target !== "chatView" || !files.wanted;
 }
 for (const r of document.querySelectorAll("#tabs .tab")) r.onclick = () => showTab(r.dataset.target);
 
@@ -1123,6 +1216,7 @@ function showFolderButton() {
   b.title = n ? "Freigegeben: " + state.chat.folders.map((f) => (state.locations.find((l) => l.id === f.locationId)?.name || "?") + (f.write ? " (Vollzugriff)" : " (nur lesen)")).join(", ")
               + " · " + (MODES.find((x) => x[0] === state.chat.mode)?.[1] || "") + (state.chat.commands ? " · Befehle erlaubt" : "")
               : "Ordner, auf die die KI in diesem Chat zugreifen darf";
+  foldersChanged();
 }
 
 /** Auswahl je Chat: Orte anhaken (Nur lesen / Vollzugriff), Rückfrage-Modus, Befehle. */
@@ -1172,8 +1266,13 @@ function showConfirm(m) {
   $("#welcome")?.remove();
   const card = el("div", "confirmCard"); card.dataset.id = m.id;
   card.append(el("div", "title", "❓ " + m.title));
-  if (m.detail) card.append(el("pre", null, m.detail));
+  if (m.change) card.append(changeView(m.change, true));
+  else if (m.detail) card.append(el("pre", null, m.detail));
   const bar = el("div", "bar");
+  if (m.change && (m.change.before != null || m.change.after != null)) {
+    const big = el("button", "btn flat", "Größer anzeigen"); big.onclick = () => openChange(m.change);
+    bar.append(big, el("span", "spacer"));
+  }
   const no = el("button", "btn", "Ablehnen"), yes = el("button", "btn accent", "Erlauben");
   const answer = (allow) => { post({ type: "confirmAnswer", id: m.id, allow }); card.remove(); };
   no.onclick = () => answer(false); yes.onclick = () => answer(true);
@@ -1189,7 +1288,7 @@ function showProjects() {
   const z = $("#projectList"); z.innerHTML = "";
   for (const p of state.projects) {
     const e = el("div", "projectEntry" + (p.id === state.currentProject ? " active" : ""));
-    const t = el("span", "title", "📁 " + p.name); e.title = p.description || p.name;
+    const t = el("span", "title", "📚 " + p.name); e.title = p.description || p.name;
     const edit = el("button", "action", "⚙"); edit.title = "Projekt bearbeiten";
     edit.onclick = (ev) => { ev.stopPropagation(); openProject(p); };
     e.onclick = () => {
@@ -1199,6 +1298,7 @@ function showProjects() {
       if (state.currentProject && state.chat.projectId !== state.currentProject && !state.busy) newChat();
     };
     e.append(t, edit);
+    dropTarget(e, p.id);
     z.append(e);
   }
   if (!state.projects.length) z.append(el("div", "muted small projectHint", "Noch keine Projekte."));
@@ -1206,6 +1306,19 @@ function showProjects() {
   fillProjectAgents();
 }
 $("#projectAdd").onclick = () => openProject(null);
+
+/** Projekt (oder „Ohne Projekt“, projectId null) als Ziel für gezogene Chats. */
+function dropTarget(e, projectId) {
+  e.addEventListener("dragover", (ev) => { if (!state.dragChat || state.dragChat.projectId === projectId) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "move"; e.classList.add("dropTarget"); });
+  e.addEventListener("dragleave", () => e.classList.remove("dropTarget"));
+  e.addEventListener("drop", (ev) => {
+    e.classList.remove("dropTarget");
+    const c = state.dragChat; if (!c) return;
+    ev.preventDefault(); ev.stopPropagation();
+    post({ type: "chatMove", id: c.id, projectId });
+  });
+}
+dropTarget($("#projectNone"), null);
 
 function fillProjectAgents() {
   const s = $("#projectAgent"); const previous = s.value; s.innerHTML = "";
@@ -1364,6 +1477,609 @@ $("#memoryNew").onkeydown = (e) => { if (e.key === "Enter") addMemory("#memoryNe
 $("#projectMemoryAdd").onclick = () => addMemory("#projectMemoryNew", projectEdit?.id);
 $("#projectMemoryNew").onkeydown = (e) => { if (e.key === "Enter") addMemory("#projectMemoryNew", projectEdit?.id); };
 
+// ------------------------------------------------------------------ Dateibereich (rechts)
+
+const CHANGE_KINDS = {
+  create: ["➕", "angelegt"], write: ["✎", "geändert"], folder: ["📁", "Ordner angelegt"], move: ["↪", "verschoben"],
+  delete: ["🗑", "gelöscht"], command: ["⌘", "Befehl"],
+};
+
+function setFilePanel(show) {
+  files.wanted = show;
+  $("#filePanel").hidden = !show || $("#chatView").hidden;
+  if (!$("#filePanel").hidden) fitPanel();
+  $("#filesButton").classList.toggle("on", show);
+  if (show) refreshFilePanel();
+}
+$("#filesButton").onclick = () => setFilePanel(!files.wanted);
+$("#filePanelClose").onclick = () => setFilePanel(false);
+$("#fileRefresh").onclick = () => refreshFilePanel();
+for (const t of document.querySelectorAll("#fileTabs .tab")) t.onclick = () => showFilePage(t.dataset.page);
+function showFilePage(id) {
+  for (const t of document.querySelectorAll("#fileTabs .tab")) t.classList.toggle("active", t.dataset.page === id);
+  for (const p of document.querySelectorAll(".filePage")) p.classList.toggle("active", p.id === id);
+}
+
+// ---------------- Größen: Seitenleiste (ein-/ausklappen, Breite), Dateibereich (Breite, Höhe der Liste); gemerkt
+const CHAT_MIN = 480, SIDEBAR_MIN = 200, SIDEBAR_MAX = 420, PANEL_MIN = 300;
+const stored = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+const store = (key, value) => { try { localStorage.setItem(key, String(value)); } catch { } };
+const sidebarWidth = () => $("#sidebar").getBoundingClientRect().width;
+
+/** Dateibereich höchstens so breit, dass der Chat CHAT_MIN behält. */
+function fitPanel(width) {
+  const max = Math.max(PANEL_MIN, innerWidth - sidebarWidth() - CHAT_MIN);
+  const w = Math.max(PANEL_MIN, Math.min(max, width ?? $("#filePanel").getBoundingClientRect().width));
+  $("#filePanel").style.width = w + "px";
+  return w;
+}
+function setSidebarWidth(w) { $("#sidebar").style.width = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, w)) + "px"; }
+function setSidebarCollapsed(collapsed) {
+  $("#sidebar").classList.toggle("collapsed", collapsed);
+  $("#sidebarToggle").title = (collapsed ? "Seitenleiste ausklappen" : "Seitenleiste einklappen") + " (Strg+B)";
+  store("sidebarCollapsed", collapsed ? 1 : 0);
+  if (!$("#filePanel").hidden) fitPanel();
+}
+$("#sidebarToggle").onclick = () => setSidebarCollapsed(!$("#sidebar").classList.contains("collapsed"));
+addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") { e.preventDefault(); $("#sidebarToggle").click(); }
+});
+if (Number(stored("sidebarWidth")) >= SIDEBAR_MIN) setSidebarWidth(Number(stored("sidebarWidth")));
+if (stored("sidebarCollapsed") === "1") setSidebarCollapsed(true);
+if (Number(stored("filePanelWidth")) >= PANEL_MIN) $("#filePanel").style.width = stored("filePanelWidth") + "px";
+if (stored("fileListHeight")) $("#filePanel").style.setProperty("--listHeight", stored("fileListHeight") + "px");
+addEventListener("resize", () => { if (!$("#filePanel").hidden) fitPanel(); });
+
+/** Ziehen mit der Maus: move(ev) bei Bewegung, done() am Ende. */
+function drag(e, rows, move, done) {
+  e.preventDefault();
+  document.body.classList.add("resizing"); document.body.classList.toggle("rows", rows);
+  const up = () => {
+    document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up);
+    document.body.classList.remove("resizing", "rows"); done();
+  };
+  document.addEventListener("mousemove", move); document.addEventListener("mouseup", up);
+}
+$("#sidebarResize").onmousedown = (e) => drag(e, false,
+  (ev) => { setSidebarWidth(ev.clientX); if (!$("#filePanel").hidden) fitPanel(); },
+  () => store("sidebarWidth", Math.round(sidebarWidth())));
+$("#filePanelResize").onmousedown = (e) => drag(e, false,
+  (ev) => fitPanel(innerWidth - ev.clientX),
+  () => store("filePanelWidth", Math.round($("#filePanel").getBoundingClientRect().width)));
+$("#fileSplit").onmousedown = (e) => {
+  const panel = $("#filePanel"), top = $("#fileLists").getBoundingClientRect().top, total = panel.getBoundingClientRect().bottom - top;
+  let h = 0;
+  drag(e, true, (ev) => { h = Math.max(60, Math.min(total - 160, ev.clientY - top)); panel.style.setProperty("--listHeight", h + "px"); },
+    () => { if (h) store("fileListHeight", Math.round(h)); });
+};
+
+function refreshFilePanel() {
+  if ($("#filePanel").hidden) return;
+  loadFolder("", $("#fileTree"));
+  showChangeList();
+  showAttachmentList();
+}
+
+let foldersTimer = null;
+function foldersChanged() { clearTimeout(foldersTimer); foldersTimer = setTimeout(() => { if (!$("#filePanel").hidden) loadFolder("", $("#fileTree")); }, 400); }
+
+// ---------------- Ordner-Baum (Ordner des Chats; Pfade wie bei der KI: „Ort/relativ“)
+
+function loadFolder(path, container) {
+  files.pending.set(path, container);
+  post({ type: "folderList", path, folders: state.chat.folders });
+}
+
+function showFolder(m) {
+  const z = files.pending.get(m.path); files.pending.delete(m.path);
+  if (!z) return;
+  z.innerHTML = "";
+  if (m.error) { z.append(el("div", "muted small", m.error)); return; }
+  if (!m.path && !m.entries.length) { z.append(el("div", "muted small", "Für diesen Chat ist kein Ordner freigegeben – „📁 Ordner“ in der Eingabeleiste.")); return; }
+  if (!m.entries.length) { z.append(el("div", "muted small", "leer")); return; }
+  for (const e of m.entries) {
+    const row = el("div", "treeRow"); row.dataset.path = e.path;
+    const twisty = el("span", "twisty", e.folder && !e.link ? "▸" : "");
+    const name = el("span", "name", (e.folder ? "📁 " : fileIcon(e.name) + " ") + e.name + (e.link ? " ↪" : ""));
+    row.title = e.path + (e.link ? " (Verknüpfung)" : "");
+    row.append(twisty, name);
+    if (!e.folder) row.append(el("span", "size", formatSize(e.size)));
+    row.oncontextmenu = (ev) => { ev.preventDefault(); treeMenu(ev, e, row); };
+    z.append(row);
+    if (e.folder) {
+      if (e.link) continue;
+      const children = el("div", "treeChildren"); children.hidden = true;
+      z.append(children);
+      const toggle = () => {
+        children.hidden = !children.hidden; twisty.textContent = children.hidden ? "▸" : "▾";
+        if (children.hidden) files.expanded.delete(e.path); else { files.expanded.add(e.path); loadFolder(e.path, children); }
+      };
+      row.onclick = toggle;
+      if (files.expanded.has(e.path)) { children.hidden = false; twisty.textContent = "▾"; loadFolder(e.path, children); }
+    } else row.onclick = () => openFolderFile(e.path);
+  }
+  markOpenFile();
+}
+
+function fileIcon(name) {
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  if (["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"].includes(ext)) return "🖼";
+  if (ext === "pdf") return "📕";
+  if (["xlsx", "xlsm", "xls", "csv", "tsv", "ods"].includes(ext)) return "📊";
+  if (["docx", "docm", "doc", "odt", "rtf"].includes(ext)) return "📃";
+  return CODE_LANGS[ext] ? "📝" : "📄";
+}
+function formatSize(b) { return b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(b < 10240 ? 1 : 0) + " KB" : (b / 1048576).toFixed(1) + " MB"; }
+
+function markOpenFile() {
+  for (const r of document.querySelectorAll("#fileTree .treeRow")) r.classList.toggle("active", files.open?.source === "folder" && r.dataset.path === files.open.path);
+}
+
+// ---------------- Kontextmenü im Ordner-Baum: Aktionen des Nutzers (auch bei „Nur lesen“ – das gilt nur für die KI;
+// sie stehen nicht unter „Geändert“, das ist nur für die KI)
+
+const CAN_CAPTURE = new URLSearchParams(location.search).get("host") !== "avalonia";   // Linux: WebKitGTK bietet kein Bild der Ansicht
+const folderOf = (path) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+const fileMessage = (type, extra) => ({ type, folders: state.chat.folders, ...extra });
+
+function treeMenu(ev, e, row) {
+  if (ev.target.tagName === "INPUT") { fieldMenu(ev, ev.target); return; }   // gerade beim Umbenennen
+  if (!e.path.includes("/")) { $("#contextMenu").hidden = true; return; }   // der freigegebene Ort selbst
+  const entries = [];
+  if (!e.folder) {
+    entries.push(
+      ["📎 Als Anhang an den Chat", () => post(fileMessage("fileAttach", { path: e.path }))],
+      ["💾 Speichern unter …", () => post(fileMessage("fileSaveAs", { path: e.path }))],
+      ["🖨 Drucken …", () => withOpenFile(e.path, printView)],
+    );
+    if (CAN_CAPTURE) entries.push(
+      ["📷 Screenshot kopieren", () => withOpenFile(e.path, () => captureView("copy"))],
+      ["📷 Screenshot speichern unter …", () => withOpenFile(e.path, () => captureView("save"))],
+    );
+    entries.push(null);
+  }
+  entries.push(
+    ["✎ Umbenennen", () => renameTreeEntry(e, row)],
+    ["⧉ Duplizieren", () => post(fileMessage("fileDuplicate", { path: e.path }))],
+    ["🗑 Löschen", () => {
+      const q = e.folder ? `Ordner „${e.name}“ samt Inhalt in den Papierkorb verschieben?` : `„${e.name}“ in den Papierkorb verschieben?`;
+      if (confirm(q)) post(fileMessage("fileDelete", { path: e.path }));
+    }],
+  );
+  showMenu(ev.clientX, ev.clientY, entries);
+}
+
+/** Umbenennen direkt in der Zeile; markiert ist der Name ohne Endung (wie im Explorer). */
+function renameTreeEntry(e, row) {
+  const name = row.querySelector(".name");
+  const i = el("input", "treeRename"); i.value = e.name;
+  name.replaceWith(i); i.focus();
+  const dot = e.folder ? -1 : e.name.lastIndexOf(".");
+  i.setSelectionRange(0, dot > 0 ? dot : e.name.length);
+  let finished = false;
+  const finish = (ok) => {
+    if (finished) return; finished = true;
+    const v = i.value.trim();
+    if (ok && v && v !== e.name) post(fileMessage("fileRename", { path: e.path, name: v }));
+    i.replaceWith(name);   // nach der Antwort lädt der Ordner neu
+  };
+  i.onclick = (k) => k.stopPropagation();
+  i.onkeydown = (k) => { k.stopPropagation(); if (k.key === "Enter") finish(true); if (k.key === "Escape") finish(false); };
+  i.onblur = () => finish(true);
+}
+
+/** Antwort auf Umbenennen, Duplizieren, Löschen: Ordner neu laden; offene Datei und aufgeklappte Ordner ziehen mit. */
+function fileAction(m) {
+  if (!m.error && m.action === "rename") {
+    const moved = (p) => p === m.path ? m.newPath : p.startsWith(m.path + "/") ? m.newPath + p.slice(m.path.length) : p;
+    files.expanded = new Set([...files.expanded].map(moved));
+    const o = files.open;
+    if (o?.source === "folder" && moved(o.path) !== o.path) {
+      o.path = moved(o.path); o.name = o.path.split("/").pop();
+      $("#viewerTitle").textContent = o.path; $("#viewerTitle").title = o.path;
+    }
+  }
+  if (!m.error && m.action === "delete" && files.open?.source === "folder" && (files.open.path === m.path || files.open.path.startsWith(m.path + "/"))) {
+    files.open.dirty = false; closeViewer();
+  }
+  if (!m.error && m.action === "duplicate") toast("Kopie angelegt: " + m.newPath.split("/").pop());
+  reloadFolder(folderOf(m.path));
+}
+function reloadFolder(path) {
+  if ($("#filePanel").hidden) return;
+  if (!path) { loadFolder("", $("#fileTree")); return; }
+  const children = document.querySelector(`#fileTree .treeRow[data-path="${CSS.escape(path)}"]`)?.nextElementSibling;
+  if (children?.classList.contains("treeChildren")) loadFolder(path, children);
+}
+
+/** Aktion mit geöffneter Datei (Drucken, Screenshot): erst öffnen, dann – nach dem Zeichnen – ausführen. */
+function withOpenFile(path, action) {
+  if (files.open?.source === "folder" && files.open.path === path) { action(); return; }
+  if (!leaveOpenFile()) return;
+  files.after = { path, action };
+  post(fileMessage("fileOpen", { path }));
+}
+function runAfterOpen(m) {
+  const a = files.after; files.after = null;
+  if (a && m.source === "folder" && a.path === m.path) setTimeout(a.action, 400);   // Bilder und Diagramme brauchen einen Moment
+}
+
+// ---------------- Drucken und Screenshot der Ansicht
+
+/** Druckt, was die Ansicht zeigt: fertiges Dokument, Code (ganz, mit Farben und Zeilennummern), Bild, Tabelle, Änderung. */
+function printView() {
+  const o = files.open, body = $("#viewerBody");
+  if (!o || $("#fileViewer").hidden) return;
+  if (body.querySelector("iframe")) { toast("PDF: über das Drucker-Symbol in der PDF-Ansicht drucken.", 4000); return; }
+  $("#printArea")?.remove();
+  const area = el("div"); area.id = "printArea";
+  area.append(el("div", "printTitle", $("#viewerTitle").textContent));
+  if (o.editor && !o.rendered) area.append(renderCode(o.editor.text(), langFor(o.name)));
+  else {
+    const copy = (o.rendered ? o.view : body.firstElementChild)?.cloneNode(true);
+    if (copy) { copy.removeAttribute("hidden"); copy.querySelectorAll(".codeHeader").forEach((x) => x.remove()); area.append(copy); }
+  }
+  document.body.append(area);
+  window.print();
+}
+// Gedruckt wird immer hell (Farben und Code-Farben); danach wieder wie eingestellt
+addEventListener("beforeprint", () => {
+  if (!$("#printArea")) return;
+  printView.theme = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "light"; $("#codeDark").disabled = true; $("#codeLight").disabled = false;
+});
+addEventListener("afterprint", () => {
+  $("#printArea")?.remove();
+  if (!printView.theme) return;
+  const dark = printView.theme === "dark"; printView.theme = null;
+  document.documentElement.dataset.theme = dark ? "dark" : "light"; $("#codeDark").disabled = !dark; $("#codeLight").disabled = dark;
+});
+
+/** Bild des sichtbaren Teils der Ansicht: in die Zwischenablage (copy) oder als PNG speichern (save). Nur Windows. */
+function captureView(mode) {
+  if ($("#fileViewer").hidden) return;
+  // erst das Menü verschwinden lassen
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const b = $("#viewerBody").getBoundingClientRect();
+    post({ type: "capture", mode, x: b.left, y: b.top, width: b.width, height: b.height, viewWidth: innerWidth, name: files.open?.name || "Ansicht" });
+  }));
+}
+
+// ---------------- Markdown und AsciiDoc fertig dargestellt (wie auf GitHub); „Text“ bzw. „Bearbeiten“ zeigt den Quelltext
+
+const DOC_TYPES = { md: "markdown", markdown: "markdown", mdown: "markdown", mkd: "markdown", adoc: "asciidoc", asciidoc: "asciidoc", asc: "asciidoc" };
+const docKind = (name) => DOC_TYPES[name.includes(".") ? name.split(".").pop().toLowerCase() : ""];
+const ASCIIDOC_ATTRIBUTES = {
+  showtitle: true, "toc-title": "Inhalt", "note-caption": "Hinweis", "tip-caption": "Tipp", "important-caption": "Wichtig",
+  "warning-caption": "Warnung", "caution-caption": "Achtung", "example-caption": "Beispiel", "figure-caption": "Abbildung",
+  "table-caption": "Tabelle", "appendix-caption": "Anhang", "chapter-signifier": "Kapitel", "part-signifier": "Teil",
+  "untitled-label": "Ohne Titel", "version-label": "Version", "last-update-label": "Zuletzt geändert",
+};
+let asciidoctorLoading = null;
+/** Asciidoctor.js erst bei Bedarf laden (750 KB). */
+function loadAsciidoctor() {
+  asciidoctorLoading ??= new Promise((ok, fail) => {
+    const s = document.createElement("script"); s.src = "lib/asciidoctor/asciidoctor.min.js";
+    s.onload = () => { try { ok(window.module$build$asciidoctor_browser.default()); } catch (e) { fail(e); } };
+    s.onerror = () => fail(new Error("Asciidoctor.js nicht gefunden"));
+    document.head.append(s);
+  });
+  return asciidoctorLoading;
+}
+let imageCounter = 0;
+files.images = new Map();   // ID → <img>, das auf seine Daten von C# wartet
+
+/** Dokument fertig darstellen. Relative Bilder und Links beziehen sich auf den Ordner der Datei (nur bei Dateien aus dem Ordner). */
+async function documentView(target, text, kind, file) {
+  await null;   // erst, wenn die Ansicht im Fenster steht (Mermaid misst die Schrift)
+  let html;
+  try {
+    html = kind === "asciidoc"
+      ? (await loadAsciidoctor()).convert(text, { safe: "secure", standalone: false, attributes: ASCIIDOC_ATTRIBUTES })
+      : marked.parse(text, { breaks: false });   // wie GitHub: einzelne Zeilenumbrüche bleiben Fließtext
+  } catch (e) { target.textContent = "Darstellung nicht möglich: " + e.message; return; }
+  holdRelativeImages = true;
+  // SANITIZE_NAMED_PROPS: IDs bekommen „user-content-“ davor (wie bei GitHub) und stoßen nicht mit denen der Oberfläche zusammen
+  try { target.innerHTML = DOMPurify.sanitize(html, { SANITIZE_NAMED_PROPS: true }); }
+  finally { holdRelativeImages = false; }
+  decorateCode(target, true);
+  files.images.clear();
+  for (const img of target.querySelectorAll("img[data-src]")) {
+    if (file.source !== "folder") { img.replaceWith(el("span", "muted small", `[Bild: ${img.dataset.src}]`)); continue; }
+    const id = "img" + (++imageCounter);
+    files.images.set(id, img);
+    post(fileMessage("fileImage", { id, path: resolvePath(folderOf(file.path), img.dataset.src) }));
+  }
+  if (!target.dataset.links) {
+    target.dataset.links = "1";
+    target.addEventListener("click", (ev) => {
+      const a = ev.target.closest("a"); if (!a) return;
+      const href = a.getAttribute("href") || "";
+      if (href.startsWith("#")) {
+        // Sprung im Dokument (Inhaltsverzeichnis, Querverweise)
+        ev.preventDefault();
+        let id = href.slice(1); try { id = decodeURIComponent(id); } catch { }
+        target.querySelector(`[id="${CSS.escape("user-content-" + id)}"], [id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "start" });
+      } else if (!/^[a-z][a-z0-9+.-]*:/i.test(href)) {
+        // relativer Link: Datei im Dateibereich öffnen
+        ev.preventDefault();
+        if (file.source === "folder" && !href.startsWith("//")) openFolderFile(resolvePath(folderOf(file.path), href));
+      }
+    });
+  }
+}
+
+/** Relativen Pfad (aus einem Dokument) auflösen: „Ort/ordner“ + „../bild.png“ → „Ort/bild.png“; „/x“ = vom Ort aus. */
+function resolvePath(base, rel) {
+  rel = rel.split(/[?#]/)[0];
+  try { rel = decodeURIComponent(rel); } catch { }
+  const parts = (rel.startsWith("/") ? [base.split("/")[0]] : base.split("/")).filter(Boolean);
+  for (const p of rel.split(/[\\/]/)) {
+    if (!p || p === ".") continue;
+    if (p === "..") { if (parts.length > 1) parts.pop(); } else parts.push(p);
+  }
+  return parts.join("/");
+}
+
+/** Bild für die Dokument-Ansicht ist da (oder nicht gefunden). */
+function fileImage(m) {
+  const img = files.images.get(m.id); files.images.delete(m.id);
+  if (!img) return;
+  if (m.data) img.src = m.data;
+  else img.replaceWith(el("span", "muted small", `[Bild nicht gefunden: ${img.dataset.src}]`));
+}
+
+/** Umschalter „Ansicht“/„Text“ (bzw. „Tabelle“/„Text“): view zeigt render(), Text ist der Editor; Bearbeiten geht im Text. */
+function switchableView(open, view, render, label, actions) {
+  const wrap = el("div", "codeEditor"); wrap.append(view, open.editor.root);
+  const asView = el("button", "btn flat small", label), asText = el("button", "btn flat small", "Text");
+  const show = (rendered) => {
+    if (rendered) render();
+    view.hidden = !rendered; open.editor.root.hidden = rendered;
+    asView.classList.toggle("on", rendered); asText.classList.toggle("on", !rendered);
+    open.rendered = rendered;
+  };
+  asView.onclick = () => show(true);
+  asText.onclick = () => show(false);
+  open.view = view;
+  open.showText = () => show(false);
+  actions.unshift(asView, asText);
+  show(true);
+  return wrap;
+}
+
+// ---------------- Geöffnete Datei bzw. Änderung
+
+/** Ungespeicherte Änderungen? Dann erst fragen. true = darf weiter. */
+function leaveOpenFile() {
+  if (!files.open?.dirty) return true;
+  return confirm(`„${files.open.name}“ hat ungespeicherte Änderungen. Verwerfen?`);
+}
+
+function closeViewer() {
+  if (!leaveOpenFile()) return false;
+  files.open = null;
+  $("#fileViewer").hidden = true; $("#filePanel").classList.remove("viewing"); $("#viewerBody").innerHTML = "";
+  markOpenFile();
+  return true;
+}
+$("#viewerClose").onclick = closeViewer;
+function closeViewerForChatSwitch() { if (files.open && !files.open.dirty) closeViewer(); }
+
+/** Ansicht füllen: Titel, Info, Knöpfe, Inhalt. */
+function showViewer(title, info, content, actions = []) {
+  if (!files.wanted) setFilePanel(true);
+  $("#viewerTitle").textContent = title; $("#viewerTitle").title = title;
+  $("#viewerInfo").textContent = info || "";
+  const a = $("#viewerActions"); a.innerHTML = ""; a.append(...actions);
+  const b = $("#viewerBody"); b.innerHTML = ""; b.append(content);
+  $("#fileViewer").hidden = false; $("#filePanel").classList.add("viewing");
+}
+
+function openFolderFile(path) {
+  if (files.open?.source === "folder" && files.open.path === path) return;
+  if (!leaveOpenFile()) return;
+  post({ type: "fileOpen", path, folders: state.chat.folders });
+}
+
+function openAttachment(a) {
+  if (a.kind === "image") { const lb = $("#lightbox"); $("img", lb).src = a.url; lb.hidden = false; return; }
+  if (!leaveOpenFile()) return;
+  post({ type: "attachmentOpen", url: a.url, name: a.name });
+}
+
+/** Datei aus dem Ordner oder Anhang: ansehen, bei Vollzugriff bearbeiten (Strg+S speichert). */
+function showFile(m) {
+  const external = el("button", "btn flat small", "↗"); external.title = "Mit Standardprogramm öffnen";
+  // Pfad aus files.open: nach Umbenennen im Baum ist er schon der neue
+  external.onclick = () => post({ type: "fileExternal", path: files.open?.path ?? m.path, folders: state.chat.folders });
+  if (m.text == null) {
+    files.open = { source: m.source, path: m.path, name: m.name };
+    const title = m.source === "attachment" ? m.name : m.path;
+    showViewer(title, m.size + (m.preview?.modified ? " · " + m.preview.modified : ""), previewView(m.preview || { kind: "other" }), [external]);
+    markOpenFile();
+    runAfterOpen(m);
+    return;
+  }
+  const open = { source: m.source, path: m.path, name: m.name, writable: !!m.writable, dirty: false };
+  const save = el("button", "btn accent small", "Speichern"); save.hidden = true; save.title = "Speichern (Strg+S)";
+  const edit = el("button", "btn flat small", "Bearbeiten"); edit.hidden = !open.writable;
+  edit.title = "Bearbeiten (Strg+F suchen, Strg+H ersetzen, Tab/Umschalt+Tab ein-/ausrücken)";
+  const findButton = el("button", "btn flat small", "🔍"); findButton.title = "Suchen (Strg+F)";
+  const doSave = (text) => { save.disabled = true; post({ type: "fileSave", path: open.path, text, folders: state.chat.folders }); };
+  open.editor = createEditor(m.text, langFor(m.name), {
+    readOnly: true, onSave: doSave,
+    onDirty: (d) => { open.dirty = d; save.disabled = !d; $("#viewerInfo").textContent = m.size + (d ? " · geändert" : ""); },
+  });
+  // Bearbeiten und Suchen gehen im Text (bei Dokumenten und Tabellen erst dorthin umschalten)
+  edit.onclick = () => { open.showText?.(); open.editor.setReadOnly(false); edit.hidden = true; save.hidden = false; save.disabled = true; open.editor.focus(); };
+  save.onclick = () => doSave(open.editor.text());
+  findButton.onclick = () => { open.showText?.(); open.editor.find(!open.editor.root.querySelector("textarea").readOnly); };
+  files.open = open;
+  const info = m.size + (m.source === "attachment" ? " · Anhang" : open.writable ? "" : " · nur lesen");
+  let content = open.editor.root;
+  const actions = [findButton, edit, save, external];
+  // CSV/TSV: Tabelle oder Text; Markdown/AsciiDoc: fertige Ansicht oder Text
+  const kind = docKind(m.name);
+  if (kind) {
+    const view = el("div", "docView content");
+    content = switchableView(open, view, () => documentView(view, open.editor.text(), kind, open), "Ansicht", actions);
+  } else if (/[.](csv|tsv)$/i.test(m.name)) {
+    const table = el("div", "filePreview");
+    content = switchableView(open, table, () => { table.innerHTML = ""; table.append(dataTable(parseCsv(open.editor.text()))); }, "Tabelle", actions);
+  }
+  showViewer(m.source === "attachment" ? m.name : m.path, info, content, actions);
+  open.saveButton = save;
+  markOpenFile();
+  runAfterOpen(m);
+}
+
+function fileSaved(m) {
+  const o = files.open;
+  if (!o || o.path !== m.path) { if (m.error) toast("Nicht gespeichert: " + m.error, 5000); return; }
+  o.saveButton.disabled = !!m.error ? false : true;
+  if (m.error) { toast("Nicht gespeichert: " + m.error, 5000); return; }
+  o.editor.markClean(); toast("Gespeichert.");
+}
+
+/** Vorschau einer Datei, die kein Text ist: Bild, PDF (Windows), Tabelle (XLSX), Dokument (DOCX) oder Hinweis. */
+function previewView(p) {
+  const box = el("div", "filePreview");
+  if (p.kind === "image") { const i = el("img"); i.src = p.data; i.alt = ""; box.append(i); }
+  else if (p.kind === "pdf") {
+    const bytes = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
+    const f = el("iframe"); f.src = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    box.append(f);
+  } else if (p.kind === "table") {
+    const sheets = p.sheets || [];
+    const tabs = el("div", "sheetTabs"), holder = el("div");
+    const show = (i) => {
+      holder.innerHTML = ""; holder.append(dataTable(sheets[i].rows));
+      tabs.querySelectorAll("button").forEach((b, j) => b.classList.toggle("on", i === j));
+    };
+    sheets.forEach((s, i) => { const b = el("button", "btn flat small", s.name); b.onclick = () => show(i); tabs.append(b); });
+    if (sheets.length > 1) box.append(tabs);
+    box.append(holder);
+    if (sheets.length) show(0); else holder.append(el("div", "info", "Keine Tabellenblätter gefunden."));
+  } else if (p.kind === "document") box.append(el("div", "docText", p.text || "(kein Text)"));
+  else box.append(el("div", "info", "Keine Vorschau für diese Datei. Mit „↗“ öffnest du sie im Standardprogramm."));
+  if (p.note) box.append(el("div", "info", p.note));
+  return box;
+}
+
+/** Tabelle aus Zeilen (Array von Arrays); Spaltenköpfe A, B, C …, Zeilennummern links. */
+function dataTable(rows) {
+  const t = el("table", "dataTable");
+  const width = Math.max(0, ...rows.map((r) => r.length));
+  const head = el("tr"); head.append(el("th", null, ""));
+  for (let c = 0; c < width; c++) head.append(el("th", null, columnName(c)));
+  t.append(head);
+  rows.slice(0, 2000).forEach((r, i) => {
+    const tr = el("tr"); tr.append(el("th", null, String(i + 1)));
+    for (let c = 0; c < width; c++) { const td = el("td", null, r[c] ?? ""); td.title = r[c] ?? ""; tr.append(td); }
+    t.append(tr);
+  });
+  return t;
+}
+function columnName(i) { let s = ""; for (i++; i > 0; i = Math.floor((i - 1) / 26)) s = String.fromCharCode(65 + (i - 1) % 26) + s; return s; }
+
+/** CSV/TSV lesen: Trennzeichen aus der ersten Zeile (Semikolon, Komma, Tab), Anführungszeichen mit "" als Escape. */
+function parseCsv(text) {
+  const first = text.split(String.fromCharCode(10), 1)[0];
+  const TAB = String.fromCharCode(9), NL = String.fromCharCode(10), CR = String.fromCharCode(13);
+  const counts = [[";", first.split(";").length], [",", first.split(",").length], [TAB, first.split(TAB).length]];
+  const sep = counts.sort((a, b) => b[1] - a[1])[0][0];
+  const rows = []; let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+      else cell += ch;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === sep) { row.push(cell); cell = ""; }
+    else if (ch === NL) { row.push(cell); rows.push(row); row = []; cell = ""; if (rows.length >= 5000) break; }
+    else if (ch !== CR) cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+
+/** Inhalt einer Datei-Aktion: Diff, Datei, Befehl oder Hinweis. compact = in der Rückfrage-Karte (gekürzt). */
+function changeView(c, compact) {
+  const box = el("div");
+  const lang = c.kind === "command" ? (c.shell === "bash" ? "bash" : "powershell") : langFor(c.path);
+  const info = (html) => { const d = el("div", "changeInfo"); d.innerHTML = html; box.append(d); };
+  if (c.kind === "move") info(`<b>${escapeHtml(c.path)}</b> → <b>${escapeHtml(c.target || "")}</b>${c.detail ? " (" + escapeHtml(c.detail) + ")" : ""}`);
+  else if (c.kind === "command") info(`in <b>${escapeHtml(c.path)}</b> · ${c.shell === "bash" ? "bash" : "PowerShell"}`);
+  else if (c.detail) info(escapeHtml(c.detail));
+  const limit = compact ? 400 : 0;
+  if (c.kind === "write" && c.before != null && c.after != null) {
+    const d = renderDiff(c.before, c.after, lang);
+    const whole = renderCode(c.after, lang, limit); whole.hidden = true;
+    const sw = el("div", "viewSwitch");
+    const stat = el("span", "small diffStat"); stat.innerHTML = `<span class="plus">+${d.added}</span> <span class="minus">−${d.removed}</span>`;
+    const bDiff = el("button", "btn flat small on", "Änderungen"), bWhole = el("button", "btn flat small", "Ganze Datei");
+    bDiff.onclick = () => { d.element.hidden = false; whole.hidden = true; bDiff.classList.add("on"); bWhole.classList.remove("on"); };
+    bWhole.onclick = () => { d.element.hidden = true; whole.hidden = false; bWhole.classList.add("on"); bDiff.classList.remove("on"); };
+    sw.append(bDiff, bWhole, stat);
+    box.append(sw, d.element, whole);
+  } else if ((c.kind === "create" || c.kind === "command") && c.after != null) box.append(renderCode(c.after, lang, limit));
+  else if (c.kind === "delete" && c.before != null) {
+    if (compact) { const det = el("details"); det.append(el("summary", null, "Inhalt anzeigen"), renderCode(c.before, lang, limit)); box.append(det); }
+    else box.append(renderCode(c.before, lang));
+  }
+  return box;
+}
+
+/** Änderung (aus „Geändert“ oder „Größer anzeigen“) im Dateibereich zeigen. */
+function openChange(c) {
+  if (!leaveOpenFile()) return;
+  files.open = { source: "change", path: c.id };
+  const [icon, label] = CHANGE_KINDS[c.kind] || ["•", c.kind];
+  const actions = [];
+  if ((c.kind === "write" || c.kind === "create") && state.chat.folders.length) {
+    const current = el("button", "btn flat small", "Aktuelle Datei öffnen"); current.onclick = () => { files.open = null; openFolderFile(c.path); };
+    actions.push(current);
+  }
+  const content = changeView(c, false);
+  content.classList.add("changeBody");
+  showViewer(`${icon} ${c.path}`, label + (c.time ? " · " + new Date(c.time).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : ""), content, actions);
+  markOpenFile();
+}
+
+function showChangeList() {
+  const z = $("#fileChanges"); z.innerHTML = "";
+  const list = [...(state.chat.changes || [])].reverse();
+  if (!list.length) { z.append(el("div", "muted small", "In diesem Chat hat die KI noch nichts geändert.")); return; }
+  for (const c of list) {
+    const [icon, label] = CHANGE_KINDS[c.kind] || ["•", c.kind];
+    const row = el("div", "listRow"); row.title = label + ": " + c.path + (c.target ? " → " + c.target : "");
+    row.append(el("span", "kind", icon), el("span", "name", c.path + (c.target ? " → " + c.target : "")),
+               el("span", "time", new Date(c.time).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })));
+    row.onclick = () => post({ type: "changeGet", id: c.id });
+    z.append(row);
+  }
+}
+
+function showAttachmentList() {
+  const z = $("#fileAttachments"); z.innerHTML = "";
+  if (!state.chatAttachments.length) { z.append(el("div", "muted small", "In diesem Chat gibt es keine Anhänge.")); return; }
+  for (const a of state.chatAttachments) {
+    const row = el("div", "listRow");
+    row.append(el("span", "kind", a.kind === "image" ? "🖼" : "📄"), el("span", "name", a.name));
+    row.title = a.kind === "image" ? "Bild ansehen" : a.kind === "text" ? "Ansehen" : "Mit dem Standardprogramm öffnen";
+    row.onclick = () => openAttachment(a);
+    z.append(row);
+  }
+}
+
+addEventListener("keydown", (e) => {
+  // Strg+S im Dateibereich auch, wenn der Fokus nicht im Editor steht
+  if (!e.defaultPrevented && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && files.open?.editor && files.open.dirty) {
+    e.preventDefault(); files.open.saveButton.click();
+  }
+});
+
 // ------------------------------------------------------------------ Nachrichten von C#
 
 bridge.listen((m) => {
@@ -1402,6 +2118,17 @@ bridge.listen((m) => {
     case "projectSaved": if (projectEdit && !projectEdit.id) { projectEdit.id = m.id; fillProjectDialog(); } break;
     case "memory": showMemory(m); break;
     case "confirm": showConfirm(m); break;
+    case "folder": showFolder(m); break;
+    case "file": showFile(m); break;
+    case "fileSaved": fileSaved(m); break;
+    case "change": openChange(m.change); break;
+    case "fileChanged":
+      state.chat.changes.push(m.change);
+      if (!$("#filePanel").hidden) { showChangeList(); foldersChanged(); }
+      // offene Datei hat die KI geändert: neu laden, wenn nichts Ungespeichertes drin ist
+      if (files.open?.source === "folder" && files.open.path === m.change.path && !files.open.dirty) { files.open = null; openFolderFile(m.change.path); }
+      break;
+    case "chatProject": if (m.id === state.chatId) state.chat.projectId = m.projectId || null; break;
     case "confirmDone": document.querySelector(`.confirmCard[data-id="${CSS.escape(m.id)}"]`)?.remove(); break;
     case "providerModels": providerModels(m); break;
     case "chats": showChatList(m.list); break;
@@ -1446,8 +2173,15 @@ bridge.listen((m) => {
       if (m.target === "image" || !$("#imageView").hidden) {
         const blob = new Blob([Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))], { type: m.mime });
         setImageInput(activeDropField(), new File([blob], m.name, { type: m.mime }));
-      } else { state.attachments.push({ name: m.name, mime: m.mime, data: m.data, preview: `data:${m.mime};base64,${m.data}` }); showAttachments(); }
+      } else {
+        // wie eine abgelegte Datei (Bilder in seltenen Formaten werden zu PNG, Größe wird geprüft)
+        addAttachments([new File([Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0))], m.name, { type: m.mime })]);
+        if (!m.mime.startsWith("image/")) toast("Angehängt: " + m.name);
+      }
       break;
+    case "fileAction": fileAction(m); break;
+    case "fileImage": fileImage(m); break;
+    case "pasteText": pasteText(m.text); break;
     case "imageProgress": fillProgress($("#imageStatus"), m); break;
     case "imageResult":
       state.imageBusy = false; $("#imageRun").textContent = "Erzeugen";

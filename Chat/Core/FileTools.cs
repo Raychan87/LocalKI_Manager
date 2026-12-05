@@ -24,6 +24,30 @@ internal static class PermissionModes
 internal sealed record GrantedLocation(Location Location, bool Write, string Root);
 
 /// <summary>
+/// Eine Datei-Aktion der KI: für die Rückfrage (was sie vorhat) und für „Geändert“ im Dateibereich (was sie getan hat).
+/// Inhalte nur bei Textdateien bis <see cref="FileTools.MaxPreviewChars"/> Zeichen, sonst null.
+/// </summary>
+internal sealed class FileChange
+{
+    public string Id { get; set; } = DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..4];
+    public DateTime Time { get; set; } = DateTime.Now;
+    /// <summary>create | write | folder | move | delete | command</summary>
+    public string Kind { get; set; } = "";
+    /// <summary>Pfad „Ort/relativ“ (Befehl: Ordner, in dem er läuft).</summary>
+    public string Path { get; set; } = "";
+    /// <summary>Verschieben: neuer Pfad.</summary>
+    public string? Target { get; set; }
+    /// <summary>Inhalt vorher (ändern, überschreiben, löschen).</summary>
+    public string? Before { get; set; }
+    /// <summary>Inhalt nachher (anlegen, ändern); Befehl: der Befehl.</summary>
+    public string? After { get; set; }
+    /// <summary>Zusatz, z. B. Größe, Anzahl der Einträge, „zu groß für die Vorschau“.</summary>
+    public string? Detail { get; set; }
+    /// <summary>Befehl: powershell oder bash.</summary>
+    public string? Shell { get; set; }
+}
+
+/// <summary>
 /// Datei-Werkzeuge für das Modell, beschränkt auf die für den Chat freigegebenen Ordner: auflisten, lesen, suchen,
 /// schreiben, ersetzen, Ordner anlegen, umbenennen/verschieben, löschen (in den Papierkorb) und – wenn eingeschaltet –
 /// Befehle ausführen (PowerShell bzw. bash). Pfade beginnen mit dem Namen des Ortes („Projekte/src/main.cs“); alles
@@ -42,15 +66,22 @@ internal sealed class FileTools
     private readonly List<GrantedLocation> grants;
     private readonly bool commands;
     private readonly string mode;
-    private readonly Func<string, string, CancellationToken, Task<bool>> confirm;
+    private readonly Func<string, FileChange, CancellationToken, Task<bool>> confirm;
+    private readonly Action<FileChange>? changed;
 
-    /// <param name="confirm">Rückfrage an den Nutzer (Titel, Details) – true = erlaubt.</param>
-    public FileTools(List<GrantedLocation> grants, bool commands, string mode, Func<string, string, CancellationToken, Task<bool>> confirm)
+    /// <summary>Höchstens so viele Zeichen je Inhalt in Rückfrage und „Geändert“.</summary>
+    public const int MaxPreviewChars = 1_000_000;
+
+    /// <param name="confirm">Rückfrage an den Nutzer (Titel, geplante Aktion) – true = erlaubt.</param>
+    /// <param name="changed">Nach einer ausgeführten Aktion (für „Geändert“).</param>
+    public FileTools(List<GrantedLocation> grants, bool commands, string mode, Func<string, FileChange, CancellationToken, Task<bool>> confirm,
+                     Action<FileChange>? changed = null)
     {
         this.grants = grants;
         this.commands = commands && grants.Any(g => g.Write);
         this.mode = PermissionModes.Normalize(mode);
         this.confirm = confirm;
+        this.changed = changed;
     }
 
     /// <summary>Freigaben eines Chats auflösen (unbekannte oder nicht vorhandene Orte entfallen).</summary>
@@ -74,7 +105,7 @@ internal sealed class FileTools
     public bool Active => grants.Count > 0;
 
     /// <summary>Dieselben Ordner, nur lesend und ohne Befehle (für Sub-Agenten mit „nur lesen“).</summary>
-    public FileTools ReadOnly() => new(grants.Select(g => g with { Write = false }).ToList(), false, mode, confirm);
+    public FileTools ReadOnly() => new(grants.Select(g => g with { Write = false }).ToList(), false, mode, confirm, changed);
 
     // ------------------------------------------------------------------ Beschreibung für das Modell
 
@@ -159,17 +190,33 @@ internal sealed class FileTools
 
     private sealed class ToolException(string message) : Exception(message);
 
-    /// <summary>Bestätigung je nach Modus. kind: "create", "write", "delete", "command".</summary>
-    private async Task Allow(string kind, string title, string detail, CancellationToken ct)
+    /// <summary>Bestätigung je nach Modus (nach change.Kind: create/folder, write/move, delete, command).</summary>
+    private async Task Allow(string title, FileChange change, CancellationToken ct)
     {
         bool ask = mode switch
         {
             PermissionModes.Yolo => false,
-            PermissionModes.AskCommands => kind == "command",
-            PermissionModes.AskDelete => kind is "delete" or "command",
+            PermissionModes.AskCommands => change.Kind == "command",
+            PermissionModes.AskDelete => change.Kind is "delete" or "command",
             _ => true,
         };
-        if (ask && !await confirm(title, detail, ct)) throw new ToolException("Der Nutzer hat das abgelehnt.");
+        if (ask && !await confirm(title, change, ct)) throw new ToolException("Der Nutzer hat das abgelehnt.");
+    }
+
+    /// <summary>Aktion ausgeführt: für „Geändert“ melden.</summary>
+    private void Done(FileChange change)
+    {
+        change.Time = DateTime.Now;
+        try { changed?.Invoke(change); } catch { }
+    }
+
+    /// <summary>Inhalt für Rückfrage/„Geändert“: null bei Binärdateien oder zu groß (dann Hinweis in Detail).</summary>
+    private static string? Content(string? text, FileChange change)
+    {
+        if (text == null) return null;
+        if (text.Length <= MaxPreviewChars) return text;
+        change.Detail = (change.Detail != null ? change.Detail + " · " : "") + "zu groß für die Vorschau";
+        return null;
     }
 
     /// <summary>
@@ -218,6 +265,119 @@ internal sealed class FileTools
             if (target == null || !IsInside(root, Path.TrimEndingDirectorySeparator(Path.GetFullPath(target.FullName))))
                 throw new ToolException("Der Pfad führt über eine Verknüpfung aus dem freigegebenen Ordner hinaus.");
         }
+    }
+
+    // ------------------------------------------------------------------ Dateibereich der Oberfläche (der Nutzer, nicht die KI)
+
+    /// <summary>Eintrag im Ordner-Baum des Dateibereichs.</summary>
+    public sealed record Entry(string Name, string Path, bool Folder, long Size, bool Link);
+
+    /// <summary>Inhalt eines Ordners („“ = die freigegebenen Orte); Ordner zuerst. Verknüpfungen werden angezeigt, nicht betreten.</summary>
+    public List<Entry> Browse(string path)
+    {
+        if (path.Trim().Length == 0)
+            return grants.Select(g => new Entry(g.Location.Name, g.Location.Name, true, 0, false)).ToList();
+        var (g, full) = Resolve(path, false);
+        if (!Directory.Exists(full)) throw new ToolException($"Ordner nicht gefunden: {path}");
+        var list = new List<Entry>();
+        foreach (string d in Directory.GetDirectories(full).OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase))
+            list.Add(new Entry(System.IO.Path.GetFileName(d), Show(g, d), true, 0, new DirectoryInfo(d).LinkTarget != null));
+        foreach (string f in Directory.GetFiles(full).OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase))
+        {
+            var info = new FileInfo(f);
+            list.Add(new Entry(info.Name, Show(g, f), false, info.Length, info.LinkTarget != null));
+        }
+        return list;
+    }
+
+    /// <summary>Datei für den Dateibereich: Text (null = Binärdatei oder zu groß), Größe, ob der Chat dort schreiben darf.</summary>
+    public (string? Text, long Size, bool Writable) Open(string path)
+    {
+        var (g, full) = Resolve(path, false);
+        if (!File.Exists(full)) throw new ToolException($"Datei nicht gefunden: {path}");
+        string? text = ReadText(full, out long size);
+        return (text != null && text.Length <= MaxPreviewChars ? text : null, size, g.Write);
+    }
+
+    /// <summary>Voller Pfad einer vorhandenen Datei (für Vorschau und „Mit Standardprogramm öffnen“).</summary>
+    public string FullPath(string path)
+    {
+        var (_, full) = Resolve(path, false);
+        if (!File.Exists(full)) throw new ToolException($"Datei nicht gefunden: {path}");
+        return full;
+    }
+
+    /// <summary>Datei aus dem Editor speichern (nur mit Vollzugriff); Zeilenenden und Kodierung der Datei bleiben.</summary>
+    public async Task SaveAsync(string path, string content)
+    {
+        var (_, full) = Resolve(path, true);
+        if (!File.Exists(full)) throw new ToolException($"Datei nicht gefunden: {path}");
+        string? old = ReadText(full, out _);
+        content = content.Replace("\r\n", "\n");
+        if (old != null && old.Contains("\r\n")) content = content.Replace("\n", "\r\n");
+        await File.WriteAllTextAsync(full, content, DetectEncoding(full));
+    }
+
+    // ---------------- Datei-Aktionen des Nutzers (Kontextmenü im Ordner-Baum): auch bei „Nur lesen“ – das gilt nur für die KI.
+    // Grenzen wie bei der KI (nur innerhalb der freigegebenen Orte, keine Verknüpfungen nach draußen); nicht unter „Geändert“.
+
+    /// <summary>Datei oder Ordner (nicht der freigegebene Ort selbst) für eine Aktion des Nutzers.</summary>
+    private (GrantedLocation Grant, string Full, bool Folder) UserItem(string path)
+    {
+        var (g, full) = Resolve(path, false);
+        bool folder = Directory.Exists(full);
+        if (!folder && !File.Exists(full)) throw new ToolException($"Nicht gefunden: {path}");
+        if (full.Equals(g.Root, PathComparison)) throw new ToolException("Der freigegebene Ordner selbst lässt sich hier nicht ändern.");
+        return (g, full, folder);
+    }
+
+    /// <summary>Umbenennen im selben Ordner; Ergebnis: neuer Pfad („Ort/relativ“).</summary>
+    public string UserRename(string path, string newName)
+    {
+        var (g, full, folder) = UserItem(path);
+        newName = newName.Trim();
+        if (newName.Length == 0 || newName is "." or ".." || newName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || newName.Contains('/') || newName.Contains('\\'))
+            throw new ToolException($"Ungültiger Name: „{newName}“");
+        string target = Path.Combine(Path.GetDirectoryName(full)!, newName);
+        if (target == full) return Show(g, full);
+        // nur Groß-/Kleinschreibung geändert: unter Windows ist das „dieselbe“ Datei
+        bool sameItem = target.Equals(full, PathComparison);
+        if (!sameItem && (File.Exists(target) || Directory.Exists(target))) throw new ToolException($"„{newName}“ gibt es dort schon.");
+        if (folder) Directory.Move(full, target);
+        else File.Move(full, target);
+        return Show(g, target);
+    }
+
+    /// <summary>Kopie daneben: „Name - Kopie-1.ext“ (dann -2 …); Ordner samt Inhalt (Verknüpfungen darin werden nicht kopiert).</summary>
+    public string UserDuplicate(string path)
+    {
+        var (g, full, folder) = UserItem(path);
+        string dir = Path.GetDirectoryName(full)!;
+        string name = Path.GetFileName(full);
+        string stem = folder ? name : Path.GetFileNameWithoutExtension(name), ext = folder ? "" : Path.GetExtension(name);
+        string target;
+        int n = 1;
+        do target = Path.Combine(dir, $"{stem} - Kopie-{n++}{ext}");
+        while (File.Exists(target) || Directory.Exists(target));
+        if (folder) CopyFolder(full, target);
+        else File.Copy(full, target);
+        return Show(g, target);
+    }
+
+    private static void CopyFolder(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (string f in Directory.GetFiles(source))
+            if (new FileInfo(f).LinkTarget == null) File.Copy(f, Path.Combine(target, Path.GetFileName(f)));
+        foreach (string d in Directory.GetDirectories(source))
+            if (new DirectoryInfo(d).LinkTarget == null) CopyFolder(d, Path.Combine(target, Path.GetFileName(d)));
+    }
+
+    /// <summary>In den Papierkorb (die Oberfläche hat vorher gefragt).</summary>
+    public async Task UserDeleteAsync(string path)
+    {
+        var (_, full, folder) = UserItem(path);
+        await Trash.MoveAsync(full, folder);
     }
 
     /// <summary>Pfad für Meldungen: „Ort/relativ“.</summary>
@@ -323,9 +483,13 @@ internal sealed class FileTools
         var (g, full) = Resolve(path, true);
         if (Directory.Exists(full)) throw new ToolException("Das ist ein Ordner.");
         bool exists = File.Exists(full);
-        await Allow(exists ? "write" : "create", (exists ? "Datei überschreiben: " : "Datei anlegen: ") + Show(g, full), Preview(content), ct);
+        var change = new FileChange { Kind = exists ? "write" : "create", Path = Show(g, full) };
+        change.Before = exists ? Content(ReadText(full, out _), change) : null;
+        change.After = Content(content, change);
+        await Allow((exists ? "Datei überschreiben: " : "Datei anlegen: ") + Show(g, full), change, ct);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         await File.WriteAllTextAsync(full, content, new UTF8Encoding(false), ct);
+        Done(change);
         return $"{(exists ? "Überschrieben" : "Angelegt")}: {Show(g, full)} ({Size(new FileInfo(full).Length)})";
     }
 
@@ -342,10 +506,14 @@ internal sealed class FileTools
         int count = Regex.Matches(content, Regex.Escape(oldText)).Count;
         if (count == 0) throw new ToolException("old_text kommt in der Datei nicht vor (Leerzeichen und Einrückung prüfen, ggf. neu lesen).");
         if (count > 1 && !all) throw new ToolException($"old_text kommt {count}-mal vor – mehr Umgebung angeben oder replace_all setzen.");
-        await Allow("write", "Datei ändern: " + Show(g, full), "– " + Preview(oldText, 1500) + "\n+ " + Preview(newText, 1500), ct);
         string updated = all ? content.Replace(oldText, newText) : ReplaceFirst(content, oldText, newText);
+        var change = new FileChange { Kind = "write", Path = Show(g, full) };
+        change.Before = Content(content, change);
+        change.After = Content(updated, change);
+        await Allow("Datei ändern: " + Show(g, full), change, ct);
         Encoding encoding = DetectEncoding(full);
         await File.WriteAllTextAsync(full, updated, encoding, ct);
+        Done(change);
         return $"Geändert: {Show(g, full)} ({count} Stelle{(count == 1 ? "" : "n")})";
     }
 
@@ -353,8 +521,10 @@ internal sealed class FileTools
     {
         var (g, full) = Resolve(path, true);
         if (Directory.Exists(full)) return $"Gibt es schon: {Show(g, full)}";
-        await Allow("create", "Ordner anlegen: " + Show(g, full), "", ct);
+        var change = new FileChange { Kind = "folder", Path = Show(g, full) };
+        await Allow("Ordner anlegen: " + Show(g, full), change, ct);
         Directory.CreateDirectory(full);
+        Done(change);
         return $"Angelegt: {Show(g, full)}/";
     }
 
@@ -366,10 +536,12 @@ internal sealed class FileTools
         if (!folder && !File.Exists(source)) throw new ToolException($"Nicht gefunden: {from}");
         if (source.Equals(gFrom.Root, PathComparison)) throw new ToolException("Der freigegebene Ordner selbst lässt sich nicht verschieben.");
         if (File.Exists(target) || Directory.Exists(target)) throw new ToolException($"Ziel gibt es schon: {to}");
-        await Allow("write", "Umbenennen/verschieben: " + Show(gFrom, source), "→ " + Show(gTo, target), ct);
+        var change = new FileChange { Kind = "move", Path = Show(gFrom, source), Target = Show(gTo, target), Detail = folder ? "Ordner" : null };
+        await Allow("Umbenennen/verschieben: " + Show(gFrom, source), change, ct);
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
         if (folder) Directory.Move(source, target);
         else File.Move(source, target);
+        Done(change);
         return $"Verschoben: {Show(gFrom, source)} → {Show(gTo, target)}";
     }
 
@@ -380,8 +552,11 @@ internal sealed class FileTools
         if (!folder && !File.Exists(full)) throw new ToolException($"Nicht gefunden: {path}");
         if (full.Equals(g.Root, PathComparison)) throw new ToolException("Der freigegebene Ordner selbst lässt sich nicht löschen.");
         string detail = folder ? $"Ordner samt Inhalt ({Directory.EnumerateFileSystemEntries(full, "*", SearchOption.AllDirectories).Take(10001).Count()} Einträge)" : Size(new FileInfo(full).Length);
-        await Allow("delete", (folder ? "Ordner löschen: " : "Datei löschen: ") + Show(g, full), detail + " – kommt in den Papierkorb", ct);
+        var change = new FileChange { Kind = "delete", Path = Show(g, full), Detail = detail + " – kommt in den Papierkorb" };
+        if (!folder) change.Before = Content(ReadText(full, out _), change);
+        await Allow((folder ? "Ordner löschen: " : "Datei löschen: ") + Show(g, full), change, ct);
         await Trash.MoveAsync(full, folder);
+        Done(change);
         return $"In den Papierkorb: {Show(g, full)}";
     }
 
@@ -392,7 +567,9 @@ internal sealed class FileTools
         GrantedLocation first = grants.First(x => x.Write);
         var (g, dir) = folder.Trim().Length > 0 ? Resolve(folder, true) : (first, first.Root);
         if (!Directory.Exists(dir)) throw new ToolException($"Ordner nicht gefunden: {folder}");
-        await Allow("command", "Befehl ausführen in " + Show(g, dir), command, ct);
+        var change = new FileChange { Kind = "command", Path = Show(g, dir), After = command, Shell = OperatingSystem.IsWindows() ? "powershell" : "bash" };
+        await Allow("Befehl ausführen in " + Show(g, dir), change, ct);
+        Done(change);
 
         var start = new ProcessStartInfo
         {
@@ -480,7 +657,6 @@ internal sealed class FileTools
         return text[..i] + newText + text[(i + oldText.Length)..];
     }
 
-    private static string Preview(string text, int max = 4000) => text.Length > max ? text[..max] + "\n… (" + (text.Length - max) + " Zeichen mehr)" : text;
 
     public static string Size(long bytes) => bytes switch
     {

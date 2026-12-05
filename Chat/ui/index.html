@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; img-src 'self' https://data.local data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'">
+        content="default-src 'self'; img-src 'self' https://data.local data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self'; frame-src blob:">
   <title>Local KI Chat</title>
   <link id="codeDark" rel="stylesheet" href="lib/cdn-assets/github-dark.min.css">
   <link id="codeLight" rel="stylesheet" href="lib/cdn-assets/github.min.css" disabled>
@@ -13,15 +13,20 @@
 <body>
 <div id="app">
   <aside id="sidebar">
-    <button id="newChat" class="btn wide" title="Neuer Chat (Strg+N)">＋ Neuer Chat</button>
+    <div id="sidebarResize" title="Breite ziehen"></div>
+    <div class="sidebarTop">
+      <button id="sidebarToggle" class="btn flat icon" title="Seitenleiste ein-/ausklappen (Strg+B)">☰</button>
+      <button id="newChat" class="btn wide" title="Neuer Chat (Strg+N)">＋ Neuer Chat</button>
+    </div>
     <div id="projectArea">
       <div class="group projectsHeader"><span>Projekte</span><button id="projectAdd" class="action" title="Neues Projekt">＋</button></div>
       <div id="projectList"></div>
+      <div id="projectNone" class="projectEntry dropOnly" title="Chat hierher ziehen, um ihn aus dem Projekt zu nehmen">↩ Ohne Projekt</div>
     </div>
     <div id="chatList"></div>
     <div id="sidebarBottom">
       <div id="connection" class="muted"><span class="dot"></span><span id="connectionText">verbinde …</span></div>
-      <button id="settingsButton" class="btn flat wide">⚙ Einstellungen</button>
+      <button id="settingsButton" class="btn flat wide" title="Einstellungen"><span class="icon">⚙</span><span class="label"> Einstellungen</span></button>
     </div>
   </aside>
 
@@ -33,7 +38,9 @@
       </nav>
       <div id="live" class="small"></div>
       <div id="modelStatus" class="muted"></div>
+      <button id="filesButton" class="toggle" title="Dateibereich: Ordner des Chats, Änderungen der KI, Anhänge">🗂 Dateien</button>
     </header>
+    <div id="mainRow">
 
     <section id="chatView" class="view">
       <div id="messages">
@@ -74,6 +81,38 @@
       </div>
       <div id="gallery"></div>
     </section>
+
+    <!-- Dateibereich: Ordner des Chats, Änderungen der KI, Anhänge; darunter die geöffnete Datei -->
+    <aside id="filePanel" hidden>
+      <div id="filePanelResize" title="Breite ziehen"></div>
+      <div class="panelHead">
+        <nav id="fileTabs">
+          <button class="tab active" data-page="fileTree">Ordner</button>
+          <button class="tab" data-page="fileChanges">Geändert</button>
+          <button class="tab" data-page="fileAttachments">Anhänge</button>
+        </nav>
+        <span class="spacer"></span>
+        <button id="fileRefresh" class="btn flat small" title="Neu einlesen">⟳</button>
+        <button id="filePanelClose" class="btn flat small" title="Schließen">✕</button>
+      </div>
+      <div id="fileLists">
+        <div id="fileTree" class="filePage active"></div>
+        <div id="fileChanges" class="filePage"></div>
+        <div id="fileAttachments" class="filePage"></div>
+      </div>
+      <div id="fileSplit" title="Höhe ziehen"></div>
+      <div id="fileViewer" hidden>
+        <div class="viewerHead">
+          <span id="viewerTitle"></span>
+          <span id="viewerInfo" class="muted small"></span>
+          <span class="spacer"></span>
+          <span id="viewerActions"></span>
+          <button id="viewerClose" class="btn flat small" title="Schließen">✕</button>
+        </div>
+        <div id="viewerBody"></div>
+      </div>
+    </aside>
+    </div>
   </main>
 </div>
 
@@ -259,6 +298,10 @@
 <script src="lib/marked/marked.umd.js"></script>
 <script src="lib/dompurify/purify.min.js"></script>
 <script src="lib/cdn-assets/highlight.min.js"></script>
+<script src="lib/cdn-assets/languages/powershell.min.js"></script>
+<script src="lib/cdn-assets/languages/dos.min.js"></script>
+<script src="lib/cdn-assets/languages/asciidoc.min.js"></script>
+<script src="code.js"></script>
 <script src="lib/mermaid/mermaid.min.js"></script>
 <script src="app.js"></script>
 </body>

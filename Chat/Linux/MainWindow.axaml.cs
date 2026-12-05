@@ -124,20 +124,25 @@ public partial class MainWindow : Window, IChatHost
     public async Task<string?> AskSaveFileAsync(string title, string fileName, string extension)
     {
         string pattern = "*" + extension;
+        bool image = FilePreview.IsImage(extension);
+        var all = new FilePickerFileType("Alle Dateien") { Patterns = new[] { "*" } };
         IStorageFile? file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = title,
             SuggestedFileName = fileName,
-            DefaultExtension = extension.TrimStart('.'),
-            SuggestedStartLocation = await StorageProvider.TryGetWellKnownFolderAsync(WellKnownFolder.Pictures),
-            FileTypeChoices = new[]
-            {
-                new FilePickerFileType("Bild (" + pattern + ")") { Patterns = new[] { pattern } },
-                new FilePickerFileType("Alle Dateien") { Patterns = new[] { "*" } },
-            },
+            DefaultExtension = extension.Length > 0 ? extension.TrimStart('.') : null,
+            SuggestedStartLocation = await StorageProvider.TryGetWellKnownFolderAsync(image ? WellKnownFolder.Pictures : WellKnownFolder.Documents),
+            FileTypeChoices = extension.Length > 0
+                ? new[] { new FilePickerFileType((image ? "Bild (" : "Datei (") + pattern + ")") { Patterns = new[] { pattern } }, all }
+                : new[] { all },
         });
         return file?.TryGetLocalPath();
     }
+
+    public async Task<string?> ReadTextAsync() => Clipboard != null ? await Clipboard.TryGetTextAsync() : null;
+
+    /// <summary>WebKitGTK (über Avalonia) bietet kein Bild der Ansicht.</summary>
+    public Task<byte[]?> CapturePngAsync(double x, double y, double width, double height, double viewWidth) => Task.FromResult<byte[]?>(null);
 
     public async Task<string?> PickFolderAsync(string title)
     {

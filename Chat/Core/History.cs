@@ -69,7 +69,19 @@ internal sealed class Conversation
     public bool Memory { get; set; }
     /// <summary>So viele Nachrichten hat die Gedächtnis-Pflege schon gelesen.</summary>
     public int MemoryDone { get; set; }
+    /// <summary>Datei-Aktionen der KI in diesem Chat (Inhalte in chats/&lt;id&gt;/changes/&lt;Änderung&gt;.json).</summary>
+    public List<ChangeSummary> Changes { get; set; } = new();
     public List<Message> Messages { get; set; } = new();
+}
+
+/// <summary>Kurzfassung einer Datei-Aktion für die Liste „Geändert“.</summary>
+internal sealed class ChangeSummary
+{
+    public string Id { get; set; } = "";
+    public string Kind { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string? Target { get; set; }
+    public DateTime Time { get; set; }
 }
 
 /// <summary>Eintrag der Chatliste.</summary>

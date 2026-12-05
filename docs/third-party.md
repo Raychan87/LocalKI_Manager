@@ -24,7 +24,8 @@ Die HTML-Oberfläche (`Chat/ui`) bringt folgende Bibliotheken mit (in `Chat/ui/l
 |---|---|---|---|
 | **marked** 18.3.0 | Markdown → HTML | MIT, © MarkedJS, © Christopher Jeffrey; Markdown © John Gruber (BSD-3-Clause) | https://github.com/markedjs/marked |
 | **DOMPurify** 3.5.0 | HTML der Antworten bereinigen | Apache-2.0 **oder** MPL-2.0 – hier genutzt unter der **Apache-2.0**, © Cure53 und Mitwirkende | https://github.com/cure53/DOMPurify |
-| **highlight.js** 11.12.0 mit den Stilen „GitHub Dark“ und „GitHub“ (hell) | Farben in Codeblöcken | BSD-3-Clause, © Ivan Sagalaev, Josh Goebel und Mitwirkende | https://github.com/highlightjs/highlight.js |
+| **highlight.js** 11.12.0 mit den Stilen „GitHub Dark“ und „GitHub“ (hell), dazu die Sprachen PowerShell, DOS/CMD und AsciiDoc (`lib/cdn-assets/languages/`, aus dem offiziellen `cdn-release`) | Farben in Codeblöcken, Rückfragen und im Dateibereich | BSD-3-Clause, © Ivan Sagalaev, Josh Goebel und Mitwirkende | https://github.com/highlightjs/highlight.js |
+| **Asciidoctor.js** 3.0.4 (`lib/asciidoctor/`, Browser-Fassung aus dem npm-Paket `@asciidoctor/core`) | AsciiDoc-Dateien im Dateibereich fertig darstellen | MIT, © Dan Allen, Guillaume Grossetie, Anthonny Quérouil und das Asciidoctor-Projekt | https://github.com/asciidoctor/asciidoctor.js |
 | **mermaid** 12.4.0 | Diagramme aus ```` ```mermaid ````-Blöcken | MIT, © Knut Sveidqvist; bündelt weitere Bibliotheken (u. a. d3, ISC-Lizenz) | https://github.com/mermaid-js/mermaid |
 
 ### Windows-Fassung
