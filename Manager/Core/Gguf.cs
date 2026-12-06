@@ -26,6 +26,8 @@ internal sealed class GgufInfo
     public long ParameterCount;
     public bool IsMmproj, HasImage, HasAudio;
     public int Parts = 1;
+    /// <summary>Empfohlene Sampling-Werte des Herstellers (general.sampling.*), schon in API-Namen: temperature, top_p …</summary>
+    public Dictionary<string, string> Sampling = new();
 
     // Tensorgrößen in Byte
     public long Total, EmbeddingSize, Output;
@@ -137,6 +139,10 @@ internal static class Gguf
         g.HasImage = values.GetValueOrDefault("clip.has_vision_encoder") is true;
         g.HasAudio = values.GetValueOrDefault("clip.has_audio_encoder") is true;
         if (g.IsMmproj && !g.HasAudio && !values.ContainsKey("clip.has_vision_encoder")) g.HasImage = true;
+        foreach (var (key, value) in values)
+            if (key.StartsWith("general.sampling.", StringComparison.Ordinal) && SamplingDefaults.ApiName(key[17..]) is string api
+                && SamplingDefaults.Text(value) is string text)
+                g.Sampling[api] = text;
 
         int? A(string k) => Whole(values.GetValueOrDefault($"{arch}.{k}"));
         g.Layers = A("block_count") ?? 0;

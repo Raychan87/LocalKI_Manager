@@ -74,6 +74,8 @@
 /Config/llama-swap/*
 !/Config/llama-swap/config.vorlage.yaml
 !/Config/llama-swap/config.vorlage.linux.yaml
+# Messwerte von „Testen“ (Modelle-Fenster) – gehören zum eigenen PC
+/Config/model-tests.json
 
 # ---- Leere Ordnerstruktur mit Erklärung (Inhalt bleibt draußen)
 !/Tools/

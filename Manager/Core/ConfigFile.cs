@@ -62,6 +62,18 @@ internal static class ConfigFile
     {
         int groups = lines.FindIndex(z => z.StartsWith("groups:", StringComparison.Ordinal));
         int g = groups < 0 ? -1 : lines.FindIndex(groups + 1, z => Regex.IsMatch(z, $@"^  {Regex.Escape(groupName)}:\s*(#.*)?$"));
+        if (g < 0 && groupName is "gpu" or "cpu")
+        {
+            // Gruppe fehlt (z. B. cpu in einer neuen config.yaml): am Ende von groups: anlegen, groups: notfalls auch
+            if (groups < 0) { lines.AddRange(new[] { "", "groups:" }); groups = lines.Count - 1; }
+            var (_, until) = GroupRange(lines);
+            int at = until;
+            while (at > groups + 1 && lines[at - 1].Trim().Length == 0) at--;
+            lines.InsertRange(at, groupName == "gpu"
+                ? new[] { "  # Teilen sich die GPU: immer nur eines davon geladen", "  gpu:", "    swap: true", "    exclusive: true", "    members:" }
+                : new[] { "  # CPU-Modelle bleiben geladen, egal was auf der GPU passiert", "  cpu:", "    swap: false", "    exclusive: false", "    persistent: true", "    members:" });
+            g = lines.FindIndex(groups + 1, z => Regex.IsMatch(z, $@"^  {Regex.Escape(groupName)}:\s*(#.*)?$"));
+        }
         int members = g < 0 ? -1 : lines.FindIndex(g + 1, z => Regex.IsMatch(z, @"^    members:\s*(#.*)?$"));
         if (members < 0) return;
         int latest = members;
@@ -81,9 +93,10 @@ internal static class ConfigFile
     }
 
     /// <summary>Gruppe (gpu, cpu, …), in der das Modell steht, oder null.</summary>
-    public static string? GroupOf(string id)
+    public static string? GroupOf(string id) => GroupOf(File.ReadAllLines(Paths.SwapConfig), id);
+
+    private static string? GroupOf(IReadOnlyList<string> lines, string id)
     {
-        string[] lines = File.ReadAllLines(Paths.SwapConfig);
         var (src, until) = GroupRange(lines);
         string? current = null;
         for (int i = src + 1; src >= 0 && i < until; i++)
@@ -215,38 +228,86 @@ internal static class ConfigFile
     }
 
     /// <summary>
-    /// Strata-Modelle heißen immer „(Strata) …“, damit man sofort sieht, woher sie kommen. Ältere Einträge
-    /// („Strata X“ oder ohne Vorsilbe) werden einmalig umbenannt. Gibt die Zahl der geänderten Namen zurück.
+    /// Jedes Modell heißt „[Engine] …“ – „[llama.cpp] “, „[Strata] “ oder „[exllamav3] “ –, damit man im Manager, im Chat und in
+    /// VS Code sofort sieht, woher es kommt. Ältere Vorsätze („(Strata) …“, „Strata …“) werden einmalig ersetzt, fehlende ergänzt.
+    /// Gibt die Zahl der geänderten Namen zurück.
     /// </summary>
-    public static int AdjustStrataNames()
+    public static int AdjustPrefixes()
     {
         if (!File.Exists(Paths.SwapConfig)) return 0;
-        var strata = Models().Where(m => m.Kind == "Strata").Select(m => m.Id).ToHashSet();
-        if (strata.Count == 0) return 0;
+        var kinds = Models().Where(m => ModelBlock.Prefix(m.Kind) != null).ToDictionary(m => m.Id, m => m.Kind);
+        if (kinds.Count == 0) return 0;
         var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
         int changed = 0;
-        foreach (string id in strata)
+        foreach (var (id, kind) in kinds)
         {
             int k = HeaderRow(lines, id);
             if (k < 0) continue;
             int end = BlockEnd(lines.ToArray(), k);
-            for (int i = k + 1; i < end; i++)
-            {
-                Match n = Regex.Match(lines[i], @"^(    name:\s*)(""?)(.*?)\2(\s*#.*)?$");
-                if (!n.Success) continue;
-                string name = n.Groups[3].Value.Trim();
-                if (name.StartsWith("(Strata)", StringComparison.Ordinal)) break;
-                name = "(Strata) " + Regex.Replace(name, @"^Strata\s+", "");
-                lines[i] = n.Groups[1].Value + name + n.Groups[4].Value;
-                changed++;
-                break;
-            }
+            int nameRow = -1;
+            for (int i = k + 1; i < end; i++) if (Regex.IsMatch(lines[i], @"^    name:")) { nameRow = i; break; }
+            string old = nameRow >= 0 ? ModelBlock.ReadName(lines.GetRange(k, end - k)) : id;
+            string updated = ModelBlock.WithPrefix(kind, old);
+            if (nameRow >= 0 && updated == old) continue;
+            string line = "    name: " + LlamaSettings.YamlText(updated);
+            if (nameRow >= 0) lines[nameRow] = line; else lines.Insert(k + 1, line);
+            changed++;
         }
         if (changed > 0) Save(lines);
         return changed;
     }
 
-/// <summary>Sicherungen von config.yaml – in Data\Backup\config (nie im Repo: config.yaml kann den API-Key enthalten).</summary>
+    /// <summary>Mehrere Blöcke auf einmal ersetzen (eine Sicherung); Gruppe je Modell: null = bleibt, sonst genau diese.</summary>
+    public static void ReplaceBlocks(IReadOnlyList<(string Id, List<string> Lines, string? Group)> blocks)
+    {
+        if (blocks.Count == 0) return;
+        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
+        foreach (var (id, updated, groupName) in blocks)
+        {
+            int i = HeaderRow(lines, id);
+            if (i < 0) throw new Exception($"Modell {id} steht nicht in config.yaml.");
+            int j = BlockEnd(lines.ToArray(), i);
+            lines.RemoveRange(i, j - i);
+            lines.InsertRange(i, updated);
+            if (groupName != null && GroupOf(lines, id) != groupName)
+            {
+                lines.RemoveAll(z => Regex.IsMatch(z, $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$"));
+                InGroup(lines, new[] { id }, groupName);
+            }
+        }
+        Save(lines);
+    }
+
+    /// <summary>Neuen Block (Alias) direkt hinter den Block von afterId setzen und in dieselbe Gruppe eintragen.</summary>
+    public static void InsertAfter(string afterId, string id, List<string> block)
+    {
+        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
+        int i = HeaderRow(lines, afterId);
+        if (i < 0) throw new Exception($"Modell {afterId} steht nicht in config.yaml.");
+        if (HeaderRow(lines, id) >= 0) throw new Exception($"Die ID {id} gibt es schon.");
+        string? groupName = GroupOf(lines, afterId);
+        int j = BlockEnd(lines.ToArray(), i);
+        var insert = new List<string> { "" };
+        insert.AddRange(block);
+        lines.InsertRange(j, insert);
+        if (groupName != null) InGroup(lines, new[] { id }, groupName);
+        Save(lines);
+    }
+
+    /// <summary>IDs der Aliase eines Modells (Kopfzeile „# Alias von id“).</summary>
+    public static List<string> AliasesOf(string id)
+    {
+        var lines = File.ReadAllLines(Paths.SwapConfig);
+        var list = new List<string>();
+        foreach (Model m in Models())
+        {
+            int k = HeaderRow(lines, m.Id);
+            if (k >= 0 && ModelBlock.AliasOf(new[] { lines[k] }) == id) list.Add(m.Id);
+        }
+        return list;
+    }
+
+    /// <summary>Sicherungen von config.yaml – in Data\Backup\config (nie im Repo: config.yaml kann den API-Key enthalten).</summary>
     public static string BackupFolder => Path.Combine(Paths.Root, "Data", "Backup", "config");
 
     /// <summary>Sicherung anlegen, schreiben, nur die letzten 10 Sicherungen behalten.</summary>

@@ -13,7 +13,7 @@ namespace Local_KI_Manager;
 /// </summary>
 internal sealed partial class LlamaManagerWindow : WindowBase
 {
-    private const long Reserve = 800L << 20;   // für Windows/Desktop auf der Grafikkarte freihalten
+    private const long Reserve = LlamaModels.Reserve;   // für Windows/Desktop auf der Grafikkarte freihalten
     private static readonly int[] ContextSteps = { 4, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024 };
 
     private readonly SwapClient swap;
@@ -40,6 +40,8 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         public List<string>? Block;
         public LlamaSettings? E;
         public string? Group, Origin;
+        /// <summary>ID des Grundmodells, wenn dieser Eintrag ein Alias ist.</summary>
+        public string? AliasOf;
         public GgufInfo? Info, MmprojInfo;
         public long MmprojSize;
         public bool FileMissing, MmprojMissing;
@@ -54,33 +56,34 @@ internal sealed partial class LlamaManagerWindow : WindowBase
     private sealed class FileItem : Item { public string FileName = ""; public GgufInfo? Info; public long Size; }
 
     // ------------------------------------------------------------------ Steuerelemente
-    private readonly ListBox list;
-    private readonly Label gpuText;
-    private readonly Panel detail, hf, right;
+    private ListBox list = null!;
+    private Label gpuText = null!;
+    private Panel detail = null!, hf = null!, right = null!;
 
     // Detail
-    private readonly Label title, subtitle, warning, hfRow, runningText;
-    private readonly FlowLayoutPanel capabilities;
-    private readonly LinkLabel sourceLink;
-    private readonly Panel settingsArea, vramArea;
-    private readonly TextBox name, additional, idField;
-    private readonly ComboBox placement, context, cacheType, flash, mmproj;
-    private readonly NumberBox layers, cpuMoe, threads, ttl;
+    private Label title = null!, subtitle = null!, warning = null!, hfRow = null!, runningText = null!;
+    private FlowLayoutPanel capabilities = null!;
+    private LinkLabel sourceLink = null!;
+    private Panel settingsArea = null!, vramArea = null!;
+    private TextBox name = null!, additional = null!, idField = null!;
+    private ComboBox context = null!, cacheType = null!, flash = null!, mmproj = null!;
+    private PlacementSwitch placement = null!;
+    private NumberBox layers = null!, cpuMoe = null!, threads = null!, ttl = null!;
     /// <summary>Schichten des gewählten Modells (0 = unbekannt) – für den Text bei „GPU-Schichten“, wenn nicht einstellbar.</summary>
     private int layerCount;
-    private readonly Label layersHint, contextHint, moeHint;
-    private readonly Label moeLabel;
-    private readonly TableLayoutPanel middle;
-    private Dictionary<string, VramMeasurements.Measurement> measurements = new();
-    private readonly VramBar bar;
-    private readonly Label vramText;
-    private readonly Button save, discard, measure, remove, fit, mmprojLoad, tune;
+    /// <summary>MoE-Feld zeigen (Modell hat Experten oder es ist schon etwas eingestellt).</summary>
+    private bool moeShown;
+    private Label layersHint = null!, contextHint = null!, moeHint = null!;
+    private Label moeLabel = null!;
+    private MemoryBar bar = null!;
+    private Label vramText = null!;
+    private Button save = null!, discard = null!, measure = null!, remove = null!, fit = null!, mmprojLoad = null!, tune = null!;
     // Modelle, die kein llama.cpp sind (Strata): ID zum Kopieren und Angaben des Presets
-    private readonly Panel infoArea;
-    private readonly Label infoSection;
-    private readonly TextBox infoId;
-    private readonly TableLayoutPanel infoTable;
-    private readonly Label detailStatus;
+    private Panel infoArea = null!;
+    private Label infoSection = null!;
+    private TextBox infoId = null!;
+    private TableLayoutPanel infoTable = null!;
+    private Label detailStatus = null!;
 
     // Hugging Face
     private readonly TextBox hfSearch;
@@ -109,7 +112,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
     /// <summary>Ob config.yaml geändert wurde (llama-swap ist dann schon neu gestartet).</summary>
     public bool MarkChanged { get; private set; }
 
-    private long Budget => gpu is { VramTotalMb: > 0 } g ? ((long)g.VramTotalMb << 20) - Reserve : 0;
+    private long Budget => LlamaModels.Budget(gpu);
     public LlamaManagerWindow(Icon icon, SwapClient swap, Func<Task> restartSwap, Func<Task> manageStrata, Func<Tool, Task> install)
         : base("Local KI Manager – Modelle", icon)
     {
@@ -117,27 +120,16 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         this.restartSwap = restartSwap;
         this.manageStrata = manageStrata;
         this.install = install;
-        // Groß genug, dass nichts scrollen muss – aber nie größer als der Bildschirm
-        Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Size = new Size(Math.Min(S(1360), work.Width), Math.Min(S(880), work.Height));
-        MinimumSize = new Size(Math.Min(S(1140), work.Width), Math.Min(S(740), work.Height));
+        // Feste Größe: jede Karte hat ihren festen Platz, nichts verschiebt sich
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        ClientSize = new Size(S(1344), S(840));
         KeyPreview = true;
         var tips = Skin.Tip(new ToolTip());
-
-        // ---------------- oben: Titel + Grafikkarte
-        var top2 = new Panel { Dock = DockStyle.Top, Height = S(48), Padding = new Padding(S(16), S(10), S(16), 0) };
-        // Füllt den Rest rechts vom Titel; zu lange Meldungen enden mit „…“ (voller Text als Tooltip), statt den Titel zu überdecken
-        gpuText = new Label
-        {
-            Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.TopRight, ForeColor = ThemeColors.Dimmed,
-            Padding = new Padding(S(16), S(4), 0, 0),
-        };
-        top2.Controls.Add(new Label { Text = "Modelle", Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f) });
-        top2.Controls.Add(gpuText);
-        gpuText.BringToFront();   // zuletzt andocken: nimmt den Platz neben dem Titel
+        paramTips = tips;
 
         // ---------------- links: Reiter, Liste + zwei gleich breite Knöpfe nebeneinander
-        var left = new Panel { Dock = DockStyle.Left, Width = S(360), Padding = new Padding(S(12), S(4), S(6), S(12)) };
+        var left = new Panel { Dock = DockStyle.Left, Width = S(360), Padding = new Padding(S(12), S(10), S(6), S(10)) };
         var tabBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(46), ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 0, 0, S(8)) };
         string[] tabNames = { "llama.cpp", "Strata", "exllamav3" };
         for (int i = 0; i < 3; i++)
@@ -173,154 +165,9 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         left.Controls.Add(tabBar);
         left.Controls.Add(leftButtons);
 
-        right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(10), S(4), S(14), S(12)) };
-
-        // ================= Detail: Kopf / (Einstellungen | Speicherbedarf) / Knöpfe =================
-        var detailTable = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        detailTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        detailTable.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        detailTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        detail = detailTable;
-
-        title = new Label { AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), Margin = new Padding(0) };
-        subtitle = Dimmed("");
-        runningText = new Label { AutoSize = true, ForeColor = ThemeColors.Green, Margin = new Padding(0, S(2), 0, 0) };
-        capabilities = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, S(8), 0, 0) };
-        warning = new Label { AutoSize = true, Margin = new Padding(0, S(4), 0, 0), Visible = false };
-        sourceLink = new LinkLabel { AutoSize = true, LinkColor = ThemeColors.Accent, ActiveLinkColor = ThemeColors.Text, Margin = new Padding(0, S(4), 0, 0) };
-        hfRow = Dimmed("");
-        var header = Column();
-        header.Controls.AddRange(new Control[] { title, subtitle, runningText, capabilities, warning, sourceLink, hfRow });
-
-        // Einstellungen: Beschriftung | Feld (+ Hinweis direkt dahinter) – alle Felder beginnen an derselben Kante
-        var table = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(2), 0, 0) };
-        for (int c = 0; c < 2; c++) table.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        int row = 0;
-
-        name = Input("Anzeigename", S(320));
-        placement = Dropdown(S(230), "Grafikkarte (GPU)", "Gemischt (GPU + CPU)", "Prozessor (CPU)");
-        layers = Number(0, 999);
-        layersHint = Dimmed("");
-        cpuMoe = Number(0, 999);
-        moeHint = Dimmed("Schichten");
-        tips.SetToolTip(cpuMoe, "Experten-Gewichte der ersten N Schichten bleiben im Arbeitsspeicher – spart viel VRAM, etwas langsamer");
-        context = new ThemedComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = S(100), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text };
-        contextHint = Dimmed("");
-        cacheType = Dropdown(S(230), "f16 (genau, groß)", "q8_0 (halb so groß, empfohlen)", "q4_0 (klein, etwas ungenauer)");
-        flash = Dropdown(S(100), "an", "aus", "auto");
-        threads = Number(0, 256);
-        mmproj = Dropdown(S(230));
-        mmproj.DropDownWidth = S(560);
-        mmprojLoad = MakeButton("von HF laden", ThemeColors.Surface);
-        mmprojLoad.Visible = false;
-        tips.SetToolTip(mmprojLoad, "Die passende mmproj-Datei aus dem Hugging-Face-Repo des Modells laden");
-        ttl = Number(0, 10000);
-        additional = Input("z. B. --jinja --temp 0.7", S(320));
-
-        Label Row(string text, Control fieldControl, Control? hint = null)
-        {
-            var l = new Label { Text = text, AutoSize = true, ForeColor = ThemeColors.Dimmed, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(3), S(14), S(3)) };
-            Control cell = fieldControl;
-            if (hint != null)
-            {
-                // Mindesthöhe = Feldhöhe: die Zeile springt nicht, wenn das Feld ausgeblendet ist (dann steht nur der Hinweis da)
-                var z = new FlowLayoutPanel
-                {
-                    FlowDirection = FlowDirection.LeftToRight, WrapContents = false, AutoSize = true, Padding = Padding.Empty,
-                    MinimumSize = new Size(0, fieldControl.Height),
-                };
-                fieldControl.Margin = new Padding(0);
-                hint.Margin = new Padding(S(8), 0, 0, 0);
-                hint.Anchor = AnchorStyles.Left;   // senkrecht mittig zum Feld
-                z.Controls.AddRange(new[] { fieldControl, hint });
-                cell = z;
-            }
-            cell.Anchor = AnchorStyles.Left;
-            cell.Margin = new Padding(0, S(3), 0, S(3));
-            table.Controls.Add(l, 0, row);
-            table.Controls.Add(cell, 1, row++);
-            return l;
-        }
-        Row("Name", name);
-        idField = Input("", S(240));
-        idField.ReadOnly = true;
-        idField.ForeColor = ThemeColors.Dimmed;
-        var idCopy = FieldButton("Kopieren", idField);
-        idCopy.Click += (_, _) => { if (idField.Text.Length > 0 && !idField.Text.StartsWith('(')) Clipboard.SetText(idField.Text); };
-        tips.SetToolTip(idField, "Unter dieser ID sprechen VS Code, der Chat und andere Programme das Modell an (Feld „model“ der API). Der Name ist nur die Anzeige – Umbenennen ändert die ID nicht.");
-        Row("ID (für die API)", idField, idCopy);
-        Row("Läuft auf", placement);
-        Row("GPU-Schichten", layers, layersHint);
-        moeLabel = Row("MoE-Experten im RAM", cpuMoe, moeHint);
-        Row("Kontext (Token)", context, contextHint);
-        Row("KV-Cache", cacheType);
-        Row("Flash Attention", flash);
-        Row("CPU-Threads", threads, Dimmed("0 = automatisch"));
-        Row("Bildverständnis", mmproj, mmprojLoad);
-        Row("Entladen nach", ttl, Dimmed("Min. ohne Anfrage (0 = nie)"));
-        Row("Weitere Parameter", additional);
-        exlArea = BuildExlArea(tips);
-        settingsArea = Column();
-        settingsArea.Margin = new Padding(0, 0, S(28), 0);
-        settingsArea.Controls.Add(Section("Einstellungen"));
-        settingsArea.Controls.Add(table);
-
-        // Andere Modelle (Strata): ID und Angaben des Presets, nur zum Ansehen
-        infoId = Input("", S(240));
-        infoId.ReadOnly = true;
-        infoId.ForeColor = ThemeColors.Dimmed;
-        var infoCopy = FieldButton("Kopieren", infoId);
-        infoCopy.Click += (_, _) => { if (infoId.Text.Length > 0) Clipboard.SetText(infoId.Text); };
-        tips.SetToolTip(infoId, "Unter dieser ID sprechen VS Code, der Chat und andere Programme das Modell an (Feld „model“ der API).");
-        var idLine = TextLine(infoId, infoCopy);
-        idLine.Margin = new Padding(0, S(3), 0, S(3));
-        infoTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(2), 0, 0) };
-        for (int c = 0; c < 2; c++) infoTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        infoSection = Section("Strata-Preset");
-        var idLabel = new Label { Text = "ID (für die API)", AutoSize = true, ForeColor = ThemeColors.Dimmed, Anchor = AnchorStyles.Left, Margin = new Padding(0, S(3), S(14), S(3)) };
-        var idTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(2), 0, 0) };
-        idTable.Controls.Add(idLabel, 0, 0);
-        idTable.Controls.Add(idLine, 1, 0);
-        infoArea = Column();
-        infoArea.Margin = new Padding(0, 0, S(28), 0);
-        infoArea.Controls.AddRange(new Control[] { Section("Modell"), idTable, infoSection, infoTable });
-        infoArea.Visible = false;
-
-        // Speicherbedarf (rechte Spalte, Breite folgt dem Fenster)
-        bar = new VramBar { Width = S(400), Height = S(58), Margin = new Padding(0, S(6), 0, 0) };
-        vramText = new Label { AutoSize = true, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(8), 0, 0) };
-        fit = MakeButton("Passend einstellen", ThemeColors.Surface);
-        fit.Margin = new Padding(0, S(10), 0, 0);
-        vramArea = Column();
-        vramArea.Controls.AddRange(new Control[] { Section("Speicherbedarf"), bar, vramText, fit });
-
-        middle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        middle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        var leftColumn = Column();
-        leftColumn.Controls.AddRange(new Control[] { settingsArea, exlArea, infoArea });
-        middle.Controls.Add(leftColumn, 0, 0);
-        middle.Controls.Add(vramArea, 1, 0);
-
-        // Knöpfe + Meldung
-        save = MakeButton("Speichern", ThemeColors.AccentDark);
-        discard = MakeButton("Verwerfen", ThemeColors.Surface);
-        measure = MakeButton("Laden && VRAM messen", ThemeColors.Surface);
-        remove = MakeButton("Entfernen …", ThemeColors.Red);
-        tune = MakeButton("Optimieren …", ThemeColors.Surface);
-        tips.SetToolTip(tune, "Strata sucht die schnellsten Einstellungen für diesen PC (strata tune auto) und speichert sie beim Preset");
-        tune.Visible = false;
-        // Wie in „Bilder & Rezepte“: Statuszeile über den Knöpfen, Knöpfe 38 px – so stehen sie auf einer Linie mit denen unter der Liste
-        foreach (Button b in new[] { save, discard, measure, tune, remove }) b.MinimumSize = new Size(0, S(38));
-        var detailButtons = TextLine(save, discard, measure, tune, remove);
-        detailButtons.Margin = new Padding(0, S(6), 0, 0);
-        detailStatus = new Label { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(8), 0, 0) };
-        var bottom = Column();
-        bottom.Controls.AddRange(new Control[] { detailStatus, detailButtons });
-
-        detailTable.Controls.Add(header, 0, 0);
-        detailTable.Controls.Add(middle, 0, 1);
-        detailTable.Controls.Add(bottom, 0, 2);
+        // ---------------- rechts: Detailseite im festen Raster (LlamaManagerWindow.Layout.cs)
+        right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, S(10), S(12), S(10)) };
+        BuildDetail(tips);
 
         // ================= Hugging Face: Listen wachsen mit dem Fenster =================
         var hfTable = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, Visible = false };
@@ -404,7 +251,6 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         right.SizeChanged += (_, _) => AdjustWidths();
         Controls.Add(right);
         Controls.Add(left);
-        Controls.Add(top2);
 
         // ---------------- Ereignisse
         list.MeasureItem += MeasureList;
@@ -414,13 +260,14 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         leftB.Click += async (_, _) => await LeftBAsync();
 
         foreach (Control c in new Control[] { name, additional }) c.TextChanged += (_, _) => FormChanged();
-        foreach (ComboBox c in new[] { placement, cacheType, flash, mmproj }) c.SelectedIndexChanged += (_, _) => FormChanged();
+        foreach (ComboBox c in new[] { cacheType, flash, mmproj }) c.SelectedIndexChanged += (_, _) => FormChanged();
         context.TextChanged += (_, _) => FormChanged();
         foreach (NumberBox n in new[] { layers, cpuMoe, threads, ttl }) n.ValueChanged += (_, _) => FormChanged();
         save.Click += async (_, _) => await SaveAsync();
         discard.Click += (_, _) => { if (current != null) Display(current); };
-        measure.Click += async (_, _) => await MeasureAsync();
+        measure.Click += async (_, _) => await TestAsync();
         remove.Click += async (_, _) => await RemoveAsync();
+        alias.Click += async (_, _) => await CreateAliasAsync();
         tune.Click += async (_, _) => await TuneAsync();
         fit.Click += (_, _) => Fit();
         mmprojLoad.Click += async (_, _) => await LoadMmprojLaterAsync();
@@ -438,6 +285,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         hfVariants.SelectedIndexChanged += (_, _) => CheckHfButton();
         foreach (ComboBox c in new[] { hfPlacement, hfContext, hfMmproj }) c.SelectedIndexChanged += (_, _) => hfVariants.Invalidate();
         hfVariants.SelectedIndexChanged += (_, _) => HfExlVariantChanged();
+        hfPlacement.SelectedIndexChanged += (_, _) => HfExlVariantChanged();
         hfLoad.Click += async (_, _) => await HfDownloadAsync();
         hfCancel.Click += (_, _) => { if (download != null) download.Cancel(); else if (current != null) Display(current); };
         hfLink.LinkClicked += (_, _) => { if (hfLink.Tag is string u) Open(u); };
@@ -456,16 +304,12 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     // ================================================================== Aufbau-Helfer
 
-    /// <summary>Breiten, die vom Fenster abhängen: Umbruch der Texte, Speicher-Balken.</summary>
+    /// <summary>Umbruchbreite der Texte auf den Seiten „Hugging Face“ und „Engine fehlt“ (die Detailseite hat ein festes Raster).</summary>
     private void AdjustWidths()
     {
         int w = Math.Max(S(300), right.ClientSize.Width - right.Padding.Horizontal - S(4));
-        foreach (Control c in new Control[] { capabilities, warning, hfRow, detailStatus, hfChips, hfInfo, hfStatus, missingText })
+        foreach (Control c in new Control[] { hfChips, hfInfo, hfStatus, missingText })
             c.MaximumSize = new Size(w, 0);
-        Control form = exlArea.Visible ? exlArea : settingsArea;
-        int v = Math.Max(S(260), w - form.PreferredSize.Width - form.Margin.Horizontal - S(6));
-        if (bar.Width != v) bar.Width = v;
-        vramText.MaximumSize = new Size(v, 0);
     }
 
     /// <summary>"…-IQ3_XXS-mtp.gguf" → "IQ3_XXS" (zuverlässiger als general.file_type, das manche Spezial-Quants falsch setzen).</summary>
@@ -475,6 +319,34 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     private static int Ngl(LlamaSettings e) => e.Placement switch { Placement.Gpu => 999, Placement.Mixed => e.GpuLayers, _ => 0 };
 
+    /// <summary>Betriebsart im Umschalter: 0 = nur VRAM, 1 = RAM + VRAM (Experten im RAM oder Schichten geteilt), 2 = nur CPU.</summary>
+    private static int ModeOf(LlamaSettings e) => e.Placement switch
+    {
+        Placement.Cpu => 2,
+        Placement.Gpu when e.CpuMoe == 0 => 0,
+        _ => 1,
+    };
+
+    /// <summary>Betriebsart gewählt: Felder auf die ideale Aufteilung dafür setzen (bei gleichem Kontext und KV-Cache).</summary>
+    private void ModeChosen(int mode)
+    {
+        if (edited == null) return;
+        placement.Selected = mode;
+        if (CurrentInfo is GgufInfo info)
+        {
+            (double _, double ramTotal) = SystemInfo.Ram();
+            LlamaSettings ideal = LlamaModels.Check(edited, info, MmprojSize(edited), Budget, LlamaModels.RamBudget(ramTotal))[mode].Ideal;
+            filling = true;
+            try
+            {
+                layers.Value = Math.Clamp(ideal.Placement == Placement.Mixed ? ideal.GpuLayers : layerCount > 0 ? layerCount : 99, 0, (int)layers.Maximum);
+                cpuMoe.Value = Math.Clamp(ideal.CpuMoe, 0, (int)cpuMoe.Maximum);
+            }
+            finally { filling = false; }
+        }
+        FormChanged();
+    }
+
     // ================================================================== Live: Grafikkarte, geladene Modelle
 
     private async Task LiveAsync()
@@ -483,9 +355,13 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         if (IsDisposed) return;
         bool newTotal = gpu?.VramTotalMb != g?.VramTotalMb;
         gpu = g;
+        // Kurz in der Karte „Speicherbedarf“, ausführlich im Tooltip
         gpuText.Text = g == null
-            ? (SystemInfo.NvidiaMissing ? "keine NVIDIA-Grafikkarte gefunden" : "")
-            : $"{g.Name}  ·  VRAM {g.VramUsedMb / 1024.0:0.0} / {g.VramTotalMb / 1024.0:0.0} GB belegt  ·  Last {g.Last} %";
+            ? (SystemInfo.NvidiaMissing ? "keine NVIDIA-Karte" : "")
+            : $"{Regex.Replace(g.Name, @"^(NVIDIA\s+)?(GeForce\s+)?", "")} · {g.VramUsedMb / 1024.0:0.0}/{g.VramTotalMb / 1024.0:0.0} GB · {g.Last} %";
+        paramTips.SetToolTip(gpuText, g == null
+            ? (SystemInfo.NvidiaMissing ? "Keine NVIDIA-Grafikkarte gefunden – Schätzungen nur für den Prozessor." : "")
+            : $"{g.Name}\nVRAM {g.VramUsedMb / 1024.0:0.0} von {g.VramTotalMb / 1024.0:0.0} GB belegt (alle Programme)\nLast {g.Last} %");
 
         List<RunningModel>? run = await swap.CurrentAsync();
         var updated = (run ?? new()).Where(m => m.Ready || m.Switching).Select(m => m.Id).ToHashSet();
@@ -512,7 +388,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             else if (current is ExlFolderItem x) selectedFile = x.Folder;
         }
         List<Item> entries;
-        measurements = VramMeasurements.All();
+        tests = ModelTests.All();
         Engine tab = engine;
         try { entries = await Task.Run(() => Collect(tab)); }
         catch (Exception ex) { detailStatus.Text = "config.yaml nicht lesbar: " + ex.Message; return; }
@@ -554,7 +430,8 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 _ => m.Kind == "exllamav3",
             };
             if (!mine) continue;
-            var p = new ModelItem { Model = m, Group = ConfigFile.GroupOf(m.Id) };
+            var p = new ModelItem { Model = m, Group = ConfigFile.GroupOf(m.Id), Block = ConfigFile.Block(m.Id) };
+            if (p.Block != null) p.AliasOf = ModelBlock.AliasOf(p.Block);
             if (m.Kind == "llama.cpp" && ConfigFile.Block(m.Id) is List<string> block)
             {
                 p.Block = block;
@@ -599,13 +476,13 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                     GgufInfo? info = Gguf.Read(path);
                     return new FileItem { FileName = f, Info = info, Size = info?.Total ?? new FileInfo(path).Length };
                 }).ToList();
-                Group("GRAFIKKARTE", gpuList.OrderBy(p => p.Name));
-                Group("PROZESSOR (CPU)", cpuList.OrderBy(p => p.Name));
-                Group("ANDERE", others.OrderBy(p => p.Name));
+                Group("GRAFIKKARTE", WithAliases(gpuList));
+                Group("PROZESSOR (CPU)", WithAliases(cpuList));
+                Group("ANDERE", WithAliases(others));
                 Group("NICHT EINGETRAGEN (Data\\Models)", files);
                 break;
             case Engine.Strata:
-                Group("STRATA-PRESETS", others.OrderBy(p => p.Name));
+                Group("STRATA-PRESETS", WithAliases(others));
                 break;
             default:
                 var folders = ExLlama.Unused().Select(f =>
@@ -613,7 +490,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                     string path = Path.Combine(Paths.Exl3Models, f);
                     return new ExlFolderItem { Folder = f, Config = ExLlama.ReadConfig(path), Weights = ExLlama.WeightBytes(path) };
                 }).ToList();
-                Group("GRAFIKKARTE", gpuList.OrderBy(p => p.Name));
+                Group("GRAFIKKARTE", WithAliases(gpuList));
                 Group("NICHT EINGETRAGEN (Data\\Models\\exl3)", folders);
                 break;
         }
@@ -648,7 +525,8 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         Color entry = Color.Empty;
         if (item is ModelItem p)
         {
-            line1 = p.Name;
+            line1 = ModelBlock.WithoutPrefix(p.Name);   // die Engine zeigt der Reiter
+            if (p.AliasOf != null) x += S(16);   // Alias: eingerückt unter seinem Modell
             if (p.IsLlama)
             {
                 var parts = new List<string> { p.E!.Short };
@@ -656,9 +534,10 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 if (p.E.MmprojPath != null && !p.MmprojMissing) parts.Add("Bild");
                 if (p.FileMissing) parts.Add("Datei fehlt!");
                 line2 = string.Join(" · ", parts);
-                if (p.E.Placement == Placement.Cpu) rightText = "RAM";
-                else if (measurements.GetValueOrDefault(p.Model.Id) is { } meas && meas.Cmd == CmdKey(p.E))
-                { rightText = $"{meas.Gb:0.0} GB"; rightColor = ThemeColors.Text; }
+                if (p.E.Placement == Placement.Cpu)
+                    rightText = TestFor(p.Model.Id, ModeLabels[2], CmdKey(p.E)) is { } tc ? $"RAM · {tc.GenTps:0.0} t/s" : "RAM";
+                else if (TestFor(p.Model.Id, ModeLabels[ModeOf(p.E)], CmdKey(p.E)) is { } tr)
+                { rightText = $"{tr.VramGb:0.0} GB · {tr.GenTps:0} t/s"; rightColor = ThemeColors.Text; }
                 else if (p.Info != null && p.E.Placement != Placement.Cpu)
                 {
                     Estimate s = EstimateUsage(p.Info, p.E, p.MmprojSize);
@@ -674,8 +553,8 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 if (p.X.Vision) parts.Add("Bild");
                 if (p.FileMissing) parts.Add("Ordner fehlt!");
                 line2 = string.Join(" · ", parts);
-                if (measurements.GetValueOrDefault(p.Model.Id) is { } meas && meas.Cmd == ExlKey(p.X))
-                { rightText = $"{meas.Gb:0.0} GB"; rightColor = ThemeColors.Text; }
+                if (TestFor(p.Model.Id, "Nur VRAM", ExlKey(p.X)) is { } tr)
+                { rightText = $"{tr.VramGb:0.0} GB · {tr.GenTps:0} t/s"; rightColor = ThemeColors.Text; }
                 else if (!p.FileMissing)
                 {
                     Estimate s = ExLlama.Calculate(p.XWeights, p.XConfig, p.X.Context, p.X.CacheMode);
@@ -683,7 +562,13 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                     rightColor = Rating(s.Gpu).Color;
                 }
             }
-            else line2 = p.Model.Kind + (p.Model.StrataPreset != null ? $" · Preset {p.Model.StrataPreset}" : "");
+            else
+            {
+                line2 = p.Model.Kind + (p.Model.StrataPreset != null ? $" · Preset {p.Model.StrataPreset}" : "");
+                if (p.Block != null && TestFor(p.Model.Id, "Strata", LlamaSettings.CmdText(p.Block)) is { } ts)
+                { rightText = $"{ts.VramGb:0.0} GB · {ts.GenTps:0} t/s"; rightColor = ThemeColors.Text; }
+            }
+            if (p.AliasOf != null) line2 = "Alias · " + line2;
             if (loaded.Contains(p.Model.Id)) entry = ThemeColors.Green;
             if (p.FileMissing || p.MmprojMissing || (p.E != null && p.E.VisionMeta && p.E.MmprojPath == null)) entry = ThemeColors.Red;
         }
@@ -737,7 +622,15 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     // ================================================================== Detail anzeigen
 
+    /// <summary>Modell anzeigen; währenddessen wird nicht gezeichnet – es flackert nichts und nichts springt.</summary>
     private void Display(Item p)
+    {
+        Freeze();
+        try { DisplayCore(p); }
+        finally { Thaw(); }
+    }
+
+    private void DisplayCore(Item p)
     {
         current = p;
         hf.Visible = missingPanel.Visible = false;
@@ -752,7 +645,11 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             hfRow.Text = "";
             hfRow.Visible = false;
             mmprojLoad.Visible = false;
-            exlArea.Visible = false;
+            otherText.Visible = false;
+            sEdited = null;
+            paramsAvailable = false;
+            alias.Visible = p is ModelItem { Model.Kind: "llama.cpp" or "Strata" or "exllamav3" };
+            alias.Enabled = true;
 
             if (p is ExlFolderItem || p is ModelItem { IsExl: true })
             {
@@ -762,7 +659,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             if (p is ModelItem m && !m.IsLlama)
             {
                 edited = null;
-                title.Text = m.Name;
+                title.Text = ModelBlock.WithoutPrefix(m.Name);
                 subtitle.Text = $"{m.Model.Id}  ·  {m.Model.Kind}" + (m.Group != null ? $"  ·  Gruppe {m.Group}" : "");
                 ShowRunning(m);
                 bool image = ConfigFile.Block(m.Model.Id)?.Any(z => Regex.IsMatch(z, @"^      vision:\s*true")) ?? false;
@@ -770,22 +667,43 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 capabilities.Controls.Add(image ? Chip("Bild ✓", ThemeColors.Green, "In config.yaml als bildfähig markiert (metadata.vision)") : Chip("kein Bild", ThemeColors.Dimmed));
                 bool strata = m.Model.Kind == "Strata";
                 Warn(strata
-                    ? "Strata-Modelle stellt Strata selbst ein (Strata-Launcher). „Optimieren …“ lässt Strata die schnellsten Einstellungen für diesen PC suchen. " +
-                      "Entfernen löscht auch das Preset in Strata, die Modelldateien in Data\\Strata bleiben."
+                    ? "Platzierung und Kontext stellt Strata selbst ein (Strata-Launcher). „Optimieren …“ lässt Strata die schnellsten Einstellungen für diesen PC suchen. " +
+                      "Entfernen löscht auch das Preset in Strata (wenn kein Alias es noch nutzt), die Modelldateien in Data\\Strata bleiben."
                     : "Dieses Modell ist kein llama.cpp-, Strata- oder exllamav3-Modell – hier kann es nur entfernt werden.", ThemeColors.Dimmed);
-                settingsArea.Visible = vramArea.Visible = false;
-                save.Visible = discard.Visible = measure.Visible = false;
-                infoArea.Visible = true;
+                activeForm = infoArea;
+                ShowIdentity(2);
+                sName.ReadOnly = !strata;
+                if (!strata) sName.Text = m.Name;
+                otherText.Text = "Für dieses Modell gibt es hier keine Einstellungen – es kann nur entfernt werden.";
+                otherText.Visible = !strata;
+                // Speicherbedarf: Strata verwaltet Platzierung und Speicher selbst
+                bar.Visible = fit.Visible = false;
+                vramText.Top = S(44);
+                vramText.Text = strata
+                    ? "Strata verwaltet Speicher und Platzierung selbst. Gemessene Werte zeigt „Testen“."
+                    : "Keine Schätzung für dieses Modell.";
+                measure.Visible = strata;
+                save.Visible = discard.Visible = strata;
+                save.Text = "Speichern";
+                save.Enabled = discard.Enabled = false;
                 infoId.Text = m.Model.Id;
+                foreach (Control c in strataRows) c.Visible = strata;
+                if (strata) FillStrata(m);
                 ShowStrataInfo(m, strata);
                 remove.Text = "Entfernen …";
                 changed = false;
+                ApplyTab();
+                ShowTests();
+                LayoutSourceLine();
                 return;
             }
 
-            settingsArea.Visible = vramArea.Visible = true;
+            activeForm = settingsArea;
+            ShowIdentity(0);
+            bar.Visible = true;
+            vramText.Top = S(190);
             save.Visible = discard.Visible = true;
-            infoArea.Visible = tune.Visible = false;
+            tune.Visible = false;
             GgufInfo? info;
             string? origin = null;
             if (p is ModelItem mp)
@@ -793,7 +711,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 edited = mp.E!.Copy();
                 info = mp.Info;
                 origin = mp.Origin;
-                title.Text = mp.Name;
+                title.Text = ModelBlock.WithoutPrefix(mp.Name);
                 idField.Text = mp.Model.Id;
                 string file = Path.GetFileName(mp.E.ModelFile);
                 subtitle.Text = $"{mp.Model.Id}  ·  {file}" + (info != null ? $"  ·  {Gb(info.Total)}" : "");
@@ -810,7 +728,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 edited = LlamaModels.Defaults(d.FileName, matching, true, 32768);
                 if (info?.ContextTrained is > 0 and < 32768) edited.Context = info.ContextTrained;
                 if (info != null && Budget > 0) Fit(edited, info, MmprojSize(edited));
-                title.Text = edited.Name;
+                title.Text = ModelBlock.WithoutPrefix(edited.Name);
                 idField.Text = "(wird beim Eintragen vergeben: " + ConfigFile.FreeId(LlamaModels.SuggestId(d.FileName), ConfigFile.ModelIds(File.ReadAllLines(Paths.SwapConfig))) + ")";
                 subtitle.Text = $"{d.FileName}  ·  {Gb(d.Size)}  ·  noch nicht in config.yaml";
                 runningText.Text = "";
@@ -821,15 +739,18 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
             ShowCapabilities(info, edited, origin);
             FillForm(edited, info);
+            FillParams(edited.Params, info?.Sampling.Count > 0 || origin != null);
             changed = p is FileItem;
             save.Enabled = changed;
             discard.Enabled = false;
             if (origin != null) _ = LoadHfRowAsync(origin, p);
         }
         finally { filling = false; }
+        ApplyTab();
         ShowEstimate();
+        ShowTests();
         CheckWarnings();
-        AdjustWidths();
+        LayoutSourceLine();
         ClearMarker(right);
     }
 
@@ -965,6 +886,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             hfRow.Text = $"{m.TaskText}" + (m.License != null ? $"  ·  Lizenz {m.License}" : "") + (m.Base != null ? $"  ·  Basis {m.Base}" : "") +
                            $"  ·  ↓ {HuggingFace.Number(m.Downloads)}  ·  ♥ {HuggingFace.Number(m.Likes)}";
             hfRow.Visible = true;
+            LayoutSourceLine();
             CheckWarnings();
         }
         catch { }
@@ -972,21 +894,22 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     private void FillForm(LlamaSettings e, GgufInfo? info)
     {
-        name.Text = e.Name;
-        placement.SelectedIndex = (int)e.Placement;
+        name.Text = ModelBlock.WithoutPrefix(e.Name);
+        placement.Selected = ModeOf(e);
         int n = info?.Layers ?? 0;
         layers.Maximum = n > 0 ? n : 999;
         layers.Value = Math.Clamp(e.Placement == Placement.Mixed ? e.GpuLayers : n > 0 ? n : 99, 0, (int)layers.Maximum);
         layerCount = n;
         cpuMoe.Maximum = n > 0 ? n : 999;
         cpuMoe.Value = Math.Clamp(e.CpuMoe, 0, (int)cpuMoe.Maximum);
-        moeLabel.Visible = cpuMoe.Parent!.Visible = info?.IsMoe == true || e.CpuMoe > 0;
+        moeShown = info?.IsMoe == true || e.CpuMoe > 0;
+        moeLabel.Visible = moeHint.Visible = moeShown;
 
         context.Items.Clear();
         int max = info?.ContextTrained > 0 ? info.ContextTrained : int.MaxValue;
         foreach (int k in ContextSteps.Where(k => k * 1024 <= max)) context.Items.Add(k + "k");
         context.Text = e.Context % 1024 == 0 ? e.Context / 1024 + "k" : e.Context.ToString();
-        contextHint.Text = info?.ContextTrained > 0 ? $"trainiert: {info.ContextTrained / 1024}k" : "";
+        contextHint.Text = info?.ContextTrained > 0 ? "bis " + ContextShort(info.ContextTrained) : "";
 
         // Eigene Kombination (z. B. -ctk q8_0 -ctv q4_0) als vierter Eintrag – bleibt, solange er gewählt ist
         while (cacheType.Items.Count > 3) cacheType.Items.RemoveAt(3);
@@ -1004,23 +927,25 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         string? currentMm = e.MmprojPath != null ? Path.GetFileName(e.MmprojFile!) : null;
         if (currentMm != null && !mmproj.Items.Contains(currentMm)) mmproj.Items.Add(currentMm);
         mmproj.SelectedItem = currentMm ?? (object)"keins (nur Text)";
+        FitWidth(mmproj, 300);
+        mmprojLoad.Left = mmproj.Right + S(8);
         AdjustVisibility();
     }
 
     private void AdjustVisibility()
     {
-        bool mixed = placement.SelectedIndex == 1, cpu = placement.SelectedIndex == 2;
-        // Nicht einstellbare Werte als Text statt als gesperrtes Feld
-        layers.Visible = mixed;
-        layersHint.Text = mixed ? (layerCount > 0 ? $"von {layerCount}" : "")
+        bool hybrid = placement.Selected == 1, cpu = placement.Selected == 2;
+        // Nicht einstellbare Werte als Text statt als gesperrtes Feld; einstellbar nur bei RAM + VRAM
+        layers.Visible = hybrid;
+        layersHint.Text = hybrid ? (layerCount > 0 ? $"von {layerCount}" : "")
             : cpu ? "keine – läuft ganz auf dem Prozessor"
             : layerCount > 0 ? $"alle {layerCount}" : "alle";
-        layersHint.ForeColor = mixed ? ThemeColors.Dimmed : ThemeColors.Text;
-        layersHint.Margin = new Padding(mixed ? S(8) : 0, 0, 0, 0);
-        cpuMoe.Visible = !cpu;
-        moeHint.Text = cpu ? "entfällt – läuft ganz auf dem Prozessor" : "Schichten";
-        moeHint.ForeColor = cpu ? ThemeColors.Text : ThemeColors.Dimmed;
-        moeHint.Margin = new Padding(cpu ? 0 : S(8), 0, 0, 0);
+        layersHint.ForeColor = hybrid ? ThemeColors.Dimmed : ThemeColors.Text;
+        layersHint.SetBounds(S(hybrid ? GField + 72 : GField), layersHint.Top, S(GCol2Label - 8 - (hybrid ? GField + 72 : GField)), layersHint.Height);
+        cpuMoe.Visible = hybrid && moeShown;
+        moeHint.Text = hybrid ? "Schichten" : cpu ? "entfällt – läuft ganz auf dem Prozessor" : "keine – alles im VRAM";
+        moeHint.ForeColor = hybrid ? ThemeColors.Dimmed : ThemeColors.Text;
+        moeHint.SetBounds(S(hybrid ? GCol2Field + 72 : GCol2Field), moeHint.Top, S(GInner + 14 - (hybrid ? GCol2Field + 72 : GCol2Field)), moeHint.Height);
         flash.Enabled = true;
     }
 
@@ -1029,10 +954,13 @@ internal sealed partial class LlamaManagerWindow : WindowBase
     {
         if (filling || edited == null) return;
         LlamaSettings e = edited;
-        e.Name = name.Text.Trim();
-        e.Placement = (Placement)Math.Max(0, placement.SelectedIndex);
-        e.GpuLayers = (int)layers.Value;
-        e.CpuMoe = (int)cpuMoe.Value;
+        e.Name = ModelBlock.WithPrefix("llama.cpp", name.Text);
+        // Betriebsart → Platzierung: RAM + VRAM mit allen Schichten auf der GPU = Gpu mit MoE-Experten im RAM, sonst Gemischt
+        int ngl = (int)layers.Value;
+        bool allLayers = layerCount > 0 ? ngl >= layerCount : ngl >= 99;
+        e.CpuMoe = placement.Selected == 1 ? (int)cpuMoe.Value : 0;
+        e.Placement = placement.Selected switch { 0 => Placement.Gpu, 2 => Placement.Cpu, _ => allLayers ? Placement.Gpu : Placement.Mixed };
+        e.GpuLayers = ngl;
         if (ReadContext(context.Text) is int k) e.Context = k;
         if (cacheType.SelectedIndex is >= 0 and < 3) e.CacheK = e.CacheV = LlamaSettings.CacheTypes[cacheType.SelectedIndex];
         e.FlashAttn = flash.SelectedIndex switch { 0 => "on", 1 => "off", _ => "auto" };
@@ -1046,11 +974,17 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         changed = true;
         save.Enabled = true;
         discard.Enabled = current is ModelItem;
+        alias.Enabled = false;   // Alias kopiert den gespeicherten Stand
         if (current is ModelItem mp) ShowCapabilities(mp.Info, e, mp.Origin);
         else if (current is FileItem dp) ShowCapabilities(dp.Info, e, null);
         ShowEstimate();
+        ShowTests();
         CheckWarnings();
     }
+
+    /// <summary>Kurze Kontextangabe für die Hinweise: 262144 → „256k“, 1048576 → „1M“.</summary>
+    private static string ContextShort(int tokens) =>
+        tokens >= 1 << 20 && tokens % (1 << 20) == 0 ? $"{tokens >> 20}M" : $"{tokens / 1024}k";
 
     private static int? ReadContext(string t)
     {
@@ -1089,18 +1023,21 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         GgufInfo? info = CurrentInfo;
         LlamaSettings e = edited;
         long total = gpu is { VramTotalMb: > 0 } g ? (long)g.VramTotalMb << 20 : 0;
-        VramMeasurements.Measurement? meas = current is ModelItem mp ? measurements.GetValueOrDefault(mp.Model.Id) : null;
-        bool measFits = meas != null && meas.Cmd == CmdKey(e);
+        var (measVram, measRam) = MeasuredNow();
+        (double ramUsed, double ramTotal) = SystemInfo.Ram();
+        long ramBytes = (long)(ramTotal * 1073741824), ramFree = (long)((ramTotal - ramUsed) * 1073741824);
         if (info == null)
         {
-            bar.Set(null, total, measFits ? (long)(meas!.Gb * 1073741824) : null);
-            vramText.Text = "Der Kopf der GGUF-Datei ist nicht lesbar (Datei fehlt?) – keine Schätzung möglich.";
+            bar.Set(null, total, measVram, ramBytes, ramFree, measRam);
+            placement.SetChecks(new ModeCheck?[3]);
+            vramText.Text = "GGUF-Kopf nicht lesbar (Datei fehlt?) – keine Schätzung.";
             fit.Visible = false;
             return;
         }
         long mm = MmprojSize(e);
         Estimate s = EstimateUsage(info, e, mm);
-        bar.Set(e.Placement == Placement.Cpu ? null : s, total, measFits ? (long)(meas!.Gb * 1073741824) : null);
+        bar.Set(s, total, measVram, ramBytes, ramFree, measRam);
+        placement.SetChecks(LlamaModels.Check(e, info, mm, Budget, LlamaModels.RamBudget(ramTotal)));
 
         var t = new List<string>();
         if (e.Placement != Placement.Cpu)
@@ -1109,19 +1046,17 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             t.Add($"Grafikkarte ≈ {Gb(s.Gpu)}" + (rating.Length > 0 ? $" – {rating}" : ""));   // Aufteilung zeigt die Legende
         }
         else t.Add("Läuft nur auf dem Prozessor – belegt keinen Grafikspeicher.");
-        (double ramUsed, double ramTotal) = SystemInfo.Ram();
-        if (s.Ram > 64L << 20) t.Add($"Arbeitsspeicher ≈ {Gb(s.Ram)} (PC hat {ramTotal:0} GB)");
+        if (s.Ram > 64L << 20)
+            t.Add($"Arbeitsspeicher ≈ {Gb(s.Ram)} (frei {ramTotal - ramUsed:0.0} GB)" +
+                  (s.Ram > LlamaModels.RamBudget(ramTotal) ? " – zu wenig RAM" : ""));
 
         long budget = Budget;
         if (budget > 0 && e.Placement != Placement.Cpu)
         {
             int maxK = VramEstimate.MaxContext(info, budget, Ngl(e), e.CpuMoe, e.CacheK, e.CacheV, e.FlashAttn != "off", mm);
-            if (maxK == 0) t.Add("Passt mit diesen Einstellungen selbst mit kleinem Kontext nicht – „Passend einstellen“ verteilt das Modell auf GPU und CPU.");
-            else t.Add($"Mit diesen Einstellungen passt Kontext bis ca. {maxK / 1024}k" + (info.ContextTrained > 0 && maxK >= info.ContextTrained ? " (= Maximum des Modells)." : "."));
+            if (maxK == 0) t.Add("Passt so nicht – „Passend einstellen“ verteilt auf GPU und CPU.");
+            else t.Add($"Kontext passt bis ca. {maxK / 1024}k" + (info.ContextTrained > 0 && maxK >= info.ContextTrained ? " (= Maximum des Modells)" : ""));
         }
-        if (meas != null)
-            t.Add($"Gemessen: {meas.Gb:0.0} GB am {meas.ToTime:dd.MM. HH:mm} (geladen in {meas.Seconds:0} s)" + (measFits ? "" : " – mit anderen Einstellungen"));
-        t.Add("Schätzung aus dem GGUF-Kopf (± 10 %), 0,8 GB bleiben für Windows frei.");
         vramText.Text = string.Join("\n", t);
         fit.Visible = budget > 0 && e.Placement != Placement.Cpu && s.Gpu > budget;
     }
@@ -1168,11 +1103,12 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         return n == 0 || x[..n] == y[..n];
     }
 
+    /// <summary>Warnung in der festen Zeile unter dem Kopf: mehrere Hinweise mit „·“ getrennt, zu lange enden mit „…“ (ganz im Tooltip).</summary>
     private void Warn(string? text, Color color)
     {
-        warning.Visible = text != null;
-        warning.Text = text ?? "";
+        warning.Text = text?.Replace("\n", "  ·  ") ?? "";
         warning.ForeColor = color;
+        paramTips.SetToolTip(warning, text ?? "");
     }
 
     // ================================================================== Passend einstellen
@@ -1185,41 +1121,20 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         filling = true;
         try { FillForm(edited, info); } finally { filling = false; }
         FormChanged();
-        detailStatus.ForeColor = ThemeColors.Dimmed;
-        detailStatus.Text = edited.Placement switch
-        {
-            Placement.Gpu when edited.CpuMoe > 0 => $"Experten der ersten {edited.CpuMoe} Schichten liegen jetzt im RAM, der Rest auf der GPU.",
-            Placement.Gpu => "Passt ganz auf die Grafikkarte.",
-            Placement.Mixed => $"{edited.GpuLayers} von {info.Layers} Schichten auf der GPU, der Rest auf der CPU (langsamer).",
-            _ => "Passt nicht auf die Grafikkarte – läuft jetzt auf der CPU. Kleinerer Kontext oder kleinere Variante hilft.",
-        };
     }
 
-    /// <summary>GPU, sonst MoE-Experten in den RAM, sonst Schichten aufteilen, sonst CPU – bei gleichem Kontext.</summary>
-    private void Fit(LlamaSettings e, GgufInfo g, long mm)
-    {
-        long budget = Budget;
-        if (budget <= 0) return;
-        bool fa = e.FlashAttn != "off";
-        long Gpu(int ngl, int moe) => VramEstimate.Calculate(g, e.Context, ngl, moe, e.CacheK, e.CacheV, fa, mm, false).Gpu;
-        if (Gpu(999, 0) <= budget) { e.Placement = Placement.Gpu; e.CpuMoe = 0; return; }
-        if (g.IsMoe)
-            for (int moe = 1; moe <= g.Layers; moe++)
-                if (Gpu(999, moe) <= budget) { e.Placement = Placement.Gpu; e.CpuMoe = moe; return; }
-        for (int ngl = g.Layers; ngl >= 1; ngl--)
-            if (Gpu(ngl, 0) <= budget) { e.Placement = Placement.Mixed; e.GpuLayers = ngl; e.CpuMoe = 0; return; }
-        e.Placement = Placement.Cpu;
-        e.CpuMoe = 0;
-    }
+    private void Fit(LlamaSettings e, GgufInfo g, long mm) => LlamaModels.Fit(e, g, mm, Budget);
 
     // ================================================================== Speichern, Messen, Entfernen
 
     private async Task SaveAsync()
     {
         if (IsExlCurrent) { await SaveExlAsync(); return; }
+        if (sEdited != null && current is ModelItem { Model.Kind: "Strata" }) { await SaveStrataAsync(); return; }
         if (edited == null || current == null) return;
         LlamaSettings e = edited;
-        if (e.Name.Length == 0) { Status("Bitte einen Namen angeben.", ThemeColors.Red); return; }
+        if (ModelBlock.WithoutPrefix(e.Name).Length == 0) { Status("Bitte einen Namen angeben.", ThemeColors.Red); return; }
+        if (!ParamsValid()) return;
         if (ReadContext(context.Text) == null) { Status("Kontext bitte als Zahl angeben, z. B. 32k oder 32768.", ThemeColors.Red); return; }
         save.Enabled = false;
         try
@@ -1246,7 +1161,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             Status("Gespeichert – llama-swap startet neu …", ThemeColors.Yellow);
             await RestartAsync();
             await LoadListAsync(selectedId: id);
-            Status("Gespeichert. llama-swap ist neu gestartet – „Laden & VRAM messen“ zeigt den echten Verbrauch.", ThemeColors.Green);
+            Status("Gespeichert. llama-swap ist neu gestartet – „Testen“ misst den echten Verbrauch und das Tempo.", ThemeColors.Green);
         }
         catch (Exception ex) { Status(ex.Message, ThemeColors.Red); save.Enabled = true; }
     }
@@ -1259,61 +1174,11 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         finally { if (!IsDisposed) clock.Start(); }
     }
 
-    private async Task MeasureAsync()
-    {
-        if (current is not ModelItem mp || (mp.E == null && mp.X == null)) return;
-        string key = mp.X != null ? ExlKey(mp.X) : CmdKey(mp.E!);
-        if (changed) { Status("Erst speichern – gemessen wird, was in config.yaml steht.", ThemeColors.Yellow); return; }
-        if (gpu == null) { Status("Keine NVIDIA-Grafikkarte/nvidia-smi gefunden – Messen geht nicht.", ThemeColors.Red); return; }
-        measure.Enabled = save.Enabled = remove.Enabled = false;
-        try
-        {
-            for (int i = 0; i < 30 && !await swap.RunningAsync(); i++)
-            {
-                Status("warte auf llama-swap …", ThemeColors.Yellow);
-                await Task.Delay(1000);
-            }
-            if (!await swap.RunningAsync()) { Status("llama-swap läuft nicht.", ThemeColors.Red); return; }
-            Status("entlade alle Modelle (Grafikkarte frei machen) …", ThemeColors.Yellow);
-            await swap.UnloadAsync();
-            await Task.Delay(2500);
-            GpuInfo? before = await SystemInfo.GpuAsync();
-            if (before == null) { Status("nvidia-smi antwortet nicht.", ThemeColors.Red); return; }
-            Status($"lade „{mp.Name}“ … (Grundlast {before.VramUsedMb / 1024.0:0.0} GB)", ThemeColors.Yellow);
-            var time = Stopwatch.StartNew();
-            string? error = await swap.LoadAsync(mp.Model.Id);
-            if (error != null) { Status("Laden fehlgeschlagen: " + error + " – Details in Data\\Logs\\llama-swap.log", ThemeColors.Red); return; }
-            for (int i = 0; i < 600; i++)
-            {
-                List<RunningModel>? l = await swap.CurrentAsync();
-                if (l?.FirstOrDefault(m => m.Id == mp.Model.Id) is { Ready: true }) break;
-                await Task.Delay(1000);
-            }
-            time.Stop();
-            await Task.Delay(1500);
-            GpuInfo? afterwards = await SystemInfo.GpuAsync();
-            if (afterwards == null) { Status("nvidia-smi antwortet nicht.", ThemeColors.Red); return; }
-            double gb = Math.Max(0, (afterwards.VramUsedMb - before.VramUsedMb) / 1024.0);
-            VramMeasurements.Remember(mp.Model.Id, new VramMeasurements.Measurement(gb, key, DateTime.Now, time.Elapsed.TotalSeconds));
-            measurements = VramMeasurements.All();
-            Status($"Gemessen: {gb:0.0} GB Grafikspeicher, geladen in {time.Elapsed.TotalSeconds:0} s. Das Modell bleibt geladen.", ThemeColors.Green);
-            await LiveAsync();
-            ShowEstimate();
-            list.Invalidate();
-        }
-        catch (Exception ex) { Status(ex.Message, ThemeColors.Red); }
-        finally
-        {
-            measure.Enabled = remove.Enabled = true;
-            save.Enabled = changed;
-        }
-    }
-
     /// <summary>GGUF-Dateien (inkl. aller Teile) dieses Modells, die kein anderes Modell nutzt.</summary>
-    private static List<string> OwnFiles(ConfigFile.Model m)
+    private static List<string> OwnFiles(ConfigFile.Model m, IReadOnlyCollection<string> alsoRemoved)
     {
         List<ConfigFile.Model> all = ConfigFile.Models();
-        var others = all.Where(x => x.Id != m.Id).SelectMany(x => x.Gguf).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var others = all.Where(x => x.Id != m.Id && !alsoRemoved.Contains(x.Id)).SelectMany(x => x.Gguf).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var files = new List<string>();
         foreach (string f in m.Gguf.Where(f => !others.Contains(f)))
             files.AddRange(FileParts(f));
@@ -1346,7 +1211,14 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         }
         if (current is not ModelItem mp) return;
         ConfigFile.Model m = mp.Model;
-        List<string> files = m.Kind == "llama.cpp" ? OwnFiles(m) : new();
+        List<string>? aliases = AskAliases(mp);
+        if (aliases == null) return;
+        var ids = new List<string> { m.Id };
+        ids.AddRange(aliases);
+        List<string> files = m.Kind == "llama.cpp" ? OwnFiles(m, aliases) : new();
+        // Strata-Preset nur löschen, wenn kein verbleibender Eintrag (Alias) es noch nutzt
+        bool deletePreset = m.Kind == "Strata" && m.StrataPreset != null
+            && !ConfigFile.Models().Any(o => !ids.Contains(o.Id) && string.Equals(o.StrataPreset, m.StrataPreset, StringComparison.OrdinalIgnoreCase));
         DialogResult response;
         if (files.Count > 0)
             response = MessageBox.Show(this,
@@ -1355,28 +1227,28 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 "Ja = Eintrag und Dateien   ·   Nein = nur den Eintrag", Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
         else
             response = MessageBox.Show(this, $"„{mp.Name}“ ({m.Id}) wirklich entfernen?" +
-                (m.Kind == "Strata" ? $"\n\nDas Strata-Preset „{m.StrataPreset}“ wird mit gelöscht, die Modelldateien in Data\\Strata bleiben." : ""),
+                (deletePreset ? $"\n\nDas Strata-Preset „{m.StrataPreset}“ wird mit gelöscht, die Modelldateien in Data\\Strata bleiben." : ""),
                 Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK ? DialogResult.No : DialogResult.Cancel;
         if (response == DialogResult.Cancel) return;
         remove.Enabled = false;
         try
         {
-            if (m.Kind == "Strata" && m.StrataPreset != null && Setup.StrataPresent())
+            if (deletePreset && Setup.StrataPresent())
             {
                 Status("lösche Strata-Preset …", ThemeColors.Yellow);
-                if (!await Strata.DeletePresetAsync(m.StrataPreset))
+                if (!await Strata.DeletePresetAsync(m.StrataPreset!))
                     throw new Exception($"Strata-Preset „{m.StrataPreset}“ ließ sich nicht löschen – bitte im Strata-Launcher löschen. Der Eintrag bleibt.");
             }
-            if (loaded.Contains(m.Id)) await swap.UnloadAsync(m.Id);
-            ConfigFile.Remove(m.Id);
-            VramMeasurements.Forget(m.Id);
+            foreach (string id in ids.Where(loaded.Contains)) await swap.UnloadAsync(id);
+            ConfigFile.Remove(ids);
+            foreach (string id in ids) ModelTests.Forget(id);
             if (response == DialogResult.Yes) foreach (string f in files) ToRecycleBin(f);
             current = null;
             changed = false;
             Status("Entfernt – llama-swap startet neu …", ThemeColors.Yellow);
             await RestartAsync();
             await LoadListAsync();
-            Status($"„{m.Id}“ entfernt" + (response == DialogResult.Yes && files.Count > 0 ? $", {files.Count} Datei(en) im Papierkorb." : "."), ThemeColors.Green);
+            Status($"„{m.Id}“ entfernt" + (aliases.Count > 0 ? $" (mit {aliases.Count} Alias(en))" : "") + (response == DialogResult.Yes && files.Count > 0 ? $", {files.Count} Datei(en) im Papierkorb." : "."), ThemeColors.Green);
         }
         catch (Exception ex) { Status(ex.Message, ThemeColors.Red); }
         finally { remove.Enabled = true; }
@@ -1384,6 +1256,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     private void Status(string text, Color color)
     {
+        if (IsDisposed) return;
         detailStatus.Text = text;
         detailStatus.ForeColor = color;
     }
@@ -1700,7 +1573,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             await RestartAsync();
             await LoadListAsync(selectedId: id);
             Status($"„{id}“ ist eingetragen" + (e.Placement != Placement.Gpu || e.CpuMoe > 0 ? " – automatisch so eingestellt, dass es in die Grafikkarte passt." : ".") +
-                   " Einstellungen hier anpassen, dann „Laden & VRAM messen“.", ThemeColors.Green);
+                   " Einstellungen hier anpassen, dann „Testen“.", ThemeColors.Green);
         }
         catch (OperationCanceledException) { HfReport("Abgebrochen. Halb geladene Dateien (.part) liegen in Data\\Models und können gelöscht werden.", ThemeColors.Red); }
         catch (Exception ex) { HfReport(ex.Message, ThemeColors.Red); }
@@ -1717,6 +1590,12 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (testCts != null && e.CloseReason == CloseReason.UserClosing)
+        {
+            if (MessageBox.Show(this, "Ein Test läuft. Abbrechen und schließen?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            { e.Cancel = true; return; }
+            testCts.Cancel();   // beendet den Testserver
+        }
         if (download != null && e.CloseReason == CloseReason.UserClosing)
         {
             if (MessageBox.Show(this, "Ein Download läuft. Abbrechen und schließen?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
@@ -1743,112 +1622,174 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    // ================================================================== VRAM-Balken
+    // ================================================================== Speicher-Grafik
 
-    /// <summary>Gestapelter Balken: Gewichte, Kontext, Puffer, Bild – gegen den gesamten Grafikspeicher.</summary>
-    private sealed class VramBar : Control
+    /// <summary>
+    /// Zwei gestapelte Balken: oben der Grafikspeicher (Gewichte, Kontext, Puffer, Bild gegen den VRAM der Karte), darunter der
+    /// Arbeitsspeicher (Gewichte und Kontext, die im RAM liegen, gegen den RAM des PCs; gestrichelt: jetzt frei). So sieht man,
+    /// wie sich das Modell bei der gewählten Betriebsart auf VRAM und RAM verteilt. Gelbe Dreiecke: gemessene Werte.
+    /// </summary>
+    private sealed class MemoryBar : Control
     {
         private Estimate? s;
-        private long total;
-        private long? measured;
+        private long gpuTotal, ramTotal, ramFree;
+        private long? measuredGpu, measuredRam;
 
-        public VramBar()
+        public MemoryBar()
         {
             DoubleBuffered = true;
             SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             BackColor = ThemeColors.Background;
         }
 
-        public void Set(Estimate? estimate, long totalBytes, long? measuredBytes)
+        public void Set(Estimate? estimate, long gpuTotalBytes, long? measuredGpuBytes, long ramTotalBytes = 0, long ramFreeBytes = 0, long? measuredRamBytes = null)
         {
             s = estimate;
-            total = totalBytes;
-            measured = measuredBytes;
+            gpuTotal = gpuTotalBytes;
+            measuredGpu = measuredGpuBytes;
+            ramTotal = ramTotalBytes;
+            ramFree = ramFreeBytes;
+            measuredRam = measuredRamBytes;
             Invalidate();
         }
 
         private int S(int px) => (int)Math.Round(px * DeviceDpi / 96f);
+        private static readonly Color BufferColor = Color.FromArgb(0x8A, 0x84, 0x99);
+        private static readonly System.Globalization.CultureInfo De = System.Globalization.CultureInfo.GetCultureInfo("de-DE");
+        private static string G(long b) => (b / 1073741824.0).ToString("0.0", De);
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            int h = S(18);
-            var track = new Rectangle(0, S(2), Width - 1, h);
-            // Rund: Balken als Pille (wie Fortschrittsbalken), Eckig: Rechteck
-            using var trackPath = Skin.RoundedRect(track, Skin.ControlRadius(this) > 0 ? h / 2f : 0);
-            using (var b = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border)) g.FillPath(b, trackPath);
             using var small = new Font(Font.FontFamily, Font.Size * 0.85f);
-            if (s == null)
-            {
-                TextRenderer.DrawText(g, total > 0 ? $"keine Grafikkarte genutzt  ·  VRAM gesamt {total / 1073741824.0:0.0} GB" : "keine Grafikkarte genutzt",
-                                      small, new Rectangle(S(8), track.Y, Width, h), ThemeColors.Dimmed, TextFormatFlags.VerticalCenter);
-                return;
-            }
-            double scale = Math.Max(total, s.Gpu) * 1.02;
-            if (scale <= 0) return;
-            var parts = new (string Name, long Bytes, Color Color)[]
+            using var bold = new Font(small, FontStyle.Bold);
+            int labelW = S(42), sumW = S(96), h = S(14);
+            int trackW = Math.Max(S(60), Width - labelW - sumW);
+
+            var vram = s == null ? Array.Empty<(string, long, Color)>() : new (string Name, long Bytes, Color Color)[]
             {
                 ("Gewichte", s.Weights, ThemeColors.Accent), ("Kontext", s.Context, ThemeColors.Blue),
-                ("Puffer", s.Buffer, Color.FromArgb(0x8A, 0x84, 0x99)), ("Bild", s.Image, ThemeColors.Green),
+                ("Puffer", s.Buffer, BufferColor), ("Bild", s.Image, ThemeColors.Green),
             };
-            float x = 0;
-            g.SetClip(trackPath);
-            foreach (var (_, bytes, color) in parts)
+            long gpuUse = s?.Gpu ?? 0;
+            Row(0, "VRAM", vram, gpuUse, gpuTotal, gpuTotal > 0 ? gpuTotal - Reserve : 0, measuredGpu,
+                gpuTotal > 0 ? $"{G(gpuUse)} / {G(gpuTotal)} GB" : $"{G(gpuUse)} GB", gpuUse == 0 ? "nicht genutzt" : null);
+
+            var ram = s == null ? Array.Empty<(string, long, Color)>() : new (string Name, long Bytes, Color Color)[]
             {
-                float w = (float)(bytes / scale * track.Width);
-                if (w <= 0) continue;
-                using var b = new SolidBrush(color);
-                g.FillRectangle(b, x, track.Y, w, h);
-                x += w;
+                ("Gewichte", s.WeightsRam, ThemeColors.Accent), ("Kontext", s.ContextRam, ThemeColors.Blue),
+            };
+            long ramUse = s?.Ram ?? 0;
+            Row(S(32), "RAM", ram, ramUse, ramTotal, ramTotal > 0 ? ramFree : 0, measuredRam,
+                ramTotal > 0 ? $"{G(ramUse)} / {G(ramTotal)} GB" : $"{G(ramUse)} GB", ramUse < (64L << 20) ? "kaum genutzt" : null);
+
+            // Legende: je Speicher eine Zeile mit den Anteilen in GB (bricht bei Platzmangel um), dann die Messwerte
+            int lx = 0, ly = S(66), lineH = S(18);
+            void NewLine() { lx = labelW; ly += lineH; }
+            void Lead(string t)
+            {
+                lx = 0;
+                TextRenderer.DrawText(g, t, bold, new Point(0, ly + S(2)), ThemeColors.Dimmed);
+                lx = labelW;
             }
-            if (total > 0)
+            void Item(Action<int> mark, string t, Color text)
             {
-                float gx = (float)(total / scale * track.Width);
-                float rx = (float)((total - Reserve) / scale * track.Width);
-                if (s.Gpu > total)
-                {
-                    using var red = new SolidBrush(Color.FromArgb(120, ThemeColors.Red));
-                    g.FillRectangle(red, gx, track.Y, x - gx, h);
-                }
-                g.ResetClip();
-                using var borderColor = new Pen(ThemeColors.Text, S(2));
-                g.DrawLine(borderColor, gx, track.Y - S(2), gx, track.Bottom + S(2));
-                using var stroke = new Pen(ThemeColors.Dimmed, 1) { DashStyle = DashStyle.Dash };
-                g.DrawLine(stroke, rx, track.Y, rx, track.Bottom);
+                int w = S(14) + TextRenderer.MeasureText(t, small).Width;
+                if (lx > labelW && lx + w > Width) NewLine();
+                mark(lx);
+                TextRenderer.DrawText(g, t, small, new Point(lx + S(14), ly + S(2)), text);
+                lx += w + S(8);
             }
-            g.ResetClip();
-            if (measured is long m)
+            void Dot(Color c, string name, long bytes) => Item(x =>
             {
-                float mx = (float)(m / scale * track.Width);
-                using var b = new SolidBrush(ThemeColors.Yellow);
-                g.FillPolygon(b, new[] { new PointF(mx - S(5), track.Bottom + S(9)), new PointF(mx + S(5), track.Bottom + S(9)), new PointF(mx, track.Bottom + S(1)) });
+                using var b = new SolidBrush(c);
+                using var dot = Skin.RoundedRect(new RectangleF(x, ly + S(5), S(10), S(10)), Skin.ControlRadius(this) > 0 ? S(3) : 0);
+                g.FillPath(b, dot);
+            }, $"{name} {G(bytes)}", ThemeColors.Dimmed);
+            if (s != null)
+            {
+                Lead("VRAM");
+                Dot(ThemeColors.Accent, "Gewichte", s.Weights);
+                Dot(ThemeColors.Blue, "Kontext", s.Context);
+                Dot(BufferColor, "Puffer", s.Buffer);
+                if (s.Image > 0) Dot(ThemeColors.Green, "Bild", s.Image);
+                ly += lineH;
+                Lead("RAM");
+                Dot(ThemeColors.Accent, "Gewichte", s.WeightsRam);
+                Dot(ThemeColors.Blue, "Kontext", s.ContextRam);
+                if (ramTotal > 0)
+                    Item(x =>
+                    {
+                        using var dash = new Pen(ThemeColors.Dimmed, 1) { DashStyle = DashStyle.Dash };
+                        g.DrawLine(dash, x + S(5), ly + S(3), x + S(5), ly + S(16));
+                    }, "frei jetzt", ThemeColors.Dimmed);
+                ly += lineH;
+            }
+            if (measuredGpu != null || measuredRam != null)
+            {
+                lx = 0;
+                using (var b = new SolidBrush(ThemeColors.Yellow))
+                    g.FillPolygon(b, new[] { new PointF(lx, ly + S(15)), new PointF(lx + S(10), ly + S(15)), new PointF(lx + S(5), ly + S(5)) });
+                string t = "gemessen:" + (measuredGpu is long mg ? $" VRAM {G(mg)} GB" : "") + (measuredGpu != null && measuredRam != null ? " ·" : "") +
+                           (measuredRam is long mr ? $" RAM {G(mr)} GB" : "");
+                TextRenderer.DrawText(g, t, small, new Point(lx + S(14), ly + S(2)), ThemeColors.Yellow);
             }
 
-            // Legende
-            int lx = 0, ly = track.Bottom + S(12);
-            foreach (var (n, bytes, color) in parts)
+            void Row(int y, string label, (string Name, long Bytes, Color Color)[] parts, long use, long total, long mark, long? measured, string sum, string? empty)
             {
-                if (bytes <= 0) continue;
-                using (var b = new SolidBrush(color))
-                using (var dot = Skin.RoundedRect(new RectangleF(lx, ly + S(5), S(10), S(10)), Skin.ControlRadius(this) > 0 ? S(3) : 0))
-                    g.FillPath(b, dot);
-                string t = $"{n} {bytes / 1073741824.0:0.0}";
-                TextRenderer.DrawText(g, t, small, new Point(lx + S(14), ly + S(2)), ThemeColors.Dimmed);
-                lx += S(14) + TextRenderer.MeasureText(t, small).Width + S(10);
-            }
-            if (measured is long gm)
-            {
-                using (var b = new SolidBrush(ThemeColors.Yellow)) g.FillPolygon(b, new[] { new PointF(lx, ly + S(15)), new PointF(lx + S(10), ly + S(15)), new PointF(lx + S(5), ly + S(5)) });
-                string t = $"gemessen {gm / 1073741824.0:0.0}";
-                TextRenderer.DrawText(g, t, small, new Point(lx + S(14), ly + S(2)), ThemeColors.Dimmed);
-                lx += S(14) + TextRenderer.MeasureText(t, small).Width + S(10);
-            }
-            if (total > 0)
-            {
-                string t = $"│ Grafikkarte {total / 1073741824.0:0.0} GB";
-                Size sz = TextRenderer.MeasureText(t, small);
-                TextRenderer.DrawText(g, t, small, new Point(Math.Max(lx, Width - sz.Width), ly + S(2)), ThemeColors.Text);
+                TextRenderer.DrawText(g, label, bold, new Rectangle(0, y, labelW, h + S(4)), ThemeColors.Text, TextFormatFlags.VerticalCenter);
+                var track = new Rectangle(labelW, y + S(2), trackW, h);
+                using var trackPath = Skin.RoundedRect(track, Skin.ControlRadius(this) > 0 ? h / 2f : 0);
+                using (var b = new SolidBrush(ThemeColors.IsDark ? ThemeColors.Surface : ThemeColors.Border)) g.FillPath(b, trackPath);
+                TextRenderer.DrawText(g, sum, small, new Rectangle(track.Right + S(6), y, sumW - S(6), h + S(4)),
+                                      total > 0 && use > total ? ThemeColors.Red : ThemeColors.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
+                double scale = Math.Max(Math.Max(total, use), measured ?? 0) * 1.02;
+                if (empty != null)
+                    TextRenderer.DrawText(g, empty, small, new Rectangle(track.X + S(8), track.Y, track.Width, h), ThemeColors.Dimmed, TextFormatFlags.VerticalCenter);
+                else if (scale > 0)
+                {
+                    float x = track.X;
+                    g.SetClip(trackPath);
+                    foreach (var (_, bytes, color) in parts)
+                    {
+                        float w = (float)(bytes / scale * track.Width);
+                        if (w <= 0) continue;
+                        using var b = new SolidBrush(color);
+                        g.FillRectangle(b, x, track.Y, w, h);
+                        x += w;
+                    }
+                    if (total > 0)
+                    {
+                        float gx = track.X + (float)(total / scale * track.Width);
+                        if (use > total)
+                        {
+                            using var red = new SolidBrush(Color.FromArgb(120, ThemeColors.Red));
+                            g.FillRectangle(red, gx, track.Y, x - gx, h);
+                        }
+                        g.ResetClip();
+                        using var border = new Pen(ThemeColors.Text, S(2));
+                        g.DrawLine(border, gx, track.Y - S(2), gx, track.Bottom + S(2));
+                        if (mark > 0)
+                        {
+                            float rx = track.X + (float)(mark / scale * track.Width);
+                            using var stroke = new Pen(ThemeColors.Dimmed, 1) { DashStyle = DashStyle.Dash };
+                            g.DrawLine(stroke, rx, track.Y, rx, track.Bottom);
+                        }
+                    }
+                    g.ResetClip();
+                }
+                // Gemessen: gelbes Dreieck unter dem Balken, Wert daneben (links davon, wenn rechts kein Platz ist)
+                if (measured is long m && m > 0 && scale > 0)
+                {
+                    float mx = track.X + (float)(m / scale * track.Width);
+                    using (var b = new SolidBrush(ThemeColors.Yellow))
+                        g.FillPolygon(b, new[] { new PointF(mx - S(5), track.Bottom + S(9)), new PointF(mx + S(5), track.Bottom + S(9)), new PointF(mx, track.Bottom + S(2)) });
+                    string t = G(m) + " GB";
+                    int tw = TextRenderer.MeasureText(t, small).Width;
+                    int tx = mx + S(8) + tw <= Width ? (int)mx + S(7) : (int)mx - S(7) - tw;
+                    TextRenderer.DrawText(g, t, small, new Point(tx, track.Bottom + S(1)), ThemeColors.Yellow);
+                }
             }
         }
     }

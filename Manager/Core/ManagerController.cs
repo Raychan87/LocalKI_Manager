@@ -112,7 +112,17 @@ internal sealed class ManagerController : IDisposable
         // In Strata (Launcher oder App) neu angelegte Presets gleich als Modell übernehmen
         bool ran = SwapClient.ProcessRunning();
         List<string> updated = await SyncStrataAsync();
-        if (updated.Count > 0 && ran) await RestartSwapAsync();
+        // Einmaliger Neuanfang: alle Modelle auf Standardwerte (Windows; alter Stand in docs/archive/legacy-config.md)
+        int reset = 0;
+        if (OperatingSystem.IsWindows())
+        {
+            try { reset = await ModelReset.RunOnceAsync(); }
+            catch (Exception ex) { host.Hint("Modelle nicht zurückgesetzt: " + ex.Message, HintKind.Warning); }
+            if (reset > 0) host.Hint($"{reset} Modelle auf Standardwerte zurückgesetzt (Sicherung in Data\\Backup\\config).", HintKind.Info);
+            try { reset += ModelReset.DropJinjaOnce(); }
+            catch (Exception ex) { host.Hint("--jinja nicht entfernt: " + ex.Message, HintKind.Warning); }
+        }
+        if ((updated.Count > 0 || reset > 0) && ran) await RestartSwapAsync();
         if (!SwapClient.ProcessRunning()) await StartSwapAsync();
     }
 
@@ -213,7 +223,12 @@ internal sealed class ManagerController : IDisposable
                     modelNames[m.Id] = m.DisplayName;
                     if ((m.Cmd ?? "").Contains("strata", StringComparison.OrdinalIgnoreCase)) strataModels.Add(m.Id);
                 }
-
+            }
+            // „Testen“ im Modellfenster: der Testserver läuft außerhalb von llama-swap, soll aber wie ein Modell zu sehen sein
+            if (ModelTest.Current is RunningModel test) z.Models.Add(test);
+            if (ModelTest.LastRequest is TextLast tested && (lastText == null || tested.End > lastText.End)) lastText = tested;
+            if (z.Models.Count > 0)
+            {
                 // Textmodelle live: was läuft gerade, Token/s, letzte Anfrage
                 (TextLive? live, TextLast? latest) = await textMonitor.QueryAsync(z.Models);
                 z.TextLive = live;

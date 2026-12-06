@@ -121,6 +121,29 @@ internal static class Strata
         : $"/bin/sh Config/Strata/strata-serve.sh -Port ${{PORT}} -Preset \"{preset}\" -Context {context} -Set none";
 
     /// <summary>
+    /// Eintrag für ein Preset mit den Standardwerten (wie beim Übernehmen): Name „[Strata] Preset“, Kontext aus dem Preset,
+    /// bleibt geladen, Bild laut Preset. header = vorhandene Kopfzeile (beim Zurücksetzen), sonst eine neue.
+    /// </summary>
+    public static List<string> NewBlock(string id, StrataPreset p, string? header = null)
+    {
+        string description = string.Join(" ", new[] { p.Family, p.Model }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        string context = p.Context is int k && k > 0 ? (k % 1024 == 0 ? $"{k / 1024}k" : k.ToString()) : "preset";
+        var b = new List<string>
+        {
+            header ?? $"  {id}:   # Strata-Preset {p.Name}" + (description.Length > 0 ? $" ({description})" : "") + $", übernommen am {DateTime.Now:dd.MM.yyyy}",
+            "    name: " + LlamaSettings.YamlText(ModelBlock.WithPrefix("Strata", p.Name)),
+            $"    cmd: {ServeCommand(p.Name, context)}",
+            "    cmdStop: strata launch --stop",
+            "    proxy: http://127.0.0.1:${PORT}",
+            "    checkEndpoint: /v1/models",
+            "    ttl: 0                # bleibt geladen, bis etwas anderes die GPU braucht",
+        };
+        // Bildverständnis (vision on/cpu/gpu) für den Local KI Chat kenntlich machen
+        if (p.Images is string v && v != "off") b.AddRange(new[] { "    metadata:", "      vision: true" });
+        return b;
+    }
+
+    /// <summary>
     /// Neue Presets (in config.yaml noch nirgends mit "-Preset &lt;Name&gt;" genutzt) als Modelle eintragen.
     /// Gibt die neuen Modell-IDs zurück (leer = nichts geändert).
     /// </summary>
@@ -141,21 +164,7 @@ internal static class Strata
         {
             string id = ConfigFile.FreeId("strata-" + p.Name, ids);
             ids.Add(id);
-            string description = string.Join(" ", new[] { p.Family, p.Model }.Where(x => !string.IsNullOrWhiteSpace(x)));
-            string context = p.Context is int k && k > 0 ? (k % 1024 == 0 ? $"{k / 1024}k" : k.ToString()) : "preset";
-            blocks.Add((id, new List<string>
-            {
-                $"  {id}:   # Strata-Preset {p.Name}" + (description.Length > 0 ? $" ({description})" : "") + $", übernommen am {DateTime.Now:dd.MM.yyyy}",
-                $"    name: (Strata) {p.Name}",
-                $"    cmd: {ServeCommand(p.Name, context)}",
-                "    cmdStop: strata launch --stop",
-                "    proxy: http://127.0.0.1:${PORT}",
-                "    checkEndpoint: /v1/models",
-                "    ttl: 0                # bleibt geladen, bis etwas anderes die GPU braucht",
-            }));
-            // Bildverständnis (vision on/cpu/gpu) für den Local KI Chat kenntlich machen
-            if (p.Images is string v && v != "off")
-                blocks[^1].Item2.AddRange(new[] { "    metadata:", "      vision: true" });
+            blocks.Add((id, NewBlock(id, p)));
             updated.Add(id);
         }
         // GPU-Gruppe: löst andere GPU-Modelle ab statt daneben zu laden

@@ -27,6 +27,8 @@ internal sealed class LlamaSettings
     public string Name = "";
     public int Ttl = 1800;
     public bool VisionMeta;
+    /// <summary>Anfrage-Parameter (filters.setParams), verschachtelte mit Punkt: chat_template_kwargs.enable_thinking.</summary>
+    public List<KeyValuePair<string, string>> Params = new();
 
     public static readonly string[] CacheTypes = { "f16", "q8_0", "q4_0" };
 
@@ -34,6 +36,7 @@ internal sealed class LlamaSettings
     {
         var k = (LlamaSettings)MemberwiseClone();
         k.More = new List<string>(More);
+        k.Params = new List<KeyValuePair<string, string>>(Params);
         return k;
     }
 
@@ -68,6 +71,7 @@ internal sealed class LlamaSettings
         if (Regex.Match(b, @"(?m)^    ttl:\s*(-?\d+)") is { Success: true } t) e.Ttl = int.Parse(t.Groups[1].Value);
         else e.Ttl = 0;
         e.VisionMeta = Regex.IsMatch(b, @"(?m)^      vision:\s*true");
+        e.Params = ModelBlock.ReadParams(block);
         e.ReadCmd(CmdText(block));
         return e;
     }
@@ -200,7 +204,7 @@ internal sealed class LlamaSettings
         return z;
     }
 
-    /// <summary>Block mit diesen Einstellungen: name, cmd, ttl und metadata.vision ersetzen, alles andere (filters, aliases …) bleibt.</summary>
+    /// <summary>Block mit diesen Einstellungen: name, cmd, ttl, metadata.vision und filters.setParams ersetzen, alles andere bleibt.</summary>
     public List<string> ApplyBlock(IReadOnlyList<string> old)
     {
         var b = old.ToList();
@@ -212,38 +216,9 @@ internal sealed class LlamaSettings
         if (src >= 0) { b.RemoveRange(src, until - src); b.InsertRange(src, cmd); }
         else { b.InsertRange(1, cmd); }
 
-        // name
-        int n = b.FindIndex(1, z => Regex.IsMatch(z, @"^    name:"));
-        string nameLine = "    name: " + YamlText(Name.Trim());
-        if (n >= 0) b[n] = nameLine; else b.Insert(1, nameLine);
-
-        // ttl
-        string ttlLine = $"    ttl: {Ttl}".PadRight(27) + (Ttl == 0 ? "# bleibt geladen" : $"# {Ttl / 60} Minuten ohne Anfrage -> Speicher frei");
-        int t = b.FindIndex(1, z => Regex.IsMatch(z, @"^    ttl:"));
-        if (t >= 0) b[t] = ttlLine;
-        else { var (cv, cb) = CmdRange(b); b.Insert(cb > 0 ? cb : b.Count, ttlLine); }
-
-        // metadata.vision
-        int m = b.FindIndex(1, z => Regex.IsMatch(z, @"^    metadata:"));
-        if (m >= 0)
-        {
-            int end = m + 1;
-            while (end < b.Count && (b[end].Trim().Length == 0 || Indent(b[end]) > 4)) end++;
-            int bz = b.FindIndex(m + 1, end - m - 1, z => Regex.IsMatch(z, @"^      vision:"));
-            if (VisionMeta)
-            {
-                if (bz >= 0) b[bz] = "      vision: true"; else b.Insert(m + 1, "      vision: true");
-            }
-            else if (bz >= 0)
-            {
-                b.RemoveAt(bz);
-                end--;
-                bool empty = Enumerable.Range(m + 1, Math.Max(0, end - m - 1)).All(k => b[k].Trim().Length == 0);
-                if (empty) b.RemoveRange(m, end - m);
-            }
-        }
-        else if (VisionMeta)
-            b.AddRange(new[] { "    metadata:              # für den Local KI Chat: versteht Bilder", "      vision: true" });
+        // name, ttl, metadata.vision, filters.setParams
+        ModelBlock.SetCommon(b, Name, Ttl, VisionMeta);
+        ModelBlock.SetParams(b, Params);
         return b;
     }
 

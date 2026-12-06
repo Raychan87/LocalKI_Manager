@@ -190,9 +190,89 @@ internal static class LlamaModels
         FlashAttn = gpu ? "on" : "auto",
         Threads = gpu ? 0 : Math.Clamp(Environment.ProcessorCount / 2, 2, 16),
         Ttl = gpu ? 1800 : 0,
-        More = new List<string> { "--jinja" },
-        Name = SuggestId(file).Replace('-', ' ').Replace('_', ' '),
+        More = new List<string>(),
+        Name = ModelBlock.WithPrefix("llama.cpp", SuggestId(file).Replace('-', ' ').Replace('_', ' ')),
     };
+
+    /// <summary>Für Windows/Desktop auf der Grafikkarte freigehalten.</summary>
+    public const long Reserve = 800L << 20;
+
+    /// <summary>Grafikspeicher, den ein Modell nutzen darf (gesamt minus Reserve); 0 = keine NVIDIA-Grafikkarte.</summary>
+    public static long Budget(GpuInfo? gpu) => gpu is { VramTotalMb: > 0 } g ? ((long)g.VramTotalMb << 20) - Reserve : 0;
+
+    /// <summary>Arbeitsspeicher, den ein Modell nutzen darf: gesamt minus 4 GB für Windows und Programme.</summary>
+    public static long RamBudget(double totalGb) => Math.Max(0, (long)(totalGb * 1073741824) - (4L << 30));
+
+    /// <summary>
+    /// Eignung je Betriebsart bei gleichem Kontext und KV-Cache: nur VRAM, RAM + VRAM (ideale Aufteilung: bei MoE möglichst
+    /// wenige Experten im RAM, sonst möglichst viele Schichten auf der GPU) und nur CPU. Ideal = Einstellungen für die Betriebsart.
+    /// </summary>
+    public static ModeCheck[] Check(LlamaSettings e, GgufInfo g, long mm, long budget, long ramBudget)
+    {
+        bool fa = e.FlashAttn != "off";
+        Estimate Est(int ngl, int moe, bool cpu) => VramEstimate.Calculate(g, e.Context, ngl, moe, e.CacheK, e.CacheV, fa, mm, cpu);
+
+        // nur VRAM
+        LlamaSettings v = e.Copy();
+        v.Placement = Placement.Gpu;
+        v.CpuMoe = 0;
+        Estimate ve = Est(999, 0, false);
+        ModeCheck vram = budget <= 0 ? new(Fitness.Unknown, "keine Grafikkarte", v, ve)
+            : ve.Gpu <= budget * 0.92 ? new(Fitness.Good, "passt", v, ve)
+            : ve.Gpu <= budget + Reserve ? new(Fitness.Tight, "knapp", v, ve)
+            : new(Fitness.Bad, "zu groß", v, ve);
+
+        // RAM + VRAM
+        LlamaSettings h = e.Copy();
+        ModeCheck hybrid;
+        if (budget <= 0) hybrid = new(Fitness.Unknown, "keine Grafikkarte", h, Est(0, 0, true));
+        else if (vram.Fit == Fitness.Good)
+        {
+            // passt ganz in den Grafikspeicher: RAM + VRAM nur als Wahl, z. B. für mehr Kontext; Vorschlag = halbe Experten bzw. Schichten
+            h.Placement = g.IsMoe ? Placement.Gpu : Placement.Mixed;
+            h.CpuMoe = g.IsMoe ? Math.Max(1, g.Layers / 2) : 0;
+            h.GpuLayers = g.IsMoe ? g.Layers : Math.Max(1, g.Layers / 2);
+            hybrid = new(Fitness.NotNeeded, "nicht nötig", h, Est(g.IsMoe ? 999 : h.GpuLayers, h.CpuMoe, false));
+        }
+        else
+        {
+            Estimate? found = null;
+            if (g.IsMoe)
+                for (int moe = 1; moe <= g.Layers && found == null; moe++)
+                    if (Est(999, moe, false) is { } x && x.Gpu <= budget) { found = x; h.Placement = Placement.Gpu; h.CpuMoe = moe; }
+            for (int ngl = g.Layers - 1; ngl >= 1 && found == null; ngl--)
+                if (Est(ngl, 0, false) is { } x && x.Gpu <= budget) { found = x; h.Placement = Placement.Mixed; h.GpuLayers = ngl; h.CpuMoe = 0; }
+            if (found == null) hybrid = new(Fitness.Bad, "passt nicht", h, Est(1, 0, false));
+            else if (found.Ram > ramBudget) hybrid = new(Fitness.Bad, "zu wenig RAM", h, found);
+            else if (h.Placement == Placement.Gpu) hybrid = new(Fitness.Good, $"geeignet · MoE {h.CpuMoe} Sch. im RAM", h, found);
+            else hybrid = new(Fitness.Tight, $"langsam · {h.GpuLayers}/{g.Layers} Sch. auf GPU", h, found);
+        }
+
+        // nur CPU
+        LlamaSettings c = e.Copy();
+        c.Placement = Placement.Cpu;
+        Estimate ce = Est(0, 0, true);
+        ModeCheck cpu = ce.Ram <= ramBudget * 0.9 ? new(Fitness.Tight, "passt · langsam", c, ce)
+            : ce.Ram <= ramBudget ? new(Fitness.Tight, "knapp · langsam", c, ce)
+            : new(Fitness.Bad, "zu wenig RAM", c, ce);
+        return new[] { vram, hybrid, cpu };
+    }
+
+    /// <summary>GPU, sonst MoE-Experten in den RAM, sonst Schichten aufteilen, sonst CPU – bei gleichem Kontext.</summary>
+    public static void Fit(LlamaSettings e, GgufInfo g, long mm, long budget)
+    {
+        if (budget <= 0) return;
+        bool fa = e.FlashAttn != "off";
+        long Gpu(int ngl, int moe) => VramEstimate.Calculate(g, e.Context, ngl, moe, e.CacheK, e.CacheV, fa, mm, false).Gpu;
+        if (Gpu(999, 0) <= budget) { e.Placement = Placement.Gpu; e.CpuMoe = 0; return; }
+        if (g.IsMoe)
+            for (int moe = 1; moe <= g.Layers; moe++)
+                if (Gpu(999, moe) <= budget) { e.Placement = Placement.Gpu; e.CpuMoe = moe; return; }
+        for (int ngl = g.Layers; ngl >= 1; ngl--)
+            if (Gpu(ngl, 0) <= budget) { e.Placement = Placement.Mixed; e.GpuLayers = ngl; e.CpuMoe = 0; return; }
+        e.Placement = Placement.Cpu;
+        e.CpuMoe = 0;
+    }
 
     /// <summary>mmproj-Dateien in Data\Models (für die Auswahl „Bildverständnis“).</summary>
     public static List<string> MmprojFiles() =>
@@ -201,3 +281,9 @@ internal static class LlamaModels
                        .Where(f => f.Contains("mmproj", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f).ToList()
             : new();
 }
+
+/// <summary>Eignung einer Betriebsart: Unknown = keine Grafikkarte, NotNeeded = geht, aber nicht nötig.</summary>
+internal enum Fitness { Good, Tight, Bad, NotNeeded, Unknown }
+
+/// <summary>Ergebnis je Betriebsart: Bewertung, kurzer Text, Einstellungen dafür und deren Speicherbedarf.</summary>
+internal sealed record ModeCheck(Fitness Fit, string Text, LlamaSettings Ideal, Estimate Use);

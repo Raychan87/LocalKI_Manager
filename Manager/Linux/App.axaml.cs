@@ -67,7 +67,7 @@ internal partial class App : Application, IManagerHost
         Setup.RefreshPath();
         AccessKeys.Load();
         Setup.CreateConfig();
-        try { ConfigFile.AdjustStrataNames(); } catch { }   // „(Strata) …“ vor den Namen
+        try { ConfigFile.AdjustPrefixes(); } catch { }   // „[Strata] …“, „[llama.cpp] …“, „[exllamav3] …“ vor den Namen
         string? newKey = Setup.EnsureKey();
 
         controller = new ManagerController(this);

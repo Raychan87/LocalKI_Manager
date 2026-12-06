@@ -37,7 +37,7 @@ Das Repo enthält die eigenen Dateien und die leere Ordnerstruktur (`Tools\`, `D
 | Was | Wie |
 |---|---|
 | legt fehlende Ordner an | `Tools\`, `Data\Models`, `Data\Images`, `Data\Logs` … |
-| legt `Config\llama-swap\config.yaml` an | Kopie von `config.vorlage.yaml`; der Key darin kommt aus der Umgebungsvariable |
+| legt `Config\llama-swap\config.yaml` an | Kopie von `config.vorlage.yaml` (nur ComfyUI, noch keine Sprachmodelle – die richtet der Manager ein, siehe 4.); der Key darin kommt aus der Umgebungsvariable |
 | erzeugt einen API-Key | nur wenn `LLAMA_SWAP_KEY` fehlt: zufälliger Key `sk-…`, als Benutzer-Umgebungsvariable gesetzt, einmal angezeigt und in die Zwischenablage kopiert (für das Notebook) |
 | bietet fehlende Programme an | Dialog mit Haken: **llama-swap** (Pflicht), **llama.cpp** (optional, vorausgewählt), **ComfyUI** (ca. 2 GB, optional), **ffmpeg** (optional), **Strata** (optional, fest installiert), **exllamav3** (optional, ca. 6 GB) |
 | verknüpft die eigenen ComfyUI-Knoten | Junction `Tools\ComfyUI\ComfyUI\custom_nodes\…` → `ComfyUI-MCP\custom_nodes\…` |
@@ -98,7 +98,7 @@ Im Tray: Rechtsklick → **Einstellungen …** → Reiter **Allgemein**: **Mit W
 | `Local_KI_Manager.exe` | LED wird grün, Statusfenster zeigt die Modelle und „Bild-MCP bereit · Port 9294“ |
 | Browser `http://127.0.0.1:9294/health` | `{"ok": true, …}` |
 | Browser `http://127.0.0.1:9292/ui` | llama-swap-Oberfläche |
-| VS Code Chat mit `translategemma`: „Übersetze ins Deutsche: good morning“ | Antwort nach wenigen Sekunden |
+| VS Code Chat mit einem im Manager eingerichteten Modell: „Übersetze ins Deutsche: good morning“ | Antwort nach wenigen Sekunden |
 | VS Code Agent-Modus: „Welche Bild-Rezepte gibt es?“ | Liste über `list_recipes` |
 | „Erzeuge ein Anime-Bild: Katze mit Hut“ | Bild nach 1–5 Minuten in `Data\Images` |
 

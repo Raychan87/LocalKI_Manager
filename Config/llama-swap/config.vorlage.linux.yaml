@@ -1,7 +1,11 @@
-# llama-swap config.yaml für LINUX  (VORLAGE - der Manager kopiert sie beim ersten Start als config.yaml)
-# Gleiche Modelle wie config.vorlage.yaml (Windows), nur andere Befehle. Modelle in beiden Vorlagen gleich halten.
-# Liegt in LocalKI/Config/llama-swap. Alle Pfade sind relativ zum LocalKI-Ordner (dort startet der Manager llama-swap).
+# llama-swap config.yaml für LINUX  (VORLAGE – der Manager kopiert sie beim ersten Start als config.yaml)
+# Wie config.vorlage.yaml (Windows), nur andere Befehle.
+# Liegt in LocalKI/Config/llama-swap. Alle Pfade sind relativ zum LokalKI-Ordner (dort startet der Manager llama-swap).
 # Start: local-ki-manager (startet Tools/llama-swap/llama-swap --config Config/llama-swap/config.yaml --listen 0.0.0.0:9292)
+#
+# Modelle richtet der Local KI Manager ein (Tray → „Modelle …“): llama.cpp und exllamav3 von Hugging Face oder von der Platte,
+# Strata-Presets übernimmt er automatisch. Einstellungen und Anfrage-Parameter (Temperatur, Denken …) stellt man dort ein,
+# nicht von Hand hier. Der Manager trägt jedes Modell unter models: ein und in die Gruppe gpu bzw. cpu.
 #
 # Ordner:
 #   Tools/llama.cpp/     llama-server (CUDA 13 bzw. 12 je nach Treiber, sonst Vulkan; mit CUDA-Laufzeit)
@@ -9,7 +13,7 @@
 #   Data/Models/         GGUF-Dateien für llama.cpp
 #   Tools/TabbyAPI/      TabbyAPI für exllamav3 (venv per uv), Start über Config/TabbyAPI/tabby-serve.py
 #   Data/Models/exl3/    EXL3-Modelle (je Modell ein Ordner)
-#   Data/Strata/         Strata-Daten (Presets Q4 und Inkling2Mini; Strata selbst liegt in ~/.local/bin)
+#   Data/Strata/         Strata-Daten (Strata selbst liegt in ~/.local/bin)
 
 # Pflicht-Key für Zugriffe (Notebook, Copilot). Nicht weitergeben!
 apiKeys:
@@ -25,47 +29,6 @@ macros:
   "modelle": Data/Models
 
 models:
-  # Text/Code: Name = Modell-ID aus Copilot (chatLanguageModels.json)
-  unsloth-ud-iq4_xs-v31:
-    name: (Strata) Qwen3.8 Flash Next
-    metadata:              # für den Local KI Chat: Bilder per Strata (Preset Q4: vision cpu)
-      vision: true
-    cmd: /bin/sh Config/Strata/strata-serve.sh -Port ${PORT} -Preset Q4
-    cmdStop: strata launch --stop
-    proxy: http://127.0.0.1:${PORT}
-    checkEndpoint: /v1/models
-    ttl: 0                # bleibt geladen, bis ComfyUI gebraucht wird
-    aliases:
-      - "unsloth-high"    # zweiter Name für schwierige Aufgaben
-    filters:
-      setParams:          # überschreibt, was der Client mitschickt
-        temperature: 1.0
-        top_p: 0.95
-        top_k: 20
-        min_p: 0.0
-        reasoning_effort: medium
-      setParamsByID:      # läuft danach und hat Vorrang
-        "unsloth-high":
-          reasoning_effort: high
-
-  # Text/Code mit Bildern: Inkling 2 Mini (Strata-Preset Inkling2Mini, 64K Kontext, passt ganz in die GPU)
-  inkling-2-mini:
-    name: (Strata) Inkling 2 Mini
-    metadata:              # für den Local KI Chat: versteht Bilder (Preset Inkling2Mini: vision on)
-      vision: true
-    cmd: /bin/sh Config/Strata/strata-serve.sh -Port ${PORT} -Preset Inkling2Mini -Context 64k -Set none -Drafting dflash2
-    cmdStop: strata launch --stop
-    proxy: http://127.0.0.1:${PORT}
-    checkEndpoint: /v1/models
-    ttl: 0                # bleibt geladen, bis etwas anderes die GPU braucht
-    # Gegen Endlosschleifen: Sampling laut Modellkarte (überschreibt, was der Client schickt)
-    filters:
-      setParams:
-        temperature: 1.0
-        top_p: 0.95
-        top_k: 0
-        min_p: 0.0
-
   # Bilder: der Name comfyui_auto ist Pflicht für den /comfyui/-Endpunkt
   comfyui_auto:
     name: ComfyUI
@@ -74,46 +37,10 @@ models:
     checkEndpoint: /system_stats
     ttl: 600              # 10 Minuten ohne Bildauftrag -> Grafikspeicher frei
 
-  # Übersetzung: llama.cpp nur auf der CPU (--device none, -ngl 0), belegt keinen Grafikspeicher.
-  # --no-jinja --chat-template gemma: eingebaute Gemma-Vorlage, damit normale Chat-Nachrichten funktionieren
-  # (z. B. "Übersetze ins Deutsche: ..."). Ohne --no-jinja liest llama.cpp ab b12840 "gemma" als Jinja-Text -> Unsinn.
-  translategemma:
-    name: TranslateGemma 4B (CPU)
-    cmd: |
-      ${llama}
-      -m ${modelle}/translategemma-4b-it.Q4_K_M.gguf
-      --device none -ngl 0
-      -c 8192 -t 8
-      --no-jinja --chat-template gemma
-    ttl: 0
-
-  # Unzensiert: llama.cpp komplett auf der GPU, wechselt mit Strata/ComfyUI
-  qwen-uncensored:
-    name: Qwen3.8 27B unzensiert
-    cmd: |
-      ${llama}
-      -m ${modelle}/Huihui-Qwen3.8-27B-abliterated-Swift-1.5-GSQ-RCO-IQ3_XXS-mtp.gguf
-      -ngl 99 -fa on
-      -c 65536 -ctk q8_0 -ctv q8_0
-      --jinja
-      --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0
-      --presence-penalty 1.0 --repeat-penalty 1.0
-    ttl: 1800              # 30 Minuten ohne Anfrage -> GPU frei
-
 groups:
-  # Teilen sich die GPU: immer nur eines davon geladen
+  # Teilen sich die GPU: immer nur eines davon geladen (die Gruppe cpu legt der Manager bei Bedarf an)
   gpu:
     swap: true
     exclusive: true
     members:
-      - unsloth-ud-iq4_xs-v31
-      - inkling-2-mini
       - comfyui_auto
-      - qwen-uncensored
-  # CPU-Modelle bleiben geladen, egal was auf der GPU passiert
-  cpu:
-    swap: false
-    exclusive: false
-    persistent: true
-    members:
-      - translategemma

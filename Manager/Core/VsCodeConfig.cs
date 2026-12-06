@@ -33,11 +33,12 @@ internal static class VsCodeConfig
             string text = string.Join("\n", block.Where(z => !z.TrimStart().StartsWith('#')));
             bool vision = Regex.IsMatch(text, @"(?m)^      vision:\s*true");
             int? context = Context(text, m);
-            string name = Regex.Replace(m.Name ?? m.Id, @"^\((?:Strata|llama\.cpp|exllamav3)\)\s*", "");
-            Entry Make(string id, string? variant) => new(id, $"{name} ({m.Kind}{(variant == null ? "" : ", " + variant)})",
+            // Name wie im Manager und im Chat: mit Präfix der Engine („[Strata] …“)
+            string name = ModelBlock.WithPrefix(m.Kind, m.Name ?? m.Id);
+            Entry Make(string id, string? variant) => new(id, variant == null ? name : $"{name} ({variant})",
                                                          vision, context ?? FallbackContext, context != null);
             list.Add(Make(m.Id, null));
-            // Zweitnamen: "unsloth-high" → "… (Strata, high)"
+            // llama-swap-Zweitnamen (von Hand eingetragen): "x-high" → "… (high)". Aliase des Managers sind eigene Einträge.
             foreach (string alias in Aliases(block))
                 list.Add(Make(alias, alias.Split('-')[^1]));
         }

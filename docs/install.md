@@ -39,7 +39,7 @@ Start `Local_KI_Manager.exe`. The Manager
 | What | How |
 |---|---|
 | creates missing folders | `Tools\`, `Data\Models`, `Data\Images`, `Data\Logs` … |
-| creates `Config\llama-swap\config.yaml` | copy of `config.vorlage.yaml`; the key in it comes from the environment variable |
+| creates `Config\llama-swap\config.yaml` | copy of `config.vorlage.yaml` (ComfyUI only, no language models yet – the manager sets those up, see 4.); the key in it comes from the environment variable |
 | generates an API key | only if `LLAMA_SWAP_KEY` is missing: random key `sk-…`, set as a user environment variable, shown once and copied to the clipboard (for the laptop) |
 | offers missing programs | dialog with checkboxes: **llama-swap** (required), **llama.cpp** (optional, preselected), **ComfyUI** (approx. 2 GB, optional), **ffmpeg** (optional), **Strata** (optional, installed permanently), **exllamav3** (optional, approx. 6 GB) |
 | links the custom ComfyUI nodes | junction `Tools\ComfyUI\ComfyUI\custom_nodes\…` → `ComfyUI-MCP\custom_nodes\…` |
@@ -101,7 +101,7 @@ In the tray: right click → **Einstellungen …** (settings) → tab **Allgemei
 | `Local_KI_Manager.exe` | LED turns green, status window shows the models and „Bild-MCP bereit · Port 9294“ (image MCP ready) |
 | Browser `http://127.0.0.1:9294/health` | `{"ok": true, …}` |
 | Browser `http://127.0.0.1:9292/ui` | llama-swap UI |
-| VS Code chat with `translategemma`: "Translate into German: good morning" | answer after a few seconds |
+| VS Code chat with a model set up in the manager: "Translate into German: good morning" | answer after a few seconds |
 | VS Code agent mode: "Which image recipes are there?" | list via `list_recipes` |
 | "Create an anime image: cat with a hat" | image after 1–5 minutes in `Data\Images` |
 

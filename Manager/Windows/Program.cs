@@ -19,7 +19,7 @@ internal static class Program
         Setup.CreateFolders();
         Setup.RefreshPath();
         Setup.CreateConfig();
-        try { ConfigFile.AdjustStrataNames(); } catch { }   // „(Strata) …“ vor den Namen
+        try { ConfigFile.AdjustPrefixes(); } catch { }   // „[Strata] …“, „[llama.cpp] …“, „[exllamav3] …“ vor den Namen
         string? newKey = Setup.EnsureKey();
         Application.Run(new TrayApp(show, newKey));
         GC.KeepAlive(mutex);

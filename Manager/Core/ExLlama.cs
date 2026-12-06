@@ -8,7 +8,10 @@ namespace Local_KI_Manager;
 internal sealed record Exl3Variant(string Label, string Revision, string Prefix, List<(string Path, long Size)> Files)
 {
     public long Size => Files.Sum(f => f.Size);
-    public long Weights => Files.Where(f => f.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase)).Sum(f => f.Size);
+    /// <summary>Gewichte, die exllamav3 lädt – ohne n-gram-Tabelle (liest exllamav3 von der Platte).</summary>
+    public long Weights => Files.Where(f => f.Path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase) && !ExLlama.IsNgramTable(f.Path)).Sum(f => f.Size);
+    /// <summary>n-gram-Tabelle (z. B. Qwen4 „ng8“), 0 = keine.</summary>
+    public long Ngram => Files.Where(f => ExLlama.IsNgramTable(f.Path)).Sum(f => f.Size);
     /// <summary>Bits je Gewicht aus dem Namen („4.0bpw“, „3.05bpw_H6“), sonst null.</summary>
     public double? Bpw => Regex.Match(Label, @"(?i)(\d+(?:\.\d+)?)\s*bpw") is { Success: true } m
         ? double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
@@ -17,8 +20,12 @@ internal sealed record Exl3Variant(string Label, string Revision, string Prefix,
 
 /// <summary>Angaben aus config.json eines EXL3-Modells (für die Speicher-Schätzung).</summary>
 internal sealed record Exl3Config(string? Architecture, int Layers, int AttentionLayers, int KvHeads, int HeadDim,
-                                  int ContextTrained, bool Vision, double? Bpw)
+                                  int ContextTrained, bool Vision, double? Bpw,
+                                  int Experts = 0, int ExpertsActive = 0, int MoeLayers = 0, long ExpertParams = 0)
 {
+    /// <summary>Mixture of Experts: nur dann lassen sich Experten in den RAM auslagern.</summary>
+    public bool IsMoe => Experts > 1 && MoeLayers > 0 && ExpertParams > 0;
+
     /// <summary>KV-Cache je Token in Byte: K und V je Attention-Schicht; quantisierter Cache mit etwas Platz für Skalen.</summary>
     public double KvPerToken(string cacheMode)
     {
@@ -39,15 +46,23 @@ internal sealed class ExlSettings
     public List<string> More = new();
     public string Name = "";
     public int Ttl = 1800;
+    /// <summary>MoE im RAM, ganze Schichten: Experten der ersten N MoE-Schichten auf der CPU (--cpu-moe-offload-layers).</summary>
+    public int MoeLayers;
+    /// <summary>MoE im RAM, je Schicht geteilt: N selten genutzte Experten jeder MoE-Schicht auf der CPU (--cpu-moe-split-experts).</summary>
+    public int MoeExperts;
+    public bool Hybrid => MoeLayers > 0 || MoeExperts > 0;
+    /// <summary>Anfrage-Parameter (filters.setParams).</summary>
+    public List<KeyValuePair<string, string>> Params = new();
 
     public ExlSettings Copy()
     {
         var k = (ExlSettings)MemberwiseClone();
         k.More = new List<string>(More);
+        k.Params = new List<KeyValuePair<string, string>>(Params);
         return k;
     }
 
-    public string Short => $"{Context / 1024}k · KV {(CacheMode == "FP16" ? "FP16" : CacheMode.Replace(",", "/") + " Bit")}";
+    public string Short => $"{Context / 1024}k · KV {(CacheMode == "FP16" ? "FP16" : CacheMode.Replace(",", "/") + " Bit")}" + (Hybrid ? " · MoE RAM" : "");
 
     public string FolderPath => Path.Combine(Paths.Exl3Models, Folder);
 
@@ -57,6 +72,7 @@ internal sealed class ExlSettings
         string b = string.Join("\n", block);
         e.Name = Regex.Match(b, @"(?m)^    name:\s*(.+?)\s*$") is { Success: true } n ? Unquote(Regex.Replace(n.Groups[1].Value, @"\s+#.*$", "")) : "";
         e.Ttl = Regex.Match(b, @"(?m)^    ttl:\s*(-?\d+)") is { Success: true } t ? int.Parse(t.Groups[1].Value) : 0;
+        e.Params = ModelBlock.ReadParams(block);
         List<string> w = LlamaSettings.Words(LlamaSettings.CmdText(block));
         if (w.Count > 0) e.ProgramName = w[0];
         for (int i = 1; i < w.Count; i++)
@@ -69,6 +85,8 @@ internal sealed class ExlSettings
                 case "--cache-size": Next(); break;   // wird immer = Kontext geschrieben
                 case "--cache-mode": e.CacheMode = (Next() ?? "FP16").ToUpperInvariant() is var m && m.StartsWith('Q') && m.Length == 2 ? $"{m[1]},{m[1]}" : m; break;
                 case "--vision": e.Vision = string.Equals(Next(), "true", StringComparison.OrdinalIgnoreCase); break;
+                case "--cpu-moe-offload-layers": if (int.TryParse(Next(), out int ml) && ml > 0) e.MoeLayers = ml; break;
+                case "--cpu-moe-split-experts": if (int.TryParse(Next(), out int me) && me > 0) e.MoeExperts = me; break;
                 default: e.More.Add(w[i]); break;
             }
         }
@@ -89,6 +107,9 @@ internal sealed class ExlSettings
             $"--max-seq-len {ctx} --cache-size {ctx} --cache-mode {CacheMode}",
         };
         if (Vision) z.Add("--vision true");
+        // TabbyAPI: beide Arten schließen sich aus
+        if (MoeLayers > 0) z.Add($"--cpu-moe-offload-layers {MoeLayers}");
+        else if (MoeExperts > 0) z.Add($"--cpu-moe-split-experts {MoeExperts}");
         if (More.Count > 0) z.Add(string.Join(" ", More));
         return z;
     }
@@ -96,7 +117,7 @@ internal sealed class ExlSettings
     /// <summary>name, cmd, ttl, useModelName und metadata.vision setzen; alles andere im Block bleibt.</summary>
     public List<string> ApplyBlock(IReadOnlyList<string> old)
     {
-        var helper = new LlamaSettings { Name = Name, Ttl = Ttl, VisionMeta = Vision };
+        var helper = new LlamaSettings { Name = Name, Ttl = Ttl, VisionMeta = Vision, Params = Params };
         List<string> b = helper.ApplyBlock(old);   // name, ttl, metadata.vision wie bei llama.cpp
         // cmd ersetzen (ApplyBlock oben hat llama.cpp-Zeilen geschrieben)
         int src = b.FindIndex(1, z => Regex.IsMatch(z, @"^    cmd:"));
@@ -172,7 +193,18 @@ internal static class ExLlama
 
     /// <summary>Gewichte (safetensors) eines Ordners in Byte.</summary>
     public static long WeightBytes(string folder) =>
-        Directory.Exists(folder) ? Directory.GetFiles(folder, "*.safetensors", SearchOption.AllDirectories).Sum(f => new FileInfo(f).Length) : 0;
+        Directory.Exists(folder)
+            ? Directory.GetFiles(folder, "*.safetensors", SearchOption.AllDirectories).Where(f => !IsNgramTable(f)).Sum(f => new FileInfo(f).Length) : 0;
+
+    /// <summary>
+    /// n-gram-Embedding-Tabelle (ngram_embedding.safetensors, Modelle mit „ng“ im Namen): exllamav3 liest ihre Zeilen je Token von
+    /// der Platte (Standard) bzw. mit --ngram-ram aus dem RAM – sie belegt keinen Grafikspeicher.
+    /// </summary>
+    public static bool IsNgramTable(string path) =>
+        Path.GetFileName(path).StartsWith("ngram_embedding", StringComparison.OrdinalIgnoreCase) && path.EndsWith(".safetensors", StringComparison.OrdinalIgnoreCase);
+
+    public static long NgramBytes(string folder) =>
+        Directory.Exists(folder) ? Directory.GetFiles(folder, "*.safetensors", SearchOption.AllDirectories).Where(IsNgramTable).Sum(f => new FileInfo(f).Length) : 0;
 
     public static Exl3Config? ReadConfig(string folder)
     {
@@ -211,20 +243,62 @@ internal static class ExLlama
         else if (Int("full_attention_interval") is int every and > 1)
             attention = layers / every;
         double? bpw = Json.Field(root, "quantization_config") is JsonElement qc ? Json.Number(qc, "bits") : null;
+        // MoE: Zahl der Experten, Größe eines Experten, Schichten mit Experten (vorne evtl. dichte Schichten)
+        int experts = Int("num_experts") is > 0 and var ne ? ne : Int("num_local_experts") is > 0 and var nl ? nl : Int("n_routed_experts");
+        int active = Int("num_experts_per_tok") is > 0 and var na ? na : Int("moe_topk");
+        int inter = Int("moe_intermediate_size") is > 0 and var mi ? mi : experts > 1 ? Int("intermediate_size") : 0;
+        int moeLayers = 0;
+        if (experts > 1 && inter > 0)
+        {
+            moeLayers = layers - Math.Max(0, Int("first_k_dense_replace"));
+            if (Json.Field(t, "mlp_only_layers") is JsonElement { ValueKind: JsonValueKind.Array } dense) moeLayers -= dense.GetArrayLength();
+            if (Int("decoder_sparse_step") is int step and > 1) moeLayers = layers / step;
+            moeLayers = Math.Clamp(moeLayers, 0, layers);
+        }
+        long expertParams = experts > 1 ? 3L * Int("hidden_size") * inter : 0;
         return new Exl3Config(Json.Items(root, "architectures").FirstOrDefault(), layers, attention, kv, headDim,
-                              Int("max_position_embeddings"), Json.Field(root, "vision_config") != null, bpw);
+                              Int("max_position_embeddings"), Json.Field(root, "vision_config") != null, bpw,
+                              experts > 1 ? experts : 0, active, moeLayers, expertParams);
     }
 
     // ------------------------------------------------------------------ Speicher-Schätzung
 
-    public static Estimate Calculate(long weights, Exl3Config? c, int context, string cacheMode) =>
-        new(weights, c == null ? 0 : (long)(c.KvPerToken(cacheMode) * context), Overhead, 0, 0, 0);
+    /// <summary>
+    /// Ein Experte einer Schicht in Byte: 3 Matrizen (gate, up, down) × Bits je Gewicht. Höchstens 95 % aller Gewichte für alle
+    /// Experten zusammen (Kopf, Attention und Bild-Encoder bleiben immer im VRAM).
+    /// </summary>
+    public static long ExpertBytes(long weights, Exl3Config c)
+    {
+        if (!c.IsMoe) return 0;
+        double one = c.ExpertParams * (c.Bpw ?? 4.0) / 8;
+        double all = one * c.Experts * c.MoeLayers;
+        if (all > weights * 0.95) one *= weights * 0.95 / all;
+        return (long)one;
+    }
+
+    /// <summary>Gewichte im RAM bei „MoE im RAM“: ganze Schichten (moeLayers) oder je Schicht geteilt (moeExperts).</summary>
+    public static long RamWeights(long weights, Exl3Config? c, int moeLayers, int moeExperts)
+    {
+        if (c == null || !c.IsMoe) return 0;
+        long one = ExpertBytes(weights, c);
+        return moeLayers > 0 ? one * c.Experts * Math.Min(moeLayers, c.MoeLayers)
+             : moeExperts > 0 ? one * c.MoeLayers * Math.Min(moeExperts, c.Experts) : 0;
+    }
+
+    public static Estimate Calculate(long weights, Exl3Config? c, int context, string cacheMode, int moeLayers = 0, int moeExperts = 0)
+    {
+        long ram = RamWeights(weights, c, moeLayers, moeExperts);
+        return new(weights - ram, c == null ? 0 : (long)(c.KvPerToken(cacheMode) * context), Overhead, 0, ram, 0);
+    }
+
+    public static Estimate Calculate(long weights, Exl3Config? c, ExlSettings e) =>
+        Calculate(weights, c, e.Context, e.CacheMode, e.MoeLayers, e.MoeExperts);
 
     /// <summary>Größter Kontext (Vielfaches von 1024), der mit Gewichten und Puffer ins Budget passt; 0 = gar keiner.</summary>
-    public static int MaxContext(long weights, Exl3Config c, string cacheMode, long budget)
+    public static int MaxContext(long weights, Exl3Config c, string cacheMode, long budget, int moeLayers = 0, int moeExperts = 0)
     {
         double perToken = c.KvPerToken(cacheMode);
-        long free = budget - weights - Overhead;
+        long free = budget - (weights - RamWeights(weights, c, moeLayers, moeExperts)) - Overhead;
         if (free <= 0 || perToken <= 0) return 0;
         int k = (int)Math.Min(int.MaxValue / 2, free / perToken) / 1024 * 1024;
         return c.ContextTrained > 0 ? Math.Min(k, c.ContextTrained) : k;
@@ -264,12 +338,87 @@ internal static class ExLlama
     public static ExlSettings Defaults(string folder, Exl3Config? c, int context) => new()
     {
         Folder = folder,
-        Name = Regex.Replace(folder, @"[-_]+", " ").Trim(),
+        Name = ModelBlock.WithPrefix("exllamav3", Regex.Replace(folder, @"[-_]+", " ").Trim()),
         Context = c?.ContextTrained > 0 ? Math.Min(context, c.ContextTrained) : context,
         CacheMode = "8,8",
         Vision = c?.Vision == true,
         Ttl = 1800,
     };
+
+    /// <summary>
+    /// Eignung je Betriebsart (0 = nur VRAM, 1 = RAM + VRAM) bei gleichem Kontext und KV-Cache. Bei RAM + VRAM werden so wenige
+    /// Experten wie möglich ausgelagert – je Schicht geteilt (layers = false) oder ganze Schichten (layers = true).
+    /// </summary>
+    public static ExlModeCheck[] Check(ExlSettings e, long weights, Exl3Config? c, long budget, long ramBudget, bool layers)
+    {
+        Estimate Est(int ml, int me) => Calculate(weights, c, e.Context, e.CacheMode, ml, me);
+        ExlSettings v = e.Copy();
+        v.MoeLayers = v.MoeExperts = 0;
+        Estimate ve = Est(0, 0);
+        ExlModeCheck vram = budget <= 0 ? new(Fitness.Unknown, "keine Grafikkarte", v, ve)
+            : ve.Gpu <= budget * 0.92 ? new(Fitness.Good, "passt", v, ve)
+            : ve.Gpu <= budget + LlamaModels.Reserve ? new(Fitness.Tight, "knapp", v, ve)
+            : new(Fitness.Bad, "zu groß", v, ve);
+
+        ExlSettings h = e.Copy();
+        h.MoeLayers = h.MoeExperts = 0;
+        int max = c == null ? 0 : layers ? c.MoeLayers : c.Experts;
+        void Set(int n) { if (layers) h.MoeLayers = n; else h.MoeExperts = n; }
+        Estimate HEst() => Est(h.MoeLayers, h.MoeExperts);
+        string Unit(int n) => layers ? $"{n} Sch." : $"{n}/{max} Exp.";
+        ExlModeCheck hybrid;
+        if (c == null || !c.IsMoe) hybrid = new(Fitness.Unknown, "nur bei MoE-Modellen", h, ve);
+        else if (budget <= 0) hybrid = new(Fitness.Unknown, "keine Grafikkarte", h, ve);
+        else if (vram.Fit == Fitness.Good)
+        {
+            // passt ganz in den VRAM: RAM + VRAM nur als Wahl, z. B. für mehr Kontext; Vorschlag = ein Viertel
+            Set(Math.Max(1, max / 4));
+            hybrid = new(Fitness.NotNeeded, "nicht nötig", h, HEst());
+        }
+        else
+        {
+            int found = 0;
+            for (int n = 1; n <= max && found == 0; n++) if (Est(layers ? n : 0, layers ? 0 : n).Gpu <= budget) found = n;
+            if (found == 0) { Set(max); hybrid = new(Fitness.Bad, "passt nicht", h, HEst()); }
+            else
+            {
+                Set(found);
+                Estimate x = HEst();
+                hybrid = x.Ram > ramBudget ? new(Fitness.Bad, "zu wenig RAM", h, x)
+                    : new(Fitness.Good, $"geeignet · {Unit(found)} im RAM", h, x);
+            }
+        }
+        return new[] { vram, hybrid };
+    }
+
+    /// <summary>
+    /// Passt das Modell nicht: bei erlaubtem RAM (MoE) so wenige Experten wie möglich auslagern; sonst Kontext verkleinern,
+    /// notfalls KV-Cache auf 4 Bit – bei gleicher Variante.
+    /// </summary>
+    public static void Fit(ExlSettings e, long weights, Exl3Config? cfg, long budget, bool allowRam = false, long ramBudget = long.MaxValue)
+    {
+        if (budget <= 0 || cfg == null || weights <= 0) return;
+        if (!e.Hybrid && Calculate(weights, cfg, e).Gpu <= budget) return;
+        if ((allowRam || e.Hybrid) && cfg.IsMoe)
+        {
+            ExlModeCheck h = Check(e, weights, cfg, budget, ramBudget, e.MoeLayers > 0)[1];
+            if (h.Fit is Fitness.Good)
+            {
+                e.MoeLayers = h.Ideal.MoeLayers;
+                e.MoeExperts = h.Ideal.MoeExperts;
+                return;
+            }
+            if (Calculate(weights, cfg, e).Gpu <= budget) return;
+        }
+        int max = MaxContext(weights, cfg, e.CacheMode, budget, e.MoeLayers, e.MoeExperts);
+        if (max >= Math.Min(8192, e.Context)) { e.Context = max; return; }
+        int max4 = MaxContext(weights, cfg, "4,4", budget, e.MoeLayers, e.MoeExperts);
+        if (max4 > 0)
+        {
+            e.CacheMode = "4,4";
+            e.Context = Math.Min(e.Context, max4);
+        }
+    }
 
     /// <summary>Ordnername für eine Variante: „Repo-4.0bpw“, bei „main“ nur der Repo-Name.</summary>
     public static string FolderName(string repo, Exl3Variant v)
@@ -402,3 +551,6 @@ internal static class ExLlama
             ? "v" + v : null;
     }
 }
+
+/// <summary>Ergebnis je Betriebsart eines exllamav3-Modells: Bewertung, kurzer Text, Einstellungen dafür und deren Speicherbedarf.</summary>
+internal sealed record ExlModeCheck(Fitness Fit, string Text, ExlSettings Ideal, Estimate Use);
