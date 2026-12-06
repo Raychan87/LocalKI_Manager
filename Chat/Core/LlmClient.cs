@@ -48,6 +48,11 @@ internal sealed class LlmClient : IDisposable
         externalHttp.Dispose();
     }
 
+    /// <summary>
+    /// Stand comfyui_auto in der letzten Modellliste? Der Manager blendet den Eintrag aus, wenn ComfyUI nicht installiert ist.
+    /// </summary>
+    public bool ComfyListed { get; private set; }
+
     public async Task<List<ModelInfo>> GetModelsAsync(CancellationToken ct = default)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -57,9 +62,11 @@ internal sealed class LlmClient : IDisposable
         r.EnsureSuccessStatusCode();
         JsonNode? j = JsonNode.Parse(await r.Content.ReadAsStringAsync(cts.Token));
         var list = new List<ModelInfo>();
+        ComfyListed = false;
         foreach (JsonNode? m in j?["data"]?.AsArray() ?? new JsonArray())
         {
             string? id = m?["id"]?.GetValue<string>();
+            if (id == "comfyui_auto") ComfyListed = true;
             if (id == null || id == "comfyui_auto") continue;   // ComfyUI ist kein Chat-Modell
             // metadata aus config.yaml: llama-swap liefert sie unter meta.llamaswap (ältere Versionen direkt unter meta).
             // Schlüssel "vision" = Modell versteht Bilder.

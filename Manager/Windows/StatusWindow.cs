@@ -53,6 +53,8 @@ internal sealed class StatusWindow : Form
     private readonly List<(Rectangle Field, Tool W, ToolAction A)> updateFields = new();
     private readonly ToolTip tip = new();
     private (Tool W, ToolAction A)? hover;
+    private bool overImages;
+    private const string NoComfy = "ComfyUI ist nicht installiert – unter „Versionen“ installieren.";
 
     /// <summary>Klick auf "Laden" bzw. "Entladen" mit der Modell-ID.</summary>
     public event Action<string>? LoadClicked;
@@ -148,6 +150,7 @@ internal sealed class StatusWindow : Form
         RunningModel? run = id == null ? null : z.Models.FirstOrDefault(m => m.Id == id);
         load.Enabled = id != null && z.SwapRunning && run is not { Ready: true };
         unload.Enabled = run != null;
+        images.Enabled = !z.ComfyMissing;   // ohne ComfyUI gibt es keine Bilder und Rezepte
         load.Text = run is { Switching: true } ? "lädt …" : run is { Ready: true } ? "geladen" : "Laden";
     }
 
@@ -502,6 +505,15 @@ internal sealed class StatusWindow : Form
         base.OnMouseMove(e);
         var hit = updateFields.Where(f => f.Field.Contains(e.Location)).Select(f => ((Tool, ToolAction)?)(f.W, f.A)).FirstOrDefault();
         Cursor = hit != null ? Cursors.Hand : Cursors.Default;
+        // Gesperrte Knöpfe bekommen keine Mausereignisse – die Bewegung kommt hier an: Tooltip für „Bilder“ ohne ComfyUI
+        bool onImages = !images.Enabled && images.Bounds.Contains(e.Location);
+        if (onImages != overImages)
+        {
+            overImages = onImages;
+            hover = null;
+            tip.SetToolTip(this, onImages ? NoComfy : null);
+        }
+        if (onImages) return;
         if (hit != hover)
         {
             hover = hit;

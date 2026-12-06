@@ -128,6 +128,8 @@ Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `co
 
 Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
 
+Ohne ComfyUI ist alles ausgegraut, was es braucht, mit einem Hinweis, wo man es installiert: im Manager der Knopf **Bilder** und die Menüeinträge *Bilder - Rezepte …*, *ComfyUI (Browser)* und *Bild-MCP neu starten*; im Chat der Reiter **🎨 Bilder**, der Schalter **🖼 Bilder**, **ComfyUI Bilder** im Dateibereich, das Bilder-Häkchen der Agenten und **In Bilder übernehmen**. Der Chat graut diese Teile auch aus, solange er keine Verbindung zum Local KI Manager hat.
+
 Das **✕** am Ende einer Zeile unter **Versionen** deinstalliert ein Werkzeug (außer llama-swap), nach einer Rückfrage, die auflistet, was gelöscht wird. Zwei Häkchen entscheiden, ob auch seine Modelle und seine Einträge in `config.yaml` wegkommen; beide sind zunächst aus. Bei ComfyUI bleiben `custom_nodes`, `output` und `user` immer erhalten, die Modelle ohne Häkchen ebenfalls. Eine spätere Neuinstallation übernimmt sie. **„alt löschen“** entfernt die alten Versionen, die ein Update hinterlassen hat (`…_alt`).
 
 ## Benutzen

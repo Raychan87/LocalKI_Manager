@@ -11,6 +11,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     private readonly NotifyIcon tray;
     private readonly ContextMenuStrip menu;
     private readonly ToolStripMenuItem startItem, stopItem;
+    private readonly ToolStripMenuItem[] comfyItems;   // nur mit ComfyUI wählbar
     private readonly System.Windows.Forms.Timer tick;
     private readonly ManagerController controller;
     private readonly Icon basis;
@@ -45,17 +46,21 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Modelle …", (_, _) => ManageLlamaModels()));
         menu.Items.Add(Item("Strata-Modelle …", async (_, _) => await controller.ManageStrataAsync()));
-        menu.Items.Add(Item("Bilder - Rezepte …", async (_, _) => await ManageImagesAsync()));
+        ToolStripMenuItem imagesItem = Item("Bilder - Rezepte …", async (_, _) => await ManageImagesAsync());
+        menu.Items.Add(imagesItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("llama-swap-Oberfläche (Browser)", (_, _) => Open(controller.WithKey("/ui/"))));
-        menu.Items.Add(Item("ComfyUI (Browser)", (_, _) => Open(controller.WithKey("/comfyui/"))));
+        ToolStripMenuItem comfyItem = Item("ComfyUI (Browser)", (_, _) => Open(controller.WithKey("/comfyui/")));
+        menu.Items.Add(comfyItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Alle Modelle entladen (GPU frei)", async (_, _) => await controller.UnloadAllAsync()));
         startItem = Item("KI-Dienste starten", async (_, _) => await controller.StartSwapAsync());
         stopItem = Item("KI-Dienste stoppen", async (_, _) => await controller.ExitAllAsync());
         menu.Items.Add(startItem);
         menu.Items.Add(stopItem);
-        menu.Items.Add(Item("Bild-MCP neu starten", (_, _) => controller.RestartImageMcp()));
+        ToolStripMenuItem mcpItem = Item("Bild-MCP neu starten", (_, _) => controller.RestartImageMcp());
+        menu.Items.Add(mcpItem);
+        comfyItems = new[] { imagesItem, comfyItem, mcpItem };
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("API-Key kopieren", (_, _) => CopyKey()));
         menu.Items.Add(Item("VS-Code-Konfiguration …", (_, _) => OpenVsCode()));
@@ -303,6 +308,12 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     {
         startItem.Enabled = !running;
         stopItem.Enabled = running;
+        bool comfy = Setup.ComfyPresent();
+        foreach (ToolStripMenuItem i in comfyItems)
+        {
+            i.Enabled = comfy;
+            i.ToolTipText = comfy ? null : "ComfyUI ist nicht installiert – im Statusfenster unter „Versionen“ installieren.";
+        }
     }
 
     // ------------------------------------------------------------------ Design

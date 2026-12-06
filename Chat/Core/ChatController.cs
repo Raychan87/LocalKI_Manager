@@ -209,6 +209,8 @@ internal sealed class ChatController : IDisposable
         {
             ["type"] = "connection",
             ["llm"] = llmError == null, ["llmError"] = llmError, ["mcp"] = mcpOk,
+            // ComfyUI fehlt auf dem PC: llama-swap antwortet, listet aber kein comfyui_auto, und der Bild-MCP ist nicht da
+            ["comfyMissing"] = llmOk && !llm.ComfyListed && !mcpOk,
             ["server"] = settings.Server, ["keySet"] = settings.Key.Length > 0,
             ["models"] = new JsonArray(models.Select(m => (JsonNode)new JsonObject
             {

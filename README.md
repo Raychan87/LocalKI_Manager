@@ -130,6 +130,8 @@ New entries are added to a marked section at the end of `models:` in `config.yam
 
 If an optional part or a model file is missing, the Manager hides the affected models (they do not appear in any model list). You can install missing parts at any time in the status window under **Versionen → „fehlt → installieren“** (versions → missing → install).
 
+Without ComfyUI, everything that needs it is greyed out, with a hint where to install it: in the Manager the **Bilder** (images) button and the menu items *Bilder - Rezepte …*, *ComfyUI (Browser)* and *Bild-MCP neu starten* (restart image MCP); in the Chat the **🎨 Bilder** tab, the **🖼 Bilder** switch, **ComfyUI Bilder** in the file area, the agents' image checkbox and **In Bilder übernehmen** (apply to images). The Chat also greys these out while it has no connection to the Local KI Manager.
+
 The **✕** at the end of a line in **Versionen** uninstalls a tool (except llama-swap), after a confirmation that lists what gets deleted. Two checkboxes decide whether its models and its entries in `config.yaml` go as well; both are off by default. For ComfyUI, `custom_nodes`, `output` and `user` always stay, and so do the models unless you tick the box. A later reinstall takes them over. **„alt löschen“** (delete old) removes the old versions an update left behind (`…_alt`).
 
 ## Usage

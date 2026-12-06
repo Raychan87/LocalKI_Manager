@@ -523,7 +523,7 @@ function setupImage(img, original, extra) {
       ["💾 Speichern unter …", () => post({ type: "saveImage", url: img.src, original })],
       ["📋 Bild kopieren", () => post({ type: "copyImage", url: img.src })],
       ["💬 Im Chat anhängen", () => { showTab("chatView"); post({ type: "imageAsAttachment", url: img.src, target: "chat" }); }],
-      ["🖼 Als Eingabebild (Bilder)", () => { showTab("imageView"); post({ type: "imageAsAttachment", url: img.src, target: "image" }); }],
+      ["🖼 Als Eingabebild (Bilder)", () => { showTab("imageView"); post({ type: "imageAsAttachment", url: img.src, target: "image" }); }, !!state.imagesOff],
       ["🔍 Groß anzeigen", () => img.click()],
       ["📝 Prompt anzeigen", () => post({ type: "imageInfo", original, url: img.src })],
       ...(extra || []),
@@ -809,7 +809,7 @@ function showImageInfo(m) {
                  none: "Zu diesem Bild sind keine Angaben gespeichert." }[meta.source];
   $("#imageInfoNote").textContent = note || ""; $("#imageInfoNote").hidden = !note;
   $("#imageInfoTitle").textContent = "Prompt und Einstellungen" + (m.name ? " – " + m.name : "");
-  $("#imageInfoApply").disabled = !(meta.prompt || meta.full_prompt);
+  $("#imageInfoApply").disabled = !!state.imagesOff || !(meta.prompt || meta.full_prompt);
   $("#imageInfoDialog").hidden = false;
 }
 $("#imageInfoClose").onclick = () => $("#imageInfoDialog").hidden = true;
@@ -1006,6 +1006,31 @@ function fillProgress(target, m) {
   } else target.append(el("div", "muted small", m.text));
 }
 
+// Bild-Funktionen ausgrauen: ohne Verbindung zum Local KI Manager oder wenn ComfyUI auf dem PC fehlt
+const NO_MANAGER = "Local KI Manager nicht verbunden.";
+const NO_COMFY = "ComfyUI ist auf dem PC nicht installiert – im Local KI Manager unter „Versionen“ installieren.";
+
+/** reason = Hinweistext (ausgegraut) oder null (verfügbar). Die ursprünglichen Tooltips werden gemerkt und wiederhergestellt. */
+function setImagesOff(reason) {
+  state.imagesOff = reason;
+  const tip = (e, off) => {
+    if (!e) return;
+    if (e.dataset.tip === undefined) e.dataset.tip = e.title || "";
+    e.title = off ? reason : e.dataset.tip;
+  };
+  const tab = document.querySelector('#tabs .tab[data-target="imageView"]');
+  tab.disabled = !!reason; tip(tab, reason);
+  if (reason && tab.classList.contains("active")) showTab("chatView");
+  const page = document.querySelector('#fileTabs .tab[data-page="fileImages"]');
+  page.disabled = !!reason; tip(page, reason);
+  if (reason && page.classList.contains("active")) showFilePage("fileTree");
+  if (reason) $("#toggleImages").disabled = true;   // wieder frei gibt ihn showConnection (je nach Bild-MCP)
+  tip($("#toggleImages"), reason);
+  $("#agentImages").disabled = !!reason; tip($("#agentImages").closest("label"), reason);
+  if (reason) { $("#imageInfoApply").disabled = true; tip($("#imageInfoApply"), reason); }
+  else tip($("#imageInfoApply"), null);
+}
+
 function showConnection(v) {
   state.connected = v.llm;
   const p = $("#connection .dot"); p.className = "dot " + (v.llm ? (v.mcp ? "ok" : "loading") : "error");
@@ -1014,6 +1039,7 @@ function showConnection(v) {
     ? `${v.server} · ${v.models.length} Modelle${v.mcp ? " · Bild-MCP" : " · ohne Bild-MCP"}`
     : `${v.server}: ${v.llmError || "nicht verbunden"}` + (external ? ` · ${external} Modelle externer Anbieter` : "");
   $("#toggleImages").disabled = !v.mcp;
+  setImagesOff(!v.llm ? NO_MANAGER : v.comfyMissing ? NO_COMFY : null);
   if (!v.llm) { toast("Keine Verbindung zu " + v.server + " – " + (v.llmError || ""), 5000); if (!v.keySet) openSettings(); }
 }
 
@@ -2775,7 +2801,7 @@ function pcImageMenu(ev, image) {
                              : post({ type: "pcImageAction", action: a, path: image.path });
   showMenu(ev.clientX, ev.clientY, [
     [many ? `📎 ${images.length} Bilder an den Chat anhängen` : "📎 Als Anhang an den Chat", () => action("attach")],
-    ["🎨 Als Eingabebild (Bilder)", () => { showTab("imageView"); action("input"); }, many],
+    ["🎨 Als Eingabebild (Bilder)", () => { showTab("imageView"); action("input"); }, many || !!state.imagesOff],
     ["📋 Bild kopieren", () => action("copy"), many],
     [many ? `💾 ${images.length} Bilder speichern in …` : "💾 Speichern unter …", () => action("save")],
     ["📝 Prompt anzeigen", () => post({ type: "imageInfo", path: image.path }), many],
@@ -2811,6 +2837,7 @@ bridge.listen((m) => {
         $("#connection .dot").className = "dot error";
         $("#connectionText").textContent = `${m.server || state.settings.server}: nicht erreichbar – versuche erneut …`;
         state.connected = false;
+        if (state.imagesOff !== NO_MANAGER) setImagesOff(NO_MANAGER);
       }
       // Ohne zuletzt benutztes Modell einmalig das gerade geladene wählen (spart einen Modellwechsel)
       if (!state.modelPreselected && state.models.length) {
