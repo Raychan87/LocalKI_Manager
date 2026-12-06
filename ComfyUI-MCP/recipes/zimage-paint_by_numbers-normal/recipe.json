@@ -18,5 +18,5 @@
   ],
   "title": "Malen nach Zahlen, Comic-/Bilderbuch-Look",
   "usage": "Malen-nach-Zahlen im Comic-/Bilderbuch-Look (Flat-Color-LoRA).",
-  "prompt_hint": "Normale englische Saetze wie bei Fotos, Motiv mit vielen Mustern, Blumen und Ornamenten."
+  "prompt_hint": "Aufbau: englische Saetze wie bei einem Bilderbuch: Motiv, grosse klare Flaechen, einfache Formen, Hintergrund, Farben. Der Flat-Color-Look kommt vom Rezept.\nBeispiel: A red fox sitting in a meadow full of large sunflowers, a simple blue sky with two round clouds, flat colors, children's book illustration.\nNegativ: wirkt hier nicht (CFG 1) - Unerwuenschtes stattdessen positiv umschreiben (statt 'no people' -> 'empty street').\nVermeiden: feine Texturen (fur details, grass blades, intricate) - ergeben winzige, unmalbare Felder; fotorealistische Woerter."
 }

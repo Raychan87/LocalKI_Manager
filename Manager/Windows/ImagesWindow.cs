@@ -5,13 +5,15 @@ using System.Text.Json.Nodes;
 namespace Local_KI_Manager;
 
 /// <summary>
-/// Bilder &amp; Rezepte (ComfyUI) verwalten – drei Reiter in einem Fenster:
-///   Rezepte  – Modelldateien je Rezept (fehlende laden), ein-/ausschalten, Standard im Bereich, Sampler-Werte anpassen
+/// Fenster „ComfyUI“: Rezepte, Modelle, Figuren und Extras des Bild-MCP verwalten – vier Reiter links, rechts die Detailseite
+/// im festen Raster (ImagesWindow.Layout.cs):
+///   Rezepte  – Modelldateien, Grafikspeicher (passt es in den VRAM?), ein-/ausschalten, Standard, Sampler, Stile, Prompt-Hinweis
 ///   Modelle  – alle Dateien unter ComfyUI\models: wer sie nutzt, Quelle/Lizenz, laden, prüfen, löschen; neue per Adresse/Datei
 ///   Figuren  – Charakter-LoRAs: Namen, Auslösewörter, Stärke, Outfits; neue LoRA einrichten
+///   Extras   – Stil-, Kleidungs-, Pose-LoRAs …
 /// Eigene Rezept-Anpassungen stehen in ComfyUI-MCP\recipes.local.json; nach Änderungen startet der Bild-MCP neu.
 /// </summary>
-internal sealed class ImagesWindow : WindowBase
+internal sealed partial class ImagesWindow : WindowBase
 {
     private enum View { Recipes, Models, Characters, Extras }
 
@@ -37,49 +39,16 @@ internal sealed class ImagesWindow : WindowBase
     private readonly Label headerInfo;
     private readonly Panel right;
 
-    // Rezept
-    private readonly TableLayoutPanel recipePanel;
-    private readonly Label rTitle, rSubtitle, rUsage, rFilesInfo, rStatus, rMissingNodes;
-    private readonly FlowLayoutPanel rChips;
-    private readonly TextBox rHint;
-    private readonly ListBox rFiles;
-    private readonly Button rLoadMissing, rSave, rDiscard, rFolder, rRecipeValues, rCopy, rRemove, rAddStyle;
-    private readonly FlowLayoutPanel rStyles;
-    private readonly ComboBox rNewStyle, rDefaultStyle;
-    private readonly Label rStyleHint, rRecipeStyles;
     private List<(string Name, string Extra)> ownStyles = new();
-    private readonly CheckBox rOn, rDefault;
-    private readonly TableLayoutPanel rSampler;
     private readonly List<(CatalogSampler S, string Field, Control C)> samplerFields = new();
-
-    // Datei
-    private readonly TableLayoutPanel filePanel;
-    private readonly Label dTitle, dSubtitle, dSource, dStatus;
-    private readonly FlowLayoutPanel dChips;
-    private readonly ListBox dUsers;
-    private readonly LinkLabel dPage;
-    private readonly Button dLoad, dVerify, dExplorer, dDelete;
-
-    // Figur
-    private readonly TableLayoutPanel characterPanel;
-    private readonly Label fTitle, fSubtitle, fStatus;
-    private readonly TextBox fLabel, fAliases, fDescription, fOutfits;
-    private readonly CheckBox fAdult;
-    private readonly FlowLayoutPanel fLoras;
-    private readonly PictureBox fImage;
-    private readonly Button fSave, fDiscard, fFolder, fRemove;
     private readonly List<(CatalogLora L, NumberBox Strength, TextBox Trigger, TextBox Source)> loraFields = new();
-
-    // Extra
-    private readonly TableLayoutPanel extraPanel;
-    private readonly Label xTitle, xSubtitle, xStatus;
-    private readonly TextBox xLabel, xDescription, xTags;
-    private readonly ComboBox xKind;
-    private readonly FlowLayoutPanel xLoras;
-    private readonly Button xSave, xDiscard, xFolder, xRemove;
     private readonly List<(CatalogLora L, NumberBox Strength, TextBox Trigger, TextBox Source)> extraFields = new();
 
-    // Lade-Leiste
+    // Grafikkarte und Schätzung je Rezept (für Liste und Karte „Grafikspeicher“)
+    private GpuInfo? gpu;
+    private readonly Dictionary<string, RecipeEstimate> estimates = new();
+
+    // Lade-Leiste (links unter der Liste, nur während eines Auftrags)
     private readonly Panel loadStrip;
     private readonly Label loadText;
     private readonly ProgressLine loadBar;
@@ -91,31 +60,19 @@ internal sealed class ImagesWindow : WindowBase
     private bool changed, filling, switching;
     private int lastSelection = -1;
 
-    public ImagesWindow(Icon icon, Action restartImageMcp) : base("Local KI Manager – Bilder & Rezepte (ComfyUI)", icon)
+    public ImagesWindow(Icon icon, Action restartImageMcp) : base("Local KI Manager – ComfyUI", icon)
     {
         this.restartImageMcp = restartImageMcp;
-        Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
-        Size = new Size(Math.Min(S(1400), work.Width), Math.Min(S(900), work.Height));
-        MinimumSize = new Size(Math.Min(S(1180), work.Width), Math.Min(S(740), work.Height));
-        var tips = Skin.Tip(new ToolTip());
+        // Feste Größe wie das Fenster „Modelle“: jede Karte hat ihren festen Platz, nichts verschiebt sich
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        MaximizeBox = false;
+        ClientSize = new Size(S(1344), S(840));
+        tips = Skin.Tip(new ToolTip());
 
-        // ---------------- oben
-        var top2 = new Panel { Dock = DockStyle.Top, Height = S(48), Padding = new Padding(S(16), S(10), S(16), 0) };
-        // Füllt den Rest rechts vom Titel; zu lange Meldungen enden mit „…“ (voller Text als Tooltip), statt den Titel zu überdecken
-        headerInfo = new Label
-        {
-            Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.TopRight, ForeColor = ThemeColors.Dimmed,
-            Padding = new Padding(S(16), S(4), 0, 0),
-        };
-        top2.Controls.Add(new Label { Text = "Bilder & Rezepte", UseMnemonic = false, Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f) });
-        top2.Controls.Add(headerInfo);
-        headerInfo.BringToFront();   // zuletzt andocken: nimmt den Platz neben dem Titel
-
-        // ---------------- links: Reiter, Suche, Liste, zwei Knöpfe
-        var left = new Panel { Dock = DockStyle.Left, Width = S(380), Padding = new Padding(S(12), S(4), S(6), S(12)) };
-        var tabBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(46), ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 0, 0, S(8)) };
+        // ---------------- links: Reiter, Suche, Liste, Übersicht, Lade-Leiste, zwei Knöpfe
+        var left = new Panel { Dock = DockStyle.Left, Width = S(360), Padding = new Padding(S(12), S(10), S(6), S(10)) };
+        var tabBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(46), ColumnCount = 4, RowCount = 1, Padding = new Padding(0, 0, 0, S(8)) };
         string[] names = { "Rezepte", "Modelle", "Figuren", "Extras" };
-        tabBar.ColumnCount = 4;
         for (int i = 0; i < 4; i++)
         {
             tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
@@ -138,7 +95,14 @@ internal sealed class ImagesWindow : WindowBase
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawVariable, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text,
             BorderStyle = BorderStyle.None, IntegralHeight = false,
         };
-        var leftButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = S(8) + BottomButtonHeight, ColumnCount = 2, RowCount = 1, Padding = new Padding(0, S(8), 0, 0) };
+        // Übersicht (Anzahl Rezepte, Modelle, Figuren) unter der Liste; zu lang → „…“, voller Text als Tooltip
+        headerInfo = new Label
+        {
+            Dock = DockStyle.Bottom, Height = S(26), AutoSize = false, AutoEllipsis = true, ForeColor = ThemeColors.Dimmed,
+            Padding = new Padding(0, S(6), 0, 0), UseMnemonic = false,
+        };
+        headerInfo.TextChanged += (_, _) => tips.SetToolTip(headerInfo, headerInfo.Text);
+        var leftButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), ColumnCount = 2, RowCount = 1, Padding = new Padding(0, S(8), 0, 0) };
         leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         linksA = MakeButton("", ThemeColors.AccentDark);
@@ -148,232 +112,37 @@ internal sealed class ImagesWindow : WindowBase
         linksB.Margin = new Padding(S(4), 0, 0, 0);
         leftButtons.Controls.Add(linksA, 0, 0);
         leftButtons.Controls.Add(linksB, 1, 0);
-        left.Controls.Add(list);
-        left.Controls.Add(filterMargin);
-        left.Controls.Add(tabBar);
-        left.Controls.Add(leftButtons);
 
-        right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(10), S(4), S(14), S(12)) };
-
-        // ================= Rezept =================
-        rTitle = Title();
-        rSubtitle = Dimmed("");
-        rChips = Chips();
-        rUsage = new Label { AutoSize = true, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(2), 0, 0) };
-        rMissingNodes = new Label { AutoSize = true, ForeColor = ThemeColors.Red, Margin = new Padding(0, S(4), 0, 0), Visible = false };
-        var rHeader = Column();
-        rHeader.Controls.AddRange(new Control[] { rTitle, rSubtitle, rChips, rUsage, rMissingNodes });
-
-        rFiles = new ListBox
-        {
-            Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = S(46), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text,
-            BorderStyle = BorderStyle.None, IntegralHeight = false, Margin = new Padding(0, S(4), 0, 0),
-        };
-        tips.SetToolTip(rFiles, "Doppelklick: Datei im Reiter „Modelle“ zeigen");
-        rFilesInfo = Dimmed("");
-        rLoadMissing = MakeButton("Fehlende laden", ThemeColors.AccentDark);
-        rStyles = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = new Padding(0, S(4), 0, 0) };
-        rNewStyle = Dropdown(S(210));
-        rNewStyle.DropDownWidth = S(360);
-        rAddStyle = MakeButton("+ Stil", ThemeColors.Surface);
-        tips.SetToolTip(rAddStyle, "Stil-Extra (LoRA) diesem Rezept hinzufügen – die KI kann ihn dann mit dem Parameter stil wählen");
-        rDefaultStyle = Dropdown(S(210));
-        tips.SetToolTip(rDefaultStyle, "Dieser Stil wird immer genommen, wenn im Chat kein anderer genannt wird");
-        rStyleHint = Dimmed("");
-        rRecipeStyles = Dimmed("");
-        var rStyleBlock = Column();
-        rStyleBlock.Controls.AddRange(new Control[]
-        {
-            Section("Stile"), rRecipeStyles, rStyles, TextLine(rNewStyle, rAddStyle),
-            TextLine(new Label { Text = "Standard-Stil", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(5), S(8), 0) }, rDefaultStyle),
-            rStyleHint,
-        });
-        var rLeft = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = new Padding(0, 0, S(18), 0) };
-        rLeft.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rLeft.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        rLeft.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rLeft.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rLeft.Controls.Add(Section("Modelldateien"), 0, 0);
-        rLeft.Controls.Add(rFiles, 0, 1);
-        rLeft.Controls.Add(TextLine(rFilesInfo, rLoadMissing), 0, 2);
-        rLeft.Controls.Add(rStyleBlock, 0, 3);
-
-        rOn = MakeCheckBox("Eingeschaltet – der Bild-MCP bietet das Rezept an");
-        rDefault = MakeCheckBox("Standard im Bereich");
-        tips.SetToolTip(rDefault, "Wird genommen, wenn im Chat kein Rezept genannt ist. Die anderen Rezepte des Bereichs verlieren dann den Standard.");
-        rSampler = new TableLayoutPanel { AutoSize = true, ColumnCount = 6, Margin = new Padding(0, S(4), 0, 0) };
-        for (int c = 0; c < 6; c++) rSampler.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        rRecipeValues = MakeButton("Werte aus dem Rezept", ThemeColors.Surface);
-        tips.SetToolTip(rRecipeValues, "Eigene Sampler-Werte verwerfen (gilt nach dem Speichern)");
-        var rTop = Column();
-        rTop.Controls.AddRange(new Control[]
-        {
-            Section("Einstellungen"), rOn, rDefault,
-            Section("Sampler"), Dimmed("Gelb = eigener Wert statt Rezeptwert. Mehr Schritte = genauer, aber langsamer."),
-            rSampler, TextLine(rRecipeValues),
-        });
-        rHint = new TextBox
-        {
-            Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None,
-            BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(4), 0, 0), MinimumSize = new Size(0, S(60)),
-        };
-        tips.SetToolTip(rHint, "So schreibt die KI im Chat den Prompt für dieses Rezept (steht in recipe.json, Feld prompt_hint)");
-        var rRight = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Margin = new Padding(0) };
-        rRight.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rRight.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        rRight.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        rRight.Controls.Add(rTop, 0, 0);
-        rRight.Controls.Add(Section("Prompt-Hinweis für die KI"), 0, 1);
-        rRight.Controls.Add(rHint, 0, 2);
-
-        var rMiddle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        rMiddle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38));
-        rMiddle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 62));
-        rMiddle.Controls.Add(rLeft, 0, 0);
-        rMiddle.Controls.Add(rRight, 1, 0);
-
-        rSave = MakeButton("Speichern", ThemeColors.AccentDark);
-        rDiscard = MakeButton("Verwerfen", ThemeColors.Surface);
-        rFolder = MakeButton("Rezept-Ordner öffnen", ThemeColors.Surface);
-        rCopy = MakeButton("Kopieren …", ThemeColors.Surface);
-        tips.SetToolTip(rCopy, "Eigenes Rezept auf Basis von diesem anlegen (z. B. mit festem Stil oder anderen Sampler-Werten)");
-        rRemove = MakeButton("Entfernen …", ThemeColors.Red);
-        rStatus = StatusLabel();
-        recipePanel = ThreePart(rHeader, rMiddle, BottomBar(rStatus, rSave, rDiscard, rCopy, rFolder, rRemove));
-
-        // ================= Datei =================
-        dTitle = Title();
-        dSubtitle = Dimmed("");
-        dChips = Chips();
-        var dHeader = Column();
-        dHeader.Controls.AddRange(new Control[] { dTitle, dSubtitle, dChips });
-        dUsers = new ListBox
-        {
-            Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = S(30), BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text,
-            BorderStyle = BorderStyle.None, IntegralHeight = false, Margin = new Padding(0, S(4), 0, 0),
-        };
-        tips.SetToolTip(dUsers, "Doppelklick: Rezept bzw. Figur zeigen");
-        dSource = new Label { AutoSize = true, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(4), 0, 0) };
-        dPage = Link("");
-        var dLeft = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, S(24), 0) };
-        dLeft.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        dLeft.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        dLeft.Controls.Add(Section("Genutzt von"), 0, 0);
-        dLeft.Controls.Add(dUsers, 0, 1);
-        var dRight = Column();
-        dRight.Controls.AddRange(new Control[] { Section("Quelle"), dSource, dPage });
-        var dMiddle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        dMiddle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 55));
-        dMiddle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
-        dMiddle.Controls.Add(dLeft, 0, 0);
-        dMiddle.Controls.Add(dRight, 1, 0);
-        dLoad = MakeButton("Herunterladen", ThemeColors.AccentDark);
-        dVerify = MakeButton("Prüfsumme prüfen", ThemeColors.Surface);
-        dExplorer = MakeButton("Im Explorer zeigen", ThemeColors.Surface);
-        dDelete = MakeButton("In den Papierkorb …", ThemeColors.Red);
-        tips.SetToolTip(dVerify, "SHA256 der Datei mit der bekannten Prüfsumme vergleichen (findet beschädigte Downloads)");
-        dStatus = StatusLabel();
-        filePanel = ThreePart(dHeader, dMiddle, BottomBar(dStatus, dLoad, dVerify, dExplorer, dDelete));
-
-        // ================= Figur =================
-        fTitle = Title();
-        fSubtitle = Dimmed("");
-        var fHeader = Column();
-        fHeader.Controls.AddRange(new Control[] { fTitle, fSubtitle });
-        fLabel = Input("Anzeigename", S(420));
-        fAliases = Input("weitere Namen, mit Komma getrennt", S(420));
-        fAdult = MakeCheckBox("eindeutig erwachsen");
-        tips.SetToolTip(fAdult, "Nur dann darf die Figur in NSFW-Rezepten vorkommen.");
-        fDescription = Multiline("Tags für Rezepte ohne passende LoRA, z. B. 1girl, short silver hair, green eyes", 2);
-        fOutfits = Multiline("je Zeile:  name: tags   (standard: … wird automatisch gesetzt)", 4);
-        var fTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(4), 0, 0) };
-        fTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        fTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        int fr = 0;
-        void FRow(string t, Control c)
-        {
-            fTable.Controls.Add(new Label { Text = t, AutoSize = true, ForeColor = ThemeColors.Dimmed, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(0, S(6), S(14), S(3)) }, 0, fr);
-            c.Margin = new Padding(0, S(3), 0, S(3));
-            fTable.Controls.Add(c, 1, fr++);
-        }
-        FRow("Anzeigename", fLabel);
-        FRow("Aliase", fAliases);
-        FRow("Alter", fAdult);
-        FRow("Beschreibung", fDescription);
-        FRow("Outfits", fOutfits);
-        fLoras = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
-        var fLeft = Column();
-        fLeft.Controls.AddRange(new Control[] { Section("Figur"), fTable, Section("LoRAs je Modell-Familie"), fLoras });
-        fImage = new PictureBox { Size = new Size(S(300), S(300)), SizeMode = PictureBoxSizeMode.Zoom, BackColor = ThemeColors.Surface, Margin = new Padding(0, S(48), 0, 0) };
-        var fMiddle = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
-        fMiddle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        fMiddle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        fMiddle.Controls.Add(fLeft, 0, 0);
-        fMiddle.Controls.Add(fImage, 1, 0);
-        fLeft.Margin = new Padding(0, 0, S(28), 0);
-        fSave = MakeButton("Speichern", ThemeColors.AccentDark);
-        fDiscard = MakeButton("Verwerfen", ThemeColors.Surface);
-        fFolder = MakeButton("Figur-Ordner öffnen", ThemeColors.Surface);
-        fRemove = MakeButton("Entfernen …", ThemeColors.Red);
-        fStatus = StatusLabel();
-        characterPanel = ThreePart(fHeader, fMiddle, BottomBar(fStatus, fSave, fDiscard, fFolder, fRemove));
-
-        // ================= Extra =================
-        xTitle = Title();
-        xSubtitle = Dimmed("");
-        var xHeader = Column();
-        xHeader.Controls.AddRange(new Control[] { xTitle, xSubtitle });
-        xLabel = Input("Anzeigename", S(420));
-        xKind = Dropdown(S(200));
-        xDescription = Multiline("Wofür? Hilft der KI beim Auswählen, z. B. „französisches Dienstmädchenkleid mit Rüschen“", 2);
-        xTags = Input("Tags für Familien ohne passende LoRA (leer = dann Fehlermeldung an die KI)", S(420));
-        var xTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = new Padding(0, S(4), 0, 0) };
-        xTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        xTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        int xr = 0;
-        void XRow(string t, Control c)
-        {
-            xTable.Controls.Add(new Label { Text = t, AutoSize = true, ForeColor = ThemeColors.Dimmed, Anchor = AnchorStyles.Left | AnchorStyles.Top, Margin = new Padding(0, S(6), S(14), S(3)) }, 0, xr);
-            c.Margin = new Padding(0, S(3), 0, S(3));
-            xTable.Controls.Add(c, 1, xr++);
-        }
-        XRow("Anzeigename", xLabel);
-        XRow("Art", xKind);
-        XRow("Beschreibung", xDescription);
-        XRow("Ersatz-Tags", xTags);
-        xLoras = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
-        var xMiddle = Column();
-        xMiddle.Controls.AddRange(new Control[]
-        {
-            Section("Extra"), xTable, Section("LoRAs je Modell-Familie"), xLoras,
-            Dimmed("Im Chat: Parameter extras (z. B. „extras: french_maid_dress“). Bei Figuren auch als Outfit: „maid: extra:french_maid_dress, white thighhighs“."),
-        });
-        xSave = MakeButton("Speichern", ThemeColors.AccentDark);
-        xDiscard = MakeButton("Verwerfen", ThemeColors.Surface);
-        xFolder = MakeButton("Extra-Ordner öffnen", ThemeColors.Surface);
-        xRemove = MakeButton("Entfernen …", ThemeColors.Red);
-        xStatus = StatusLabel();
-        extraPanel = ThreePart(xHeader, xMiddle, BottomBar(xStatus, xSave, xDiscard, xFolder, xRemove));
-
-        // ================= Lade-Leiste (unten, nur während eines Auftrags) =================
-        loadStrip = new Panel { Dock = DockStyle.Bottom, Height = S(44), Padding = new Padding(S(16), S(6), S(16), S(8)), Visible = false, BackColor = ThemeColors.Surface };
-        loadText = new Label { Dock = DockStyle.Top, AutoSize = false, Height = S(20), ForeColor = ThemeColors.Text };
-        loadBar = new ProgressLine { Dock = DockStyle.Bottom, Height = S(8), Maximum = 1000, Style = ProgressBarStyle.Continuous };
+        // Lade-Leiste: Text, darunter Balken und „Abbrechen“ – schiebt nur die Liste etwas zusammen, rechts bleibt alles stehen
+        loadStrip = new Panel { Dock = DockStyle.Bottom, Height = S(66), Padding = new Padding(0, S(8), 0, 0), Visible = false };
+        loadText = new Label { Dock = DockStyle.Top, AutoSize = false, AutoEllipsis = true, Height = S(22), ForeColor = ThemeColors.Text, UseMnemonic = false };
+        loadText.TextChanged += (_, _) => tips.SetToolTip(loadText, loadText.Text);
+        loadBar = new ProgressLine { Dock = DockStyle.Fill, Maximum = 1000, Style = ProgressBarStyle.Continuous };
         loadStop = MakeButton("Abbrechen", ThemeColors.Surface);
         loadStop.Dock = DockStyle.Right;
         loadStop.AutoSize = false;
-        loadStop.Width = S(110);
-        var loadInner = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 0, S(12), 0) };
-        loadInner.Controls.Add(loadText);
-        loadInner.Controls.Add(loadBar);
-        loadStrip.Controls.Add(loadInner);
-        loadStrip.Controls.Add(loadStop);
+        loadStop.Width = S(100);
+        var barArea = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, S(12), S(10), S(12)) };
+        barArea.Controls.Add(loadBar);
+        var loadRow = new Panel { Dock = DockStyle.Fill };
+        loadRow.Controls.Add(barArea);
+        loadRow.Controls.Add(loadStop);
+        loadStrip.Controls.Add(loadRow);
+        loadStrip.Controls.Add(loadText);
 
-        foreach (Control c in new Control[] { recipePanel, filePanel, characterPanel, extraPanel }) { c.Visible = false; right.Controls.Add(c); }
+        // Reihenfolge: zuletzt hinzugefügt dockt außen – unten also Knöpfe, darüber Lade-Leiste, darüber die Übersicht
+        left.Controls.Add(list);
+        left.Controls.Add(filterMargin);
+        left.Controls.Add(tabBar);
+        left.Controls.Add(headerInfo);
+        left.Controls.Add(loadStrip);
+        left.Controls.Add(leftButtons);
+
+        // ---------------- rechts: Detailseite im festen Raster
+        right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, S(10), S(12), S(10)) };
+        right.Controls.Add(BuildDetail());
         Controls.Add(right);
         Controls.Add(left);
-        Controls.Add(top2);
-        Controls.Add(loadStrip);
 
         // ---------------- Ereignisse
         list.MeasureItem += (_, e) => e.ItemHeight = e.Index >= 0 && e.Index < list.Items.Count && list.Items[e.Index] is Header ? S(34) : S(50);
@@ -389,6 +158,8 @@ internal sealed class ImagesWindow : WindowBase
         rOn.CheckedChanged += (_, _) => MarkChanged();
         rDefault.CheckedChanged += (_, _) => MarkChanged();
         rRecipeValues.Click += (_, _) => SamplerRecipeValues();
+        rHint.TextChanged += (_, _) => { ScrollWhenNeeded(rHint); ShowHintInfo(); MarkChanged(); };
+        rHintReset.Click += (_, _) => { if (current is RecipeItem { R: var r }) rHint.Text = Crlf(r.PromptHintRecipe); };
         rSave.Click += async (_, _) => await SaveRecipeAsync();
         rDiscard.Click += (_, _) => { if (current != null) Display(current); };
         rFolder.Click += (_, _) => { if (current is RecipeItem rp) InExplorer(rp.R.Folder); };
@@ -398,7 +169,7 @@ internal sealed class ImagesWindow : WindowBase
         {
             if (dUsers.SelectedItem is CatalogRecipe r) Jump(View.Recipes, r.Name);
             else if (dUsers.SelectedItem is CatalogCharacter f) Jump(View.Characters, f.Name);
-            else if (dUsers.SelectedItem is CatalogExtra x) Jump(View.Extras, x.Name);
+            else if (dUsers.SelectedItem is CatalogExtra x) Jump(View.Extras, "x:" + x.Name);
         };
         dPage.LinkClicked += (_, _) => { if (dPage.Tag is string u) Open(u); };
         dLoad.Click += (_, _) => { if (current is FileItem dp) LoadMissing(new[] { dp.D }); };
@@ -426,8 +197,13 @@ internal sealed class ImagesWindow : WindowBase
         rRemove.Click += async (_, _) => await RemoveRecipeAsync();
 
         loadStop.Click += (_, _) => { queue.Clear(); running?.Cancel(); };
-        right.SizeChanged += (_, _) => AdjustWidths();
-        Shown += async (_, _) => { SwitchView(view, false); await ReloadAsync(); };
+        Shown += async (_, _) =>
+        {
+            SwitchView(view, false);
+            ShowRecipeTab(0);
+            gpu = await SystemInfo.GpuAsync();
+            await ReloadAsync();
+        };
     }
 
     /// <summary>Gleich beim Öffnen einen Reiter zeigen (z. B. „Modelle“).</summary>
@@ -438,46 +214,11 @@ internal sealed class ImagesWindow : WindowBase
 
     // ================================================================== Aufbau-Helfer
 
-    private Label Title() => new() { AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), Margin = new Padding(0) };
-    private FlowLayoutPanel Chips() => new() { AutoSize = true, WrapContents = true, Margin = new Padding(0, S(8), 0, 0) };
-    private Label StatusLabel() => new() { AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(8), 0, 0) };
-    private LinkLabel Link(string t) => new() { Text = t, AutoSize = true, LinkColor = ThemeColors.Accent, ActiveLinkColor = ThemeColors.Text, Margin = new Padding(0, S(4), 0, 0) };
-    private CheckBox MakeCheckBox(string t) => new() { Text = t, AutoSize = true, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(6), 0, 0) };
+    private LinkLabel Link(string t) => new() { Text = t, AutoSize = true, LinkColor = ThemeColors.Accent, ActiveLinkColor = ThemeColors.Text };
+    private CheckBox MakeCheckBox(string t) => new() { Text = t, AutoSize = true, ForeColor = ThemeColors.Text };
 
-    private TextBox Multiline(string hint, int lines)
-    {
-        var t = Input(hint, S(420));
-        t.Multiline = true;
-        t.ScrollBars = ScrollBars.Vertical;
-        t.Height = t.Font.Height * lines + S(10);
-        return t;
-    }
-
-    /// <summary>Höhe der Knöpfe unten – links (unter der Liste) und rechts gleich, damit sie auf einer Linie stehen.</summary>
-    private int BottomButtonHeight => S(38);
-
-    /// <summary>Statuszeile, darunter die Knöpfe: so schließen die Knöpfe unten bündig mit denen unter der Liste ab.</summary>
-    private FlowLayoutPanel BottomBar(Label status, params Button[] buttons)
-    {
-        foreach (Button b in buttons) b.MinimumSize = new Size(0, BottomButtonHeight);
-        var z = TextLine(buttons);
-        z.Margin = new Padding(0, S(6), 0, 0);
-        var u = Column();
-        u.Controls.AddRange(new Control[] { status, z });
-        return u;
-    }
-
-    private static TableLayoutPanel ThreePart(Control header, Control middle, Control bottom)
-    {
-        var t = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        t.Controls.Add(header, 0, 0);
-        t.Controls.Add(middle, 0, 1);
-        t.Controls.Add(bottom, 0, 2);
-        return t;
-    }
+    /// <summary>Zeilenenden fürs Textfeld (recipe.json hat \n, das Feld braucht \r\n).</summary>
+    private static string Crlf(string t) => t.Replace("\r\n", "\n").Replace("\n", "\r\n");
 
     /// <summary>"civitai.com/models/123 (…), Stärke …" → "https://civitai.com/models/123"; null, wenn keine Adresse drinsteht.</summary>
     private static string? CivitaiUrl(string text)
@@ -486,22 +227,17 @@ internal sealed class ImagesWindow : WindowBase
         return m.Success ? "https://" + m.Groups[1].Value : null;
     }
 
-    private void AdjustWidths()
-    {
-        int w = Math.Max(S(300), right.ClientSize.Width - right.Padding.Horizontal - S(4));
-        foreach (Control c in new Control[] { rChips, rUsage, rMissingNodes, rStatus, dChips, dStatus, fStatus })
-            c.MaximumSize = new Size(w, 0);
-        dSource.MaximumSize = new Size(Math.Max(S(250), w * 45 / 100 - S(10)), 0);
-        int left = Math.Max(S(250), w * 38 / 100 - S(24));   // linke Spalte des Rezepts (38 %, Abstand rechts)
-        rStyles.MaximumSize = new Size(left, 0);
-        rRecipeStyles.MaximumSize = new Size(left, 0);
-        rStyleHint.MaximumSize = new Size(left, 0);
-    }
-
-    private void Report(Label l, string text, Color color)
+    private static void Report(Label l, string text, Color color)
     {
         l.Text = text;
         l.ForeColor = color;
+    }
+
+    /// <summary>Schätzung des Grafikspeichers je Rezept (zwischengespeichert, bis neu eingelesen wird).</summary>
+    private RecipeEstimate EstimateOf(CatalogRecipe r)
+    {
+        if (!estimates.TryGetValue(r.Name, out RecipeEstimate? e)) estimates[r.Name] = e = RecipeMemory.Estimate(data, r, gpu);
+        return e;
     }
 
     // ================================================================== Laden & Liste
@@ -520,6 +256,7 @@ internal sealed class ImagesWindow : WindowBase
                         (missing > 0 ? $"  ·  {missing} fehlen" : "") + $"  ·  {data.Characters.Count} Figuren";
         current = null;
         changed = false;
+        estimates.Clear();
         FillList(selection);
     }
 
@@ -574,14 +311,17 @@ internal sealed class ImagesWindow : WindowBase
                 linksA.Enabled = running == null;
                 break;
             case View.Characters:
-                entries.AddRange(data.Characters.Where(x => Fits(x.Name, x.Label)).Select(x => new CharacterItem { F = x }));
+                // immer nach dem Anzeigenamen sortiert
+                entries.AddRange(data.Characters.Where(x => Fits(x.Name, x.Label)).OrderBy(x => Label(x.Label, x.Name), StringComparer.CurrentCultureIgnoreCase)
+                                                .Select(x => new CharacterItem { F = x }));
                 linksA.Enabled = true;
                 break;
             default:
                 foreach (var g in data.Extras.Where(x => Fits(x.Name, x.Label, x.Kind)).GroupBy(x => x.Kind).OrderBy(g => g.Key))
                 {
                     entries.Add(new Header { Text = $"{(data.ExtraKinds.GetValueOrDefault(g.Key) ?? g.Key).ToUpperInvariant()}  ·  {g.Count()}" });
-                    entries.AddRange(g.OrderBy(x => x.Label).Select(x => new ExtraItem { X = x }));
+                    // je Art nach dem Anzeigenamen sortiert
+                    entries.AddRange(g.OrderBy(x => Label(x.Label, x.Name), StringComparer.CurrentCultureIgnoreCase).Select(x => new ExtraItem { X = x }));
                 }
                 linksA.Enabled = true;
                 break;
@@ -596,8 +336,19 @@ internal sealed class ImagesWindow : WindowBase
         lastSelection = -1;
         switching = false;
         if (i >= 0) list.SelectedIndex = i;
-        else { current = null; foreach (Control c in new Control[] { recipePanel, filePanel, characterPanel, extraPanel }) c.Visible = false; }
+        else
+        {
+            current = null;
+            Freeze();
+            foreach (Control c in new Control[] { recipePage, filePage, characterPage, extraPage }) c.Visible = false;
+            foreach (Label l in new[] { title, subtitle, usage, warning, status }) l.Text = "";
+            chips.Controls.Clear();
+            Thaw();
+        }
     }
+
+    /// <summary>Anzeigename, sonst der interne Name.</summary>
+    private static string Label(string label, string name) => label.Trim().Length > 0 ? label : name;
 
     private void Jump(View a, string key)
     {
@@ -637,10 +388,12 @@ internal sealed class ImagesWindow : WindowBase
             case RecipeItem { R: var r }:
             {
                 int missing = data.FilesOf(r).Count(d => !d.Exists) + r.MissingNodes.Count;
-                bool adjusted = r.Sampler.Any(s => s.Local.Count > 0);
-                string z2 = $"{r.Name}" + (adjusted ? "  ·  angepasst" : "") + (r.Nsfw ? "  ·  NSFW" : "");
-                string right = r.Disabled ? "aus" : missing > 0 ? $"fehlt {missing}" : r.IsDefault ? "★ Standard" : "";
-                Color color = r.Disabled ? ThemeColors.Dimmed : missing > 0 ? ThemeColors.Red : ThemeColors.Yellow;
+                bool adjusted = r.Sampler.Any(s => s.Local.Count > 0) || r.OwnPromptHint;
+                string z2 = $"{r.Name}" + (r.IsDefault ? "  ·  ★ Standard" : "") + (adjusted ? "  ·  angepasst" : "") + (r.Nsfw ? "  ·  NSFW" : "");
+                // rechts: aus / fehlende Dateien / geschätzter Grafikspeicher (grün passt, gelb knapp, rot lagert aus)
+                RecipeEstimate est = EstimateOf(r);
+                string right = r.Disabled ? "aus" : missing > 0 ? $"fehlt {missing}" : $"{Gb(est.Peak.Total)} {est.Short}".Trim();
+                Color color = r.Disabled ? ThemeColors.Dimmed : missing > 0 ? ThemeColors.Red : RecipeMemoryView.FitColor(est.Fit);
                 DrawEntry(e, selected, r.Title.Length > 0 ? r.Title : r.Name, z2, right, color, missing > 0 && !r.Disabled ? ThemeColors.Red : Color.Empty);
                 break;
             }
@@ -660,14 +413,14 @@ internal sealed class ImagesWindow : WindowBase
             {
                 bool missing = f.Loras.Any(l => !l.Exists);
                 string z2 = f.Loras.Count == 0 ? "keine LoRA – nur Beschreibung" : string.Join(", ", f.Loras.Select(l => l.Family)) + (missing ? "  ·  LoRA fehlt" : "");
-                DrawEntry(e, selected, f.Label, z2, f.Name, ThemeColors.Dimmed, missing ? ThemeColors.Red : Color.Empty);
+                DrawEntry(e, selected, Label(f.Label, f.Name), z2, f.Name, ThemeColors.Dimmed, missing ? ThemeColors.Red : Color.Empty);
                 break;
             }
             case ExtraItem { X: var x }:
             {
                 bool missing = x.Loras.Any(l => !l.Exists);
                 string z2 = x.Loras.Count == 0 ? "keine LoRA" : string.Join(", ", x.Loras.Select(l => l.Family)) + (missing ? "  ·  LoRA fehlt" : "");
-                DrawEntry(e, selected, x.Label, z2, x.Name, ThemeColors.Dimmed, missing ? ThemeColors.Red : Color.Empty);
+                DrawEntry(e, selected, Label(x.Label, x.Name), z2, x.Name, ThemeColors.Dimmed, missing ? ThemeColors.Red : Color.Empty);
                 break;
             }
         }
@@ -679,12 +432,15 @@ internal sealed class ImagesWindow : WindowBase
     {
         current = p;
         filling = true;
+        Freeze();
         try
         {
-            recipePanel.Visible = p is RecipeItem;
-            filePanel.Visible = p is FileItem;
-            characterPanel.Visible = p is CharacterItem;
-            extraPanel.Visible = p is ExtraItem;
+            recipePage.Visible = p is RecipeItem;
+            filePage.Visible = p is FileItem;
+            characterPage.Visible = p is CharacterItem;
+            extraPage.Visible = p is ExtraItem;
+            chips.Controls.Clear();
+            usage.Text = warning.Text = "";
             switch (p)
             {
                 case RecipeItem rp: ShowRecipe(rp.R); break;
@@ -693,10 +449,13 @@ internal sealed class ImagesWindow : WindowBase
                 case ExtraItem xp: ShowExtra(xp.X); break;
             }
         }
-        finally { filling = false; }
+        finally
+        {
+            filling = false;
+            Thaw();
+        }
         changed = false;
         rSave.Enabled = rDiscard.Enabled = fSave.Enabled = fDiscard.Enabled = xSave.Enabled = xDiscard.Enabled = false;
-        AdjustWidths();
         ClearMarker(right);
     }
 
@@ -711,21 +470,24 @@ internal sealed class ImagesWindow : WindowBase
 
     private void ShowRecipe(CatalogRecipe r)
     {
-        rTitle.Text = r.Title.Length > 0 ? r.Title : r.Name;
-        rSubtitle.Text = $"{r.Name}  ·  Bereich {r.Area}";
-        rChips.Controls.Clear();
-        rChips.Controls.Add(Chip(r.Family, ThemeColors.Text, "Modell-Familie"));
-        rChips.Controls.Add(Chip("Stufe " + (r.Tier == "fast" ? "schnell" : r.Tier),ThemeColors.Text, r.Tier == "high" ? "2K bis 8K, dauert länger" : null));
-        rChips.Controls.Add(r.Status == "tested" ? Chip("getestet ✓", ThemeColors.Green) : Chip(r.Status switch { "" or "untested" => "ungetestet", "planned" => "geplant", var s => s }, ThemeColors.Dimmed));
-        if (r.InputImage) rChips.Controls.Add(Chip("braucht Eingabebild", ThemeColors.Blue));
-        if (r.Nsfw) rChips.Controls.Add(Chip("NSFW", ThemeColors.Red, "Nur über das Werkzeug bild_nsfw und nur mit erwachsenen Figuren"));
-        if (r.IsDefault) rChips.Controls.Add(Chip("★ Standard", ThemeColors.Yellow, "Wird genommen, wenn im Chat kein Rezept genannt ist"));
-        if (r.Disabled) rChips.Controls.Add(Chip("ausgeschaltet", ThemeColors.Dimmed));
-        if (r.Styles.Count > 0) rChips.Controls.Add(Chip("Stile: " + string.Join(", ", r.Styles), ThemeColors.Dimmed));
-        rUsage.Text = r.Usage;
-        rHint.Text = r.PromptHint.Length > 0 ? r.PromptHint.Replace("\n", "\r\n") : "– kein Hinweis im Steckbrief –";
-        rMissingNodes.Visible = r.MissingNodes.Count > 0;
-        rMissingNodes.Text = "Es fehlen ComfyUI-Zusatzknoten: " + string.Join(", ", r.MissingNodes) + " (Local KI Manager verknüpft eigene Knoten beim Start; andere über den ComfyUI-Manager installieren).";
+        title.Text = r.Title.Length > 0 ? r.Title : r.Name;
+        subtitle.Text = $"{r.Name}  ·  Bereich {r.Area}";
+        chips.Controls.Add(Chip(r.Family, ThemeColors.Text, "Modell-Familie"));
+        chips.Controls.Add(Chip("Stufe " + (r.Tier == "fast" ? "schnell" : r.Tier),ThemeColors.Text, r.Tier == "high" ? "2K bis 8K, dauert länger" : null));
+        chips.Controls.Add(r.Status == "tested" ? Chip("getestet ✓", ThemeColors.Green) : Chip(r.Status switch { "" or "untested" => "ungetestet", "planned" => "geplant", var s => s }, ThemeColors.Dimmed));
+        if (r.InputImage) chips.Controls.Add(Chip("braucht Eingabebild", ThemeColors.Blue));
+        if (r.Nsfw) chips.Controls.Add(Chip("NSFW", ThemeColors.Red, "Nur über das Werkzeug bild_nsfw und nur mit erwachsenen Figuren"));
+        if (r.IsDefault) chips.Controls.Add(Chip("★ Standard", ThemeColors.Yellow, "Wird genommen, wenn im Chat kein Rezept genannt ist"));
+        if (r.Disabled) chips.Controls.Add(Chip("ausgeschaltet", ThemeColors.Dimmed));
+        if (r.OwnPromptHint) chips.Controls.Add(Chip("eigener Prompt-Hinweis", ThemeColors.Accent, "Der Prompt-Hinweis kommt aus recipes.local.json statt aus recipe.json"));
+        usage.Text = r.Usage;
+        if (r.MissingNodes.Count > 0)
+            warning.Text = "Es fehlen ComfyUI-Zusatzknoten: " + string.Join(", ", r.MissingNodes) + " (Local KI Manager verknüpft eigene Knoten beim Start; andere über den ComfyUI-Manager installieren).";
+        rHint.Text = Crlf(r.PromptHint);
+        ShowHintInfo();
+        RecipeEstimate est = EstimateOf(r);
+        rMemory.Set(est, gpu == null ? (SystemInfo.NvidiaMissing ? "keine NVIDIA-Karte" : "Grafikkarte unbekannt")
+                                     : $"{System.Text.RegularExpressions.Regex.Replace(gpu.Name, @"^(NVIDIA\s+)?(GeForce\s+)?", "")} · {gpu.VramTotalMb / 1024.0:0.0} GB");
 
         rFiles.Items.Clear();
         List<CatalogFile> files = data.FilesOf(r).ToList();
@@ -745,8 +507,20 @@ internal sealed class ImagesWindow : WindowBase
         rDefaultStyle.SelectedIndex = r.DefaultStyle == r.DefaultStyleRecipe ? 0
             : r.DefaultStyle.Length == 0 ? 1 : Math.Max(0, rDefaultStyle.Items.IndexOf(r.DefaultStyle));
         rRemove.Visible = r.IsOwn;
-        Report(rStatus, "", ThemeColors.Dimmed);
+        Report(status, "", ThemeColors.Dimmed);
     }
+
+    /// <summary>Unter dem Prompt-Hinweis: eigene Fassung oder Text aus recipe.json; „Text aus dem Rezept“ nur bei eigener Fassung.</summary>
+    private void ShowHintInfo()
+    {
+        if (current is not RecipeItem { R: var r }) return;
+        bool own = Lf(rHint.Text) != Lf(r.PromptHintRecipe);
+        Report(rHintInfo, own ? "Eigene Fassung – wird in recipes.local.json gespeichert." : "Text aus recipe.json – hier bearbeiten, dann „Speichern“.",
+               own ? ThemeColors.Yellow : ThemeColors.Dimmed);
+        rHintReset.Enabled = own;
+    }
+
+    private static string Lf(string t) => t.Replace("\r\n", "\n").Trim();
 
     private void BuildSampler(CatalogRecipe r)
     {
@@ -863,15 +637,18 @@ internal sealed class ImagesWindow : WindowBase
             bool? isDefault = rDefault.Checked == r.DefaultRecipe ? null : rDefault.Checked;
             string? stdStyle = rDefaultStyle.SelectedIndex switch { <= 0 => null, 1 => "", _ => rDefaultStyle.SelectedItem as string };
             bool likeRecipe = stdStyle == null || stdStyle == r.DefaultStyleRecipe;
+            // eigener Prompt-Hinweis nur, wenn er vom Text in recipe.json abweicht (leer = der aus recipe.json)
+            string hint = Lf(rHint.Text);
+            string? promptHint = hint.Length == 0 || hint == Lf(r.PromptHintRecipe) ? null : hint;
             ImageCatalog.SaveOverride(r.Name, !rOn.Checked, isDefault, nodes,
-                ownStyles.Select(x => (x.Name, x.Extra, (double?)null)).ToList(), stdStyle, likeRecipe);
+                ownStyles.Select(x => (x.Name, x.Extra, (double?)null)).ToList(), stdStyle, likeRecipe, promptHint);
             if (rDefault.Checked && !r.IsDefault) ImageCatalog.DefaultExclusive(data, r);
             changed = false;
             restartImageMcp();
             await ReloadAsync(r.Name);
-            Report(rStatus, "Gespeichert in ComfyUI-MCP\\recipes.local.json – der Bild-MCP ist neu gestartet (im Chat ggf. die Werkzeugliste neu laden).", ThemeColors.Green);
+            Report(status, "Gespeichert in ComfyUI-MCP\\recipes.local.json – der Bild-MCP ist neu gestartet (im Chat ggf. die Werkzeugliste neu laden).", ThemeColors.Green);
         }
-        catch (Exception ex) { Report(rStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     /// <summary>Stil-Chips (eigene mit ✕), Auswahl passender Stil-Extras, Standard-Stil.</summary>
@@ -885,7 +662,6 @@ internal sealed class ImagesWindow : WindowBase
             var own = ownStyles.Select(x => x.Name).ToHashSet();
             var fromRecipe = r.Styles.Where(x => !own.Contains(x)).ToList();
             rRecipeStyles.Text = fromRecipe.Count > 0 ? "aus dem Rezept: " + string.Join(", ", fromRecipe) : "aus dem Rezept: keine";
-            rRecipeStyles.Margin = new Padding(0, S(2), 0, S(2));
             foreach (var (name, extra) in ownStyles)
             {
                 var c = Chip(name + "  ✕", ThemeColors.Accent, "Eigener Stil (Extra „" + extra + "“) – klicken zum Entfernen");
@@ -899,7 +675,7 @@ internal sealed class ImagesWindow : WindowBase
             rNewStyle.Items.Clear();
             foreach (CatalogExtra x in data.Extras.Where(x => x.Kind == "style" && x.Loras.Any(l => l.Family == r.Family && l.Exists) && !own.Contains(x.Name) && !r.Styles.Contains(x.Name)))
                 rNewStyle.Items.Add(new ExtraChoice(x));
-            rNewStyle.Parent!.Visible = rNewStyle.Items.Count > 0;
+            rNewStyle.Visible = rAddStyle.Visible = rNewStyle.Items.Count > 0;
             if (rNewStyle.Items.Count > 0) rNewStyle.SelectedIndex = 0;
             rStyleHint.Text = rNewStyle.Items.Count > 0 ? ""
                 : $"Keine (weiteren) Stil-Extras für {r.Family}. Reiter „Extras“ → „+ Von Civitai …“ mit Art „Stil“.";
@@ -925,28 +701,28 @@ internal sealed class ImagesWindow : WindowBase
         ownStyles.Add((w.X.Name, w.X.Name));
         BuildStyles(r);
         MarkChanged();
-        Report(rStatus, $"Stil „{w.X.Name}“ hinzugefügt – „Speichern“ übernimmt ihn. Im Chat: stil = {w.X.Name}, oder als Standard-Stil immer.", ThemeColors.Dimmed);
+        Report(status, $"Stil „{w.X.Name}“ hinzugefügt – „Speichern“ übernimmt ihn. Im Chat: stil = {w.X.Name}, oder als Standard-Stil immer.", ThemeColors.Dimmed);
     }
 
     private async Task CopyRecipeAsync()
     {
         if (current is not RecipeItem { R: var r }) return;
-        if (changed) { Report(rStatus, "Bitte erst speichern oder verwerfen – kopiert wird der gespeicherte Stand.", ThemeColors.Yellow); return; }
+        if (changed) { Report(status, "Bitte erst speichern oder verwerfen – kopiert wird der gespeicherte Stand.", ThemeColors.Yellow); return; }
         string[] t = r.Name.Split('-');
         string basis = t.Length >= 3 ? $"{t[0]}-{string.Join("-", t[1..^1])}_eigen-{t[^1]}" : r.Name + "-eigen";
         string suggestion = basis;
         for (int i = 2; data.Recipes.Any(x => x.Name == suggestion); i++) suggestion = basis.Replace("_eigen", "_eigen" + i);
-        using var d = new CopyDialog(Icon!, suggestion, r.Title + " (eigen)", r.Usage, r.Sampler.Any(s => s.Local.Count > 0) || r.OwnStyles.Count > 0 || r.DefaultStyle != r.DefaultStyleRecipe);
+        using var d = new CopyDialog(Icon!, suggestion, r.Title + " (eigen)", r.Usage, r.Sampler.Any(s => s.Local.Count > 0) || r.OwnStyles.Count > 0 || r.DefaultStyle != r.DefaultStyleRecipe || r.OwnPromptHint);
         if (d.ShowDialog(this) != DialogResult.OK) return;
-        if (data.Recipes.Any(x => x.Name == d.RecipeName)) { Report(rStatus, $"„{d.RecipeName}“ gibt es schon.", ThemeColors.Red); return; }
+        if (data.Recipes.Any(x => x.Name == d.RecipeName)) { Report(status, $"„{d.RecipeName}“ gibt es schon.", ThemeColors.Red); return; }
         try
         {
             ImageCatalog.CopyRecipe(r, d.RecipeName, d.Title, d.Usage, d.Overrides);
             restartImageMcp();
             await ReloadAsync(d.RecipeName);
-            Report(rStatus, $"Eigenes Rezept „{d.RecipeName}“ angelegt (Ordner recipes\\{d.RecipeName}). Der Bild-MCP bietet es im Bereich „{r.Area}“ an.", ThemeColors.Green);
+            Report(status, $"Eigenes Rezept „{d.RecipeName}“ angelegt (Ordner recipes\\{d.RecipeName}). Der Bild-MCP bietet es im Bereich „{r.Area}“ an.", ThemeColors.Green);
         }
-        catch (Exception ex) { Report(rStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     private async Task RemoveRecipeAsync()
@@ -961,7 +737,7 @@ internal sealed class ImagesWindow : WindowBase
             restartImageMcp();
             await ReloadAsync();
         }
-        catch (Exception ex) { Report(rStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     /// <summary>Name, Titel und Zweck für ein kopiertes Rezept.</summary>
@@ -990,7 +766,7 @@ internal sealed class ImagesWindow : WindowBase
             usage.Multiline = true;
             usage.Height = usage.Font.Height * 3 + S(10);
             usage.Text = w;
-            overrides = new CheckBox { Text = "Eigene Anpassungen (Sampler-Werte, Stile, Standard-Stil) fest übernehmen", AutoSize = true, Checked = hasOverrides, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(8), 0, 0) };
+            overrides = new CheckBox { Text = "Eigene Anpassungen (Sampler-Werte, Stile, Standard-Stil, Prompt-Hinweis) fest übernehmen", AutoSize = true, Checked = hasOverrides, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(8), 0, 0) };
             var error = new Label { AutoSize = true, ForeColor = ThemeColors.Red, Margin = new Padding(0, S(6), 0, 0) };
             var ok = MakeButton("Kopieren", ThemeColors.AccentDark);
             var cancelButton = MakeButton("Abbrechen", ThemeColors.Surface);
@@ -1039,16 +815,16 @@ internal sealed class ImagesWindow : WindowBase
 
     private void ShowFile(CatalogFile d)
     {
-        dTitle.Text = d.Name;
-        dSubtitle.Text = $"models\\{d.Folder}\\{d.FileName.Replace('/', '\\')}" + (d.Size > 0 ? $"  ·  {Gb(d.Size)}" : "");
-        dChips.Controls.Clear();
-        dChips.Controls.Add(d.Exists ? Chip("vorhanden ✓", ThemeColors.Green) : Chip("fehlt", ThemeColors.Red));
-        if (d.Internal) dChips.Controls.Add(Chip("ComfyUI intern", ThemeColors.Dimmed, "Gehört zu ComfyUI selbst (z. B. Vorschau-Decoder) – nicht löschen"));
-        else if (!d.Used) dChips.Controls.Add(Chip("von keinem Rezept genutzt", ThemeColors.Yellow, "Kann gelöscht werden, wenn du es nicht selbst in ComfyUI brauchst"));
-        if (d.Recipes.Count > 0) dChips.Controls.Add(Chip($"{d.Recipes.Count} Rezept{(d.Recipes.Count == 1 ? "" : "e")}", ThemeColors.Text));
-        if (d.Characters.Count > 0) dChips.Controls.Add(Chip("Figur-LoRA", ThemeColors.Blue));
-        if (d.Extras.Count > 0) dChips.Controls.Add(Chip("Extra-LoRA", ThemeColors.Blue));
-        if (d.License != null) dChips.Controls.Add(Chip("Lizenz " + d.License, ThemeColors.Dimmed));
+        title.Text = d.Name;
+        subtitle.Text = $"models\\{d.Folder}\\{d.FileName.Replace('/', '\\')}" + (d.Size > 0 ? $"  ·  {Gb(d.Size)}" : "");
+        chips.Controls.Clear();
+        chips.Controls.Add(d.Exists ? Chip("vorhanden ✓", ThemeColors.Green) : Chip("fehlt", ThemeColors.Red));
+        if (d.Internal) chips.Controls.Add(Chip("ComfyUI intern", ThemeColors.Dimmed, "Gehört zu ComfyUI selbst (z. B. Vorschau-Decoder) – nicht löschen"));
+        else if (!d.Used) chips.Controls.Add(Chip("von keinem Rezept genutzt", ThemeColors.Yellow, "Kann gelöscht werden, wenn du es nicht selbst in ComfyUI brauchst"));
+        if (d.Recipes.Count > 0) chips.Controls.Add(Chip($"{d.Recipes.Count} Rezept{(d.Recipes.Count == 1 ? "" : "e")}", ThemeColors.Text));
+        if (d.Characters.Count > 0) chips.Controls.Add(Chip("Figur-LoRA", ThemeColors.Blue));
+        if (d.Extras.Count > 0) chips.Controls.Add(Chip("Extra-LoRA", ThemeColors.Blue));
+        if (d.License != null) chips.Controls.Add(Chip("Lizenz " + d.License, ThemeColors.Dimmed));
 
         dUsers.Items.Clear();
         foreach (string n in d.Recipes) if (data.Recipes.FirstOrDefault(r => r.Name == n) is CatalogRecipe r) dUsers.Items.Add(r);
@@ -1073,7 +849,7 @@ internal sealed class ImagesWindow : WindowBase
         dVerify.Enabled = running == null;
         dExplorer.Enabled = d.Exists;
         dDelete.Visible = d.Exists && !d.Internal;
-        Report(dStatus, !d.Exists && d.Url == null ? "Keine Download-Quelle bekannt – Datei von Hand nach " + Path.Combine(data.ModelsFolder, d.Folder) + " legen." : "", ThemeColors.Dimmed);
+        Report(status, !d.Exists && d.Url == null ? "Keine Download-Quelle bekannt – Datei von Hand nach " + Path.Combine(data.ModelsFolder, d.Folder) + " legen." : "", ThemeColors.Dimmed);
     }
 
     private void DrawUsers(object? sender, DrawItemEventArgs e)
@@ -1107,39 +883,39 @@ internal sealed class ImagesWindow : WindowBase
             restartImageMcp();
             await ReloadAsync();
         }
-        catch (Exception ex) { Report(dStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     // ---------------------------------------------------------------- Figur
 
     private void ShowCharacter(CatalogCharacter f)
     {
-        fTitle.Text = f.Label;
-        fSubtitle.Text = $"{f.Name}  ·  characters\\{Path.GetFileName(f.Folder)}\\character.json";
-        Report(fStatus, "", ThemeColors.Dimmed);
+        title.Text = Label(f.Label, f.Name);
+        subtitle.Text = $"{f.Name}  ·  characters\\{Path.GetFileName(f.Folder)}\\character.json";
+        Report(status, "", ThemeColors.Dimmed);
         JsonObject j;
         try { j = ImageCatalog.ReadCharacter(f); }
-        catch (Exception ex) { Report(fStatus, ex.Message, ThemeColors.Red); return; }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); return; }
         fLabel.Text = j["display_name"]?.ToString() ?? "";
         fAliases.Text = j["aliases"] is JsonArray a ? string.Join(", ", a.Select(x => x?.ToString())) : "";
         fAdult.Checked = j["adult"]?.GetValueKind() == System.Text.Json.JsonValueKind.True;
         fDescription.Text = j["description"]?.ToString() ?? "";
         fOutfits.Text = j["outfits"] is JsonObject o ? string.Join("\r\n", o.Select(x => $"{x.Key}: {x.Value}")) : "";
 
-        BuildLoras(fLoras, f.Loras, f.Label, loraFields, 0.9);
-        if (f.Loras.Count == 0) fLoras.Controls.Add(Dimmed("Keine LoRA – die Figur wird nur über die Beschreibung gemalt (begrenzte Ähnlichkeit)."));
+        BuildLoras(fLoras, f.Loras, Label(f.Label, f.Name), loraFields, "Keine LoRA – die Figur wird nur über die Beschreibung gemalt (begrenzte Ähnlichkeit).");
 
         fImage.Image?.Dispose();
         fImage.Image = null;
         fImage.Visible = f.Reference != null && File.Exists(f.Reference);
         if (fImage.Visible)
             try { using var s = File.OpenRead(f.Reference!); fImage.Image = Image.FromStream(s); } catch { fImage.Visible = false; }
+        fNoImage.Visible = !fImage.Visible;
     }
 
     private async Task SaveCharacterAsync()
     {
         if (current is not CharacterItem { F: var f }) return;
-        if (fLabel.Text.Trim().Length == 0) { Report(fStatus, "Bitte einen Anzeigenamen angeben.", ThemeColors.Red); return; }
+        if (fLabel.Text.Trim().Length == 0) { Report(status, "Bitte einen Anzeigenamen angeben.", ThemeColors.Red); return; }
         try
         {
             JsonObject j = ImageCatalog.ReadCharacter(f);
@@ -1160,33 +936,49 @@ internal sealed class ImagesWindow : WindowBase
             changed = false;
             restartImageMcp();
             await ReloadAsync(f.Name);
-            Report(fStatus, "Gespeichert (vorherige Fassung: character.json.bak) – der Bild-MCP ist neu gestartet.", ThemeColors.Green);
+            Report(status, "Gespeichert (vorherige Fassung: character.json.bak) – der Bild-MCP ist neu gestartet.", ThemeColors.Green);
         }
-        catch (Exception ex) { Report(fStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
-    /// <summary>Je LoRA: Datei (✓/✗), Stärke, Auslöser und Quelle mit Link „Seite öffnen“ bzw. „Auf Civitai suchen“.</summary>
-    private void BuildLoras(FlowLayoutPanel target, List<CatalogLora> loras, string searchName, List<(CatalogLora, NumberBox, TextBox, TextBox)> fields, double _)
+    /// <summary>
+    /// Je LoRA ein Block mit festen Plätzen: oben Familie, Datei (✓/✗) und Stärke, darunter Auslöser und Quelle mit Link
+    /// „Seite öffnen“ bzw. „Auf Civitai suchen“. Drei Blöcke passen ohne Bildlaufleiste in die Karte.
+    /// </summary>
+    private void BuildLoras(Panel target, List<CatalogLora> loras, string searchName, List<(CatalogLora, NumberBox, TextBox, TextBox)> fields, string empty)
     {
+        foreach (Control c in target.Controls.Cast<Control>().ToList()) c.Dispose();
         target.Controls.Clear();
         fields.Clear();
+        if (loras.Count == 0)
+        {
+            At(target, new Label { Text = empty, AutoSize = true, ForeColor = ThemeColors.Dimmed }, 0, 4);
+            return;
+        }
+        const int blockH = 76, w = GW - 28 - 20;
+        int y = 0;
         foreach (CatalogLora l in loras)
         {
-            var header = new Label
+            var b = At(target, new Panel(), 0, y, w, blockH - 8);
+            y += blockH;
+            var header = At(b, new Label
             {
-                Text = $"{l.Family}   {(l.Exists ? "✓" : "✗ fehlt:")} {l.FileName}", AutoSize = true, Margin = new Padding(0, S(8), 0, S(2)),
-                ForeColor = l.Exists ? ThemeColors.Text : ThemeColors.Red,
-            };
-            var st = Number(0, 3);
+                Text = $"{l.Family}   {(l.Exists ? "✓" : "✗ fehlt:")} {l.FileName}", AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
+                ForeColor = l.Exists ? ThemeColors.Text : ThemeColors.Red, Font = new Font(Font, FontStyle.Bold),
+            }, 0, 4, w - 170, 22);
+            tips.SetToolTip(header, header.Text);
+            Caption(b, "Stärke", w - 140, -3);
+            var st = At(b, Number(0, 3), w - 76, 0, 76, 0);
             st.DecimalPlaces = 2;
             st.Increment = 0.05m;
-            st.Width = S(70);
             st.Value = (decimal)Math.Clamp(l.Strength, 0, 3);
-            var tr = Input("Auslösewörter", S(500));
+            Caption(b, "Auslöser", 0, 32);
+            var tr = At(b, Input("Auslösewörter", 0), 70, 32, 380, 32);
             tr.Text = l.Trigger;
-            var qu = Input("Link zur Download-Seite, z. B. https://civitai.com/models/…", S(500));
+            Caption(b, "Quelle", 466, 32);
+            var qu = At(b, Input("Link zur Download-Seite, z. B. https://civitai.com/models/…", 0), 520, 32, w - 520 - 140, 32);
             qu.Text = l.Source;
-            var link = Link("");
+            var link = At(b, Link(""), w - 128, 39);
             void SetLink()
             {
                 string? url = CivitaiUrl(qu.Text);
@@ -1195,14 +987,9 @@ internal sealed class ImagesWindow : WindowBase
             }
             SetLink();
             link.LinkClicked += (_, _) => { if (link.Tag is string u) Open(u); };
-            link.Margin = new Padding(S(10), S(4), 0, 0);
             st.ValueChanged += (_, _) => MarkChanged();
             tr.TextChanged += (_, _) => MarkChanged();
             qu.TextChanged += (_, _) => { SetLink(); MarkChanged(); };
-            Label Desc(string t) => new() { Text = t, AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(0, S(4), S(8), 0) };
-            target.Controls.Add(header);
-            target.Controls.Add(TextLine(Desc("Stärke"), st, new Label { Text = "Auslöser", AutoSize = true, ForeColor = ThemeColors.Dimmed, Margin = new Padding(S(12), S(4), S(8), 0) }, tr));
-            target.Controls.Add(TextLine(Desc("Quelle "), qu, link));
             fields.Add((l, st, tr, qu));
         }
     }
@@ -1223,20 +1010,23 @@ internal sealed class ImagesWindow : WindowBase
 
     private void ShowExtra(CatalogExtra x)
     {
-        xTitle.Text = x.Label;
-        xSubtitle.Text = $"{x.Name}  ·  extras\\{Path.GetFileName(x.Folder)}\\extra.json  ·  im Chat: extras = {x.Name}";
-        Report(xStatus, "", ThemeColors.Dimmed);
+        title.Text = Label(x.Label, x.Name);
+        subtitle.Text = $"{x.Name}  ·  extras\\{Path.GetFileName(x.Folder)}\\extra.json";
+        xChat.Text = $"Parameter extras, z. B. „extras: {x.Name}“ – mehrere mit Komma.\n\n" +
+                     $"Bei Figuren auch als Outfit: „maid: extra:{x.Name}, white thighhighs“.\n\n" +
+                     "Die Auslösewörter setzt der Bild-MCP selbst. Die Beschreibung sieht die KI bei der Auswahl – je klarer sie ist, " +
+                     "desto eher nimmt die KI das Extra nur dann, wenn es passt.";
+        Report(status, "", ThemeColors.Dimmed);
         JsonObject j;
         try { j = ImageCatalog.ReadJson(x.FileName); }
-        catch (Exception ex) { Report(xStatus, ex.Message, ThemeColors.Red); return; }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); return; }
         xLabel.Text = j["display_name"]?.ToString() ?? "";
         xDescription.Text = j["description"]?.ToString() ?? "";
         xTags.Text = j["tags"]?.ToString() ?? "";
         xKind.Items.Clear();
         foreach (var (k, v) in data.ExtraKinds) xKind.Items.Add(new KindEntry(k, v));
         xKind.SelectedItem = xKind.Items.OfType<KindEntry>().FirstOrDefault(a => a.Key == x.Kind) ?? xKind.Items.OfType<KindEntry>().LastOrDefault();
-        BuildLoras(xLoras, x.Loras, x.Label, extraFields, 0.8);
-        if (x.Loras.Count == 0) xLoras.Controls.Add(Dimmed("Keine LoRA – es werden nur die Ersatz-Tags genommen."));
+        BuildLoras(xLoras, x.Loras, Label(x.Label, x.Name), extraFields, "Keine LoRA – es werden nur die Ersatz-Tags genommen.");
     }
 
     private sealed record KindEntry(string Key, string Label)
@@ -1259,9 +1049,9 @@ internal sealed class ImagesWindow : WindowBase
             changed = false;
             restartImageMcp();
             await ReloadAsync("x:" + x.Name);
-            Report(xStatus, "Gespeichert – der Bild-MCP ist neu gestartet.", ThemeColors.Green);
+            Report(status, "Gespeichert – der Bild-MCP ist neu gestartet.", ThemeColors.Green);
         }
-        catch (Exception ex) { Report(xStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     private async Task RemoveExtraAsync()
@@ -1285,7 +1075,7 @@ internal sealed class ImagesWindow : WindowBase
             restartImageMcp();
             await ReloadAsync();
         }
-        catch (Exception ex) { Report(xStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     // ---------------------------------------------------------------- Civitai
@@ -1328,7 +1118,7 @@ internal sealed class ImagesWindow : WindowBase
             restartImageMcp();
             await ReloadAsync();
         }
-        catch (Exception ex) { Report(fStatus, ex.Message, ThemeColors.Red); }
+        catch (Exception ex) { Report(status, ex.Message, ThemeColors.Red); }
     }
 
     // ================================================================== Knöpfe links
@@ -1413,7 +1203,7 @@ internal sealed class ImagesWindow : WindowBase
     private async Task SetupLoraAsync()
     {
         string bat = Path.Combine(Paths.Mcp, "Figur-einrichten.bat");
-        if (!File.Exists(bat)) { Report(fStatus, "Figur-einrichten.bat fehlt.", ThemeColors.Red); return; }
+        if (!File.Exists(bat)) { Report(status, "Figur-einrichten.bat fehlt.", ThemeColors.Red); return; }
         using var dialog = new OpenFileDialog
         {
             Title = "Charakter-LoRA auswählen", Filter = "LoRA (*.safetensors)|*.safetensors", Multiselect = true,
@@ -1463,7 +1253,7 @@ internal sealed class ImagesWindow : WindowBase
         {
             string actual = await ImageCatalog.Sha256Async(d.FullPath, p, ct);
             bool ok = string.Equals(actual, d.Sha256, StringComparison.OrdinalIgnoreCase);
-            BeginInvoke(() => Report(dStatus, ok ? "Prüfsumme stimmt – die Datei ist unbeschädigt."
+            BeginInvoke(() => Report(status, ok ? "Prüfsumme stimmt – die Datei ist unbeschädigt."
                                                   : $"Prüfsumme stimmt NICHT (ist {actual[..16]}…) – Datei beschädigt oder eine andere Version. Löschen und neu laden.",
                                      ok ? ThemeColors.Green : ThemeColors.Red));
         }, IsNew: false));

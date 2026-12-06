@@ -27,35 +27,7 @@ internal sealed partial class LlamaManagerWindow
     /// <summary>Formular des angezeigten Modells im Reiter „Einstellungen“ (llama.cpp, exllamav3 oder Strata/andere).</summary>
     private Control? activeForm;
 
-    /// <summary>Fläche mit dünnem Rahmen (rund oder eckig nach der Design-Einstellung).</summary>
-    private sealed class Card : Panel
-    {
-        public Card()
-        {
-            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using GraphicsPath p = Skin.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Skin.SurfaceRadius(this));
-            using var pen = new Pen(ThemeColors.Border);
-            e.Graphics.DrawPath(pen, p);
-        }
-    }
-
     // ================================================================== Helfer
-
-    /// <summary>Element an feste Stelle setzen (Pixel bei 96 dpi); Breite/Höhe 0 = unverändert.</summary>
-    private T At<T>(Control parent, T c, int x, int y, int w = 0, int h = 0) where T : Control
-    {
-        c.Margin = Padding.Empty;
-        c.Location = new Point(S(x), S(y));
-        if (w > 0 || h > 0) c.Size = new Size(w > 0 ? S(w) : c.Width, h > 0 ? S(h) : c.Height);
-        parent.Controls.Add(c);
-        return c;
-    }
 
     /// <summary>Beschriftung links vom Feld (senkrecht mittig zu einem 32 px hohen Feld in Zeile y).</summary>
     private Label Caption(Control parent, string text, int x, int y, string? tip = null)
@@ -89,21 +61,16 @@ internal sealed partial class LlamaManagerWindow
     }
 
     // ---------------- Zeichnen anhalten, solange umgebaut wird
-    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
-    private const int WM_SETREDRAW = 0x0B;
     private int frozen;
 
     private void Freeze()
     {
-        if (frozen++ == 0 && right.IsHandleCreated) SendMessage(right.Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+        if (frozen++ == 0) Redraw(right, false);
     }
 
     private void Thaw()
     {
-        if (--frozen > 0 || !right.IsHandleCreated) return;
-        SendMessage(right.Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
-        right.Invalidate(true);
-        right.Update();
+        if (--frozen == 0) Redraw(right, true);
     }
 
     // ================================================================== Aufbau der Detailseite

@@ -19,6 +19,9 @@ internal sealed class CatalogRecipe
     public string Name = "", Folder = "", Area = "", Title = "", Usage = "", PromptHint = "", Model = "", Family = "", Tier = "", Status = "";
     public bool Nsfw, DefaultRecipe, IsDefault, Disabled, InputImage, IsOwn;
     public string DefaultStyle = "", DefaultStyleRecipe = "";
+    /// <summary>Prompt-Hinweis aus recipe.json; PromptHint ist der gültige (eigener aus recipes.local.json, sonst dieser).</summary>
+    public string PromptHintRecipe = "";
+    public bool OwnPromptHint => PromptHint != PromptHintRecipe;
     public List<string> Styles = new(), OwnStyles = new(), Files = new(), MissingNodes = new();
     public List<CatalogSampler> Sampler = new();
 }
@@ -77,7 +80,7 @@ internal sealed class CatalogData
 }
 
 /// <summary>
-/// Daten für „Bilder &amp; Rezepte“: kommen vom Bild-MCP (comfy_mcp.py --catalog – dort stehen die Regeln, welche
+/// Daten für das Fenster „ComfyUI“ (Rezepte &amp; Modelle): kommen vom Bild-MCP (comfy_mcp.py --catalog – dort stehen die Regeln, welche
 /// Dateien ein Workflow braucht). Eigene Rezept-Anpassungen gehen nach ComfyUI-MCP\recipes.local.json (nicht im Repo),
 /// Figuren werden direkt in ihrer character.json geändert.
 /// </summary>
@@ -143,6 +146,7 @@ internal static class ImageCatalog
                     Styles = Json.Items(x, "styles").ToList(), Files = Json.Items(x, "files").ToList(), MissingNodes = Json.Items(x, "missing_nodes").ToList(),
                     OwnStyles = Json.Items(x, "own_styles").ToList(), DefaultStyle = Json.Text(x, "default_style") ?? "",
                     DefaultStyleRecipe = Json.Text(x, "default_style_recipe") ?? "", IsOwn = IsTrue(x, "own"),
+                    PromptHintRecipe = Json.Text(x, "prompt_hint_recipe") ?? Json.Text(x, "prompt_hint") ?? "",
                 };
                 if (Json.Field(x, "sampler") is JsonElement sa && sa.ValueKind == JsonValueKind.Array)
                     foreach (JsonElement s in sa.EnumerateArray())
@@ -216,7 +220,8 @@ internal static class ImageCatalog
     /// knoten: (workflow, id) → eigene Werte (leer = keine).
     /// </summary>
     public static void SaveOverride(string recipe, bool disabled, bool? isDefault, Dictionary<(string Workflow, string Id), Dictionary<string, object>> nodes,
-                                          List<(string Name, string Extra, double? Strength)>? styles = null, string? defaultStyle = null, bool defaultStyleLikeRecipe = true)
+                                          List<(string Name, string Extra, double? Strength)>? styles = null, string? defaultStyle = null, bool defaultStyleLikeRecipe = true,
+                                          string? promptHint = null)
     {
         JsonObject all = ReadLocal();
         var old = all[recipe] as JsonObject;
@@ -240,6 +245,8 @@ internal static class ImageCatalog
         else if (old?["styles"] is JsonNode previous) e["styles"] = previous.DeepClone();
         if (!defaultStyleLikeRecipe) e["default_style"] = defaultStyle ?? "";
         else if (styles == null && old?["default_style"] is JsonNode bs) e["default_style"] = bs.DeepClone();
+        // eigener Prompt-Hinweis (null = der aus recipe.json)
+        if (promptHint != null) e["prompt_hint"] = promptHint;
         var k = new JsonObject();
         foreach (var groupName in nodes.Where(x => x.Value.Count > 0).GroupBy(x => x.Key.Workflow))
         {
@@ -392,6 +399,7 @@ internal static class ImageCatalog
                 foreach (var (k, v) in st) styles[k] = v?.DeepClone();
                 sb["styles"] = styles;
             }
+            if (loc["prompt_hint"] is JsonNode ph && ph.ToString().Length > 0) sb["prompt_hint"] = ph.ToString();
             if (loc["default_style"] is JsonNode ss) { if (ss.ToString().Length > 0) sb["default_style"] = ss.ToString(); else sb.Remove("default_style"); }
             if (loc["nodes"] is JsonObject kn)
                 foreach (var (wfName, nodes) in kn)

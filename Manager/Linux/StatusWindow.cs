@@ -285,7 +285,7 @@ internal sealed class StatusView : Control
 
     private void Images()
     {
-        Section("Bilder (ComfyUI)");
+        Section("ComfyUI");
         RunningModel? cm = z.ComfyModel;
         if (z.ComfyMissing)
             TextLine("ComfyUI nicht installiert (optional)", null, Dimmed);

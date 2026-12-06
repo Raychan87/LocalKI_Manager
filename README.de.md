@@ -26,7 +26,7 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
 </tr>
 <tr>
 <td><b>Local KI Chat</b> – eigener Chat für alle Modelle von llama-swap: Markdown, Tabellen, Code und Mermaid-Diagramme, oben live Token/s und Prompt-Fortschritt, rechts oben die Modellliste.</td>
-<td><b>Manager</b> – Statusfenster im Tray: geladene Modelle, RAM/VRAM/GPU, Bildfortschritt mit Rezept und Seed, Token/s der letzten Anfrage, Versionen, Modell vorladen/entladen; Knöpfe für Chat, Modelle und Bilder.</td>
+<td><b>Manager</b> – Statusfenster im Tray: geladene Modelle, RAM/VRAM/GPU, Bildfortschritt mit Rezept und Seed, Token/s der letzten Anfrage, Versionen, Modell vorladen/entladen; Knöpfe für Chat, Modelle und ComfyUI.</td>
 </tr>
 </table>
 
@@ -82,7 +82,7 @@ Ausführlich: **[docs/install.de.md](docs/install.de.md)**.
 
 ## Verwalten
 
-Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-Symbol).
+Knöpfe **Modelle** und **ComfyUI** im Statusfenster (oder Rechtsklick aufs Tray-Symbol).
 
 ### Modelle
 
@@ -104,16 +104,18 @@ Je Engine ein Reiter: **llama.cpp**, **Strata**, **exllamav3**. Ist eine Engine 
 - Entfernen, auch Strata-Einträge. Neue Strata-Presets: **„+ Strata-Launcher …“** im Reiter Strata oder Tray → *Strata-Modelle …*.
 - **exllamav3** (EXL3-Modelle, nur NVIDIA): auf Hugging Face suchen – je bpw (Bits je Gewicht) eine Variante, mit „passt es?“; bei MoE-Modellen in zwei Spalten: nur VRAM und **RAM + VRAM** (VRAM + RAM in GB), dazu die Auswahl „Läuft auf“ für den Download – oder einen EXL3-Ordner übernehmen (*+ EXL3-Ordner …*). Einstellbar: **Betriebsart** per Umschalter (**Nur VRAM** oder bei MoE-Modellen **RAM + VRAM**), **MoE im RAM** als „Experten je Schicht“ (die selten genutzten Experten jeder Schicht, meist schneller) oder „Ganze Schichten“, Kontext, KV-Cache (FP16, 8, 6 oder 4 Bit), Bildverständnis, Entladen nach. Eine n-gram-Tabelle (z. B. Qwen4 „ng8“) liest exllamav3 von der Platte; sie zählt nicht zum Speicherbedarf. Läuft über [TabbyAPI](https://github.com/theroyallab/tabbyAPI) mit eigener Python-Umgebung (eingerichtet per uv); das Statusfenster bietet ein Update an, sobald TabbyAPI eine neue exllamav3-Version vorgibt.
 
-### Bilder & Rezepte (ComfyUI)
+### ComfyUI (Rezepte & Modelle)
 
-<img src="docs/images/bilder_rezepte.png" alt="Fenster Bilder und Rezepte" width="800">
+<img src="docs/images/bilder_rezepte.png" alt="Fenster ComfyUI" width="800">
+
+Festes Fenster wie „Modelle“: Jede Karte hat ihren Platz, beim Wechsel springt und flackert nichts.
 
 | Reiter | Inhalt |
 |---|---|
-| **Rezepte** | Modelldateien laden, ein/aus, Standard, Sampler-Werte, Stile, Prompt-Hinweis; Rezept kopieren |
+| **Rezepte** | Reiter *Modelldateien*, *Einstellungen* (ein/aus, Standard, Sampler-Werte) und *Prompt-Hinweis* (bearbeitbar, eigene Fassung in `recipes.local.json`); Karte **Grafikspeicher**: ob das Rezept ganz in den VRAM passt (grün), knapp wird (gelb) oder in den RAM auslagert (rot) – geschätzt aus den Dateigrößen je Schritt, auch rechts in der Liste; Stile; Rezept kopieren |
 | **Modelle** | alle Dateien mit Größe, Nutzung und Quelle; laden, prüfen, löschen, per Adresse hinzufügen |
-| **Figuren** | Charakter-LoRAs: Auslösewörter, Stärke, Outfits, Link zur Quelle |
-| **Extras** | Stil-, Kleidungs-, Pose-, Gebäude-LoRAs … im Chat über `extras` |
+| **Figuren** | Charakter-LoRAs: Auslösewörter, Stärke, Outfits, Link zur Quelle; nach Namen sortiert |
+| **Extras** | Stil-, Kleidungs-, Pose-, Gebäude-LoRAs … im Chat über `extras`; je Art nach Namen sortiert |
 
 **LoRAs von Civitai** holst du in den Reitern Figuren und Extras mit *+ Von Civitai …*; gezeigt wird nur, was zu deinen Modellen passt. Eine LoRA wirkt nur mit Rezepten ihrer Modell-Familie. Eigene Anpassungen bleiben privat (`ComfyUI-MCP\recipes.local.json`, `characters\`, `extras\`).
 
@@ -134,7 +136,7 @@ Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `co
 
 Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
 
-Ohne ComfyUI ist alles ausgegraut, was es braucht, mit einem Hinweis, wo man es installiert: im Manager der Knopf **Bilder** und die Menüeinträge *Bilder - Rezepte …*, *ComfyUI (Browser)* und *Bild-MCP neu starten*; im Chat der Reiter **🎨 Bilder**, der Schalter **🖼 Bilder**, **ComfyUI Bilder** im Dateibereich, das Bilder-Häkchen der Agenten und **In Bilder übernehmen**. Der Chat graut diese Teile auch aus, solange er keine Verbindung zum Local KI Manager hat.
+Ohne ComfyUI ist alles ausgegraut, was es braucht, mit einem Hinweis, wo man es installiert: im Manager der Knopf **ComfyUI** und die Menüeinträge *ComfyUI - Rezepte …*, *ComfyUI (Browser)* und *Bild-MCP neu starten*; im Chat der Reiter **🎨 Bilder**, der Schalter **🖼 Bilder**, **ComfyUI Bilder** im Dateibereich, das Bilder-Häkchen der Agenten und **In Bilder übernehmen**. Der Chat graut diese Teile auch aus, solange er keine Verbindung zum Local KI Manager hat.
 
 Das **✕** am Ende einer Zeile unter **Versionen** deinstalliert ein Werkzeug (außer llama-swap), nach einer Rückfrage, die auflistet, was gelöscht wird. Zwei Häkchen entscheiden, ob auch seine Modelle und seine Einträge in `config.yaml` wegkommen; beide sind zunächst aus. Bei ComfyUI bleiben `custom_nodes`, `output` und `user` immer erhalten, die Modelle ohne Häkchen ebenfalls. Eine spätere Neuinstallation übernimmt sie. **„alt löschen“** entfernt die alten Versionen, die ein Update hinterlassen hat (`…_alt`).
 
@@ -233,7 +235,7 @@ Danach im Chat (Agent-Modus) einfach beschreiben, was für ein Bild entstehen so
 | Einstellungen | `ComfyUI-MCP\settings.json`; rechner-eigene Abweichungen in `settings.local.json` (wird nicht eingecheckt) |
 | Rezepte | ein Ordner pro Rezept in `ComfyUI-MCP\recipes\` (`recipe.json` + ComfyUI-Workflow im API-Format) |
 | Bereiche (= MCP-Werkzeuge) | `ComfyUI-MCP\areas.json`, private Ergänzungen in `areas.local.json` |
-| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\setup-character.bat` ziehen (oder *Bilder & Rezepte → Figuren → + LoRA-Datei …*); Vorlage: `ComfyUI-MCP\characters\_example\character.json` |
+| Figuren (Charakter-LoRAs) | LoRA auf `ComfyUI-MCP\setup-character.bat` ziehen (oder *ComfyUI → Figuren → + LoRA-Datei …*); Vorlage: `ComfyUI-MCP\characters\_example\character.json` |
 
 ## Hinweise
 

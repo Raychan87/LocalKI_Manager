@@ -18,5 +18,5 @@
   ],
   "title": "Zwei Bilder kombinieren",
   "usage": "zwei Bilder per Anweisung kombinieren (image = Bild 1, image2 = Bild 2), z. B. 'Put the character from image 1 into the background of image 2.'",
-  "prompt_hint": "Englische Anweisung in ganzen Saetzen, z. B. 'Change the background to a starry night sky, keep the character and line art unchanged.'"
+  "prompt_hint": "Aufbau: eine englische Anweisung mit 'image 1' und 'image 2': was aus welchem Bild kommt und wie es zusammengesetzt wird (Position, Groesse, Licht angleichen).\nBeispiel: Put the character from image 1 into the background of image 2, standing on the left, matching the warm lighting.\nNegativ: wirkt beim Bearbeiten nicht.\nVermeiden: unklare Bezuege ('the girl' bei zwei Maedchen); mehr als zwei Bilder."
 }

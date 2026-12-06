@@ -27,7 +27,7 @@ internal sealed class StatusWindow : Form
     // Kopfzeile: Chat starten und Modelle verwalten (rechts neben dem Titel)
     private readonly Button chat = new() { Text = "Chat" };
     private readonly Button models2 = new() { Text = "Modelle" };
-    private readonly Button images = new() { Text = "Bilder" };
+    private readonly Button images = new() { Text = "ComfyUI" };
     private readonly Button translate = new() { Text = "Translate" };
 
     /// <summary>Klick auf "Chat".</summary>
@@ -36,7 +36,7 @@ internal sealed class StatusWindow : Form
     /// <summary>Klick auf "Modelle" (Modelle verwalten: llama.cpp, Strata, exllamav3).</summary>
     public event Action? ModelsClicked;
 
-    /// <summary>Klick auf "Bilder" (Bilder &amp; Rezepte verwalten).</summary>
+    /// <summary>Klick auf "ComfyUI" (Rezepte, Modelle, Figuren und Extras verwalten).</summary>
     public event Action? ImagesClicked;
 
     /// <summary>Klick auf "Translate" (Local KI Translate starten bzw. nach vorn holen).</summary>
@@ -118,7 +118,7 @@ internal sealed class StatusWindow : Form
         load.SetBounds(w - margin - 2 * bb - gap, S(8), bb, h);
         selection.SetBounds(margin, S(8), Math.Max(S(80), load.Left - gap - margin), h);
 
-        // "Chat", "Modelle", "Bilder" und "Translate" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
+        // "Chat", "Modelle", "ComfyUI" und "Translate" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
         // senkrecht mittig zum Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)
         chat.Font = models2.Font = images.Font = translate.Font = fText;
         Size title = TextRenderer.MeasureText("Local KI Manager", fHeader);
@@ -315,7 +315,7 @@ internal sealed class StatusWindow : Form
 
     private void Images()
     {
-        Section("Bilder (ComfyUI)");
+        Section("ComfyUI");
         RunningModel? cm = z.ComfyModel;
         if (z.ComfyMissing)
             TextLine("ComfyUI nicht installiert (optional)", null, ThemeColors.Dimmed);
@@ -505,7 +505,7 @@ internal sealed class StatusWindow : Form
         base.OnMouseMove(e);
         var hit = updateFields.Where(f => f.Field.Contains(e.Location)).Select(f => ((Tool, ToolAction)?)(f.W, f.A)).FirstOrDefault();
         Cursor = hit != null ? Cursors.Hand : Cursors.Default;
-        // Gesperrte Knöpfe bekommen keine Mausereignisse – die Bewegung kommt hier an: Tooltip für „Bilder“ ohne ComfyUI
+        // Gesperrte Knöpfe bekommen keine Mausereignisse – die Bewegung kommt hier an: Tooltip für „ComfyUI“, wenn es nicht installiert ist
         bool onImages = !images.Enabled && images.Bounds.Contains(e.Location);
         if (onImages != overImages)
         {

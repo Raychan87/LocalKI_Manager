@@ -12,7 +12,7 @@
   "title": "Anime-Bild mit Anima",
   "usage": "Anime/Illustration allgemein, versteht ganze Saetze gut, schnell.",
   "not_for": "sehr bekannte oder neue Nischen-Charaktere (dann illustrious).",
-  "prompt_hint": "Anzahl-Tag (1girl, 1boy, 2girls ...), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (long hair, purple eyes, outdoors), dann 2-4 ausfuehrliche Saetze zu Motiv, Pose, Hintergrund, Licht. Qualitaets-Tags NICHT selbst schreiben. Kurze Prompts ergeben schlechte Bilder. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
+  "prompt_hint": "Aufbau: Anzahl-Tag (1girl, 1boy, 2girls ...; eine Person zusaetzlich solo), dann lowercase Danbooru-Tags mit Leerzeichen statt Unterstrichen (Haare, Augen, Kleidung, Pose, Ort), dann 2-4 ausfuehrliche englische Saetze zu Handlung, Hintergrund, Licht und Stimmung. Mehrere Personen einzeln beschreiben und anordnen (on the left / on the right).\nBeispiel: 1girl, solo, long silver hair, green eyes, school uniform, cherry blossoms, riverside, outdoors. A cheerful girl walks along a riverside path lined with blooming cherry trees, petals drifting in warm afternoon light. She looks back over her shoulder with a soft smile.\nNegativ: nur fuer konkrete Stoerungen (z. B. text, watermark, extra fingers); ein Standard-Negativ setzt das Rezept.\nVermeiden: Qualitaets-Tags (masterpiece, best quality, score_9 ...) NICHT schreiben - setzt das Rezept selbst. Kurze Prompts aus 3-4 Tags ergeben flache Bilder. Bildgroesse/Format nicht in den Prompt.",
   "styles": {
     "modern": {
       "tags": "anime coloring, clean lineart, cel shading, vibrant colors"

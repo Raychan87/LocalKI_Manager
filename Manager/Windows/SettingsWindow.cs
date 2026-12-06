@@ -1,7 +1,7 @@
 namespace Local_KI_Manager;
 
 /// <summary>
-/// Einstellungen des Managers in einem Fenster mit Reitern (Knopfleiste wie im Fenster „Bilder &amp; Rezepte“):
+/// Einstellungen des Managers in einem Fenster mit Reitern (Knopfleiste wie im Fenster „ComfyUI“):
 ///   Allgemein        – Aussehen (Design, Form, Akzentfarbe; gemeinsam für alle LokalKI-Programme), mit Windows starten,
 ///                      Verknüpfung auf dem Desktop
 ///   Zugangsschlüssel – Civitai (CIVITAI_TOKEN) und Hugging Face (HF_TOKEN) setzen, LLAMA_SWAP_KEY anzeigen/kopieren

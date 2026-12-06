@@ -12,5 +12,5 @@
   ],
   "title": "GUI-Entwurf mit ERNIE",
   "usage": "App-/Programm-/Web-Oberflaechen mit viel korrektem Text. Alternative zu moss-gui (anderer Stil, schneller).",
-  "prompt_hint": "Normale englische Saetze, keine Tags: Art der App (Desktop, Web, Mobil), Layout von oben nach unten (Titelleiste, Seitenleiste, Inhalt, Buttons), Farben/Theme (z. B. dark mode, purple accent), sichtbare Texte in Anfuehrungszeichen (button labeled \"Save\"). Desktop format 16:9, Handy 9:16."
+  "prompt_hint": "Aufbau: normale englische Saetze, keine Tags: Art der App (desktop app, web page, mobile app), Layout von oben nach unten (title bar, sidebar, content, buttons), Farben/Theme (dark mode, purple accent), jeder sichtbare Text in Anfuehrungszeichen (a button labeled \"Save\"). Desktop format 16:9, Handy 9:16.\nBeispiel: A dark mode desktop music player. A left sidebar lists \"Library\", \"Playlists\" and \"Radio\". The main area shows the album \"Night Drive\" with a large cover and a track list. A bottom bar has play controls and a purple progress bar.\nNegativ: wirkt hier nicht (CFG 1) - Unerwuenschtes stattdessen positiv umschreiben (statt 'no people' -> 'empty street').\nVermeiden: lange Texte (mehr als ca. 10 Beschriftungen werden fehlerhaft); Logos echter Firmen."
 }

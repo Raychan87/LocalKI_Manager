@@ -14,5 +14,5 @@
   ],
   "title": "Programm-Icon mit Anime-Maskottchen",
   "usage": "Icon mit Anime-Figur/Maskottchen, freigestellt, als ICO (16-256 px) + PNG",
-  "prompt_hint": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, waving, thumbs up), KEIN Hintergrund beschreiben. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben."
+  "prompt_hint": "Aufbau: Anzahl-Tag + solo, Figur-Tags (Haare, Augen, Kleidung), Ausdruck/Pose (smile, waving, thumbs up), dann 1 kurzer Satz. Einfache, klare Formen - das Icon wird bis 16 px verkleinert.\nBeispiel: 1girl, solo, chibi, short blue hair, cat ears, hoodie, waving, smile. A cute mascot girl waves happily.\nNegativ: nur fuer konkrete Stoerungen (z. B. text, watermark, extra fingers); ein Standard-Negativ setzt das Rezept.\nVermeiden: Hintergrund beschreiben (wird freigestellt); viele kleine Details; Qualitaets-Tags (masterpiece, best quality, score_9 ...) NICHT schreiben - setzt das Rezept selbst."
 }

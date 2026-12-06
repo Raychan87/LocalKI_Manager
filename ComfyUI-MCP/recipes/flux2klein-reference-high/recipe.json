@@ -19,5 +19,5 @@
   ],
   "title": "Bild einer Figur nach Referenzbild in 2K-8K",
   "usage": "neue Szene mit einer Figur aus einem Referenzbild (image = Pfad, oder character mit reference.png); danach Anima-Nachschliff auf 2K-8K.",
-  "prompt_hint": "Englische Saetze: was die Figur aus dem Referenzbild tun soll und wo, z. B. 'The girl from the reference image sitting in a cozy cafe, drinking tea, anime style.'"
+  "prompt_hint": "Aufbau: englische Saetze: was die Figur aus dem Referenzbild tut, wo, Licht und Stil. Aussehen der Figur NICHT neu beschreiben - es kommt aus dem Bild; nur Aenderungen nennen (other clothes ...).\nBeispiel: The girl from the reference image sitting in a cozy cafe, drinking tea by the window, rainy evening, anime style.\nNegativ: wirkt hier nicht.\nVermeiden: widerspruechliche Merkmale zum Referenzbild (andere Haarfarbe), ausser gewollt."
 }

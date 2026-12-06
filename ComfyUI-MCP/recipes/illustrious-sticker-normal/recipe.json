@@ -13,7 +13,7 @@
   ],
   "title": "Sticker bekannter Charaktere",
   "usage": "freigestellter Sticker bekannter Anime-/Game-Charaktere, komplett transparent ohne weissen Rand (PNG oder WebP 512 px)",
-  "prompt_hint": "Wie anima/illustrious: Anzahl-Tag, Figur-Tags, Gesichtsausdruck/Pose (smile, laughing, waving, thumbs up). KEINEN Hintergrund und KEINEN Bildausschnitt in den Prompt schreiben: Ausschnitt ueber den Parameter crop (z. B. Emoji/bis zur Schulter = shoulders). 'Emoji' meint meist einen normalen Sticker (512 px, immer dabei); output emoji (100x100) nur fuer ein ausdrueckliches Telegram-Emoji-Set. Kommen Personen vor, die Personenzahl immer angeben: eine Person = 1girl bzw. 1boy + solo; mehrere = 2girls, 1girl, 1boy, 3girls usw. und jede Person einzeln beschreiben.",
+  "prompt_hint": "Aufbau: Danbooru-Tags: Anzahl (1girl, solo), bekannte Figur mit Serie (frieren, sousou no frieren), Ausdruck und Pose (smile, crying, thumbs up, peace sign). Ein klares Gefuehl je Sticker.\nBeispiel: 1girl, solo, hatsune miku, vocaloid, twintails, smile, peace sign, upper body\nNegativ: Tags, die nicht im Bild sein sollen (z. B. hat, glasses, multiple views); ein Standard-Negativ setzt das Rezept.\nVermeiden: Hintergrund und Bildausschnitt im Prompt - Ausschnitt ueber crop, Rand ueber border. Qualitaets-Tags (masterpiece, best quality, score_9 ...) NICHT schreiben - setzt das Rezept selbst.",
   "styles": {
     "modern": {
       "tags": "anime coloring, clean lineart, cel shading, vibrant colors"

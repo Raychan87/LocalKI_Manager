@@ -206,7 +206,8 @@ RECIPES_LOCAL = os.path.join(HERE, "recipes.local.json")
 
 def load_recipes_local():
     """Eigene Anpassungen aus dem Local KI Manager (nicht im Repo):
-    {"<rezept>": {"disabled": true, "default": false, "nodes": {"workflow.json": {"19": {"steps": 30, "cfg": 4.0}}}}}"""
+    {"<rezept>": {"disabled": true, "default": false, "prompt_hint": "...",
+                  "nodes": {"workflow.json": {"19": {"steps": 30, "cfg": 4.0}}}}}"""
     return _load_json(RECIPES_LOCAL, {}) or {}
 
 
@@ -236,6 +237,8 @@ def load_recipes():
                 rec["default_style"] = override["default_style"]
             else:
                 rec.pop("default_style", None)
+        if override.get("prompt_hint"):   # eigener Prompt-Hinweis aus dem Manager statt dem aus recipe.json
+            rec["prompt_hint"] = override["prompt_hint"]
         if "default" in override:
             rec["default"] = bool(override["default"])
         if override.get("disabled"):   # ausgeschaltet = wie "geplant": nicht anbieten, nicht auswaehlen
@@ -1140,7 +1143,8 @@ def catalog():
                 needed.append(folder + "/" + fname)
         recipes.append({
             "name": r["name"], "folder": r["_folder"], "area": r.get("area"), "title": r.get("title", ""),
-            "usage": r.get("usage", ""), "prompt_hint": r.get("prompt_hint", ""), "model": r.get("model"),
+            "usage": r.get("usage", ""), "prompt_hint": r.get("prompt_hint", ""),
+            "prompt_hint_recipe": raw.get("prompt_hint", ""), "model": r.get("model"),
             "family": family(r), "tier": r.get("tier"), "status": raw.get("status", ""), "nsfw": bool(r.get("nsfw")),
             "default_recipe": bool(raw.get("default")), "default": bool(r.get("default")), "disabled": bool(r.get("_disabled")),
             "input_image": bool(r.get("input_image")), "styles": sorted((r.get("styles") or {}).keys()),
@@ -2194,7 +2198,7 @@ def animation_tool(key, b, recipes, tools):
                 props[k] = sp[k]
         lines.append(f"Startbild: Mit image wird dieses Bild animiert. Ohne image erzeugt zuerst das Sticker-Rezept "
                      f"image_recipe (Standard {default}) das Startbild aus prompt, character, style, crop usw. - "
-                     f"Prompt-Regeln dafuer: {starts[0].get('prompt_hint', '')}")
+                     "Prompt-Regeln dafuer:\n  " + starts[0].get('prompt_hint', '').strip().replace("\n", "\n  "))
         styles = sorted((starts[0].get("styles") or {}).keys())
         if styles and "style" in props:
             lines.append("Stile (Parameter style): " + ", ".join(styles))   # Wortlaut liest der Chat aus
@@ -2263,7 +2267,8 @@ def build_tools():
         if hints:
             lines.append("Prompt-Regeln (Prompt immer Englisch):")
             for text, mods in hints.items():
-                lines.append(f"- {'/'.join(sorted(set(mods)))}: {text}")
+                # mehrzeilige Hinweise (Aufbau/Beispiel/Negativ/Vermeiden) eingerueckt unter dem Modell
+                lines.append(f"- {'/'.join(sorted(set(mods)))}:\n  " + text.strip().replace("\n", "\n  "))
         figs = [f for f in load_characters().values() if key != "nsfw" or f.get("adult")]
         if figs:
             props["character"] = {"type": "string", "description": "Figur (Charakter-LoRA) aus dem Figuren-Ordner, "

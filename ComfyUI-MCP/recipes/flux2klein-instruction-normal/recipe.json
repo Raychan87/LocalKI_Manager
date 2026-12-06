@@ -17,5 +17,5 @@
   ],
   "title": "Bild per Anweisung aendern (ca. 2 MP)",
   "usage": "Inhalt eines Fotos oder einer Zeichnung per Anweisung aendern (Pose, Hintergrund, Objekte, Farben); Ergebnis ca. 2 MP.",
-  "prompt_hint": "Englische Anweisung in ganzen Saetzen, z. B. 'Change the background to a starry night sky, keep the character and line art unchanged.'"
+  "prompt_hint": "Aufbau: eine englische Anweisung in ganzen Saetzen: WAS aendern (konkret, mit Ort im Bild) und WAS gleich bleiben soll (keep the character, pose and line art unchanged). Eine Aenderung pro Auftrag gelingt am besten.\nBeispiel: Change the background to a starry night sky, keep the character, pose and line art unchanged.\nNegativ: wirkt beim Bearbeiten nicht - Unerwuenschtes in der Anweisung ausschliessen ('do not change the face').\nVermeiden: Tag-Listen; vage Wuensche ('make it better'); viele Aenderungen auf einmal."
 }

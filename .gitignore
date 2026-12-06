@@ -16,6 +16,8 @@
 !/README.md
 !/README.de.md
 !/LICENSE
+!/build-all.bat
+!/build-all.sh
 
 # ---- Doku: öffentlich nur Bildschirmfotos (docs\images), Installationsanleitung (EN/DE) und Lizenzhinweise;
 #      alle übrigen .md (Handbuch, Stand, ToDos, Archiv) bleiben privat

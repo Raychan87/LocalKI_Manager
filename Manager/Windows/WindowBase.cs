@@ -1,9 +1,29 @@
 using System.Diagnostics;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 
 namespace Local_KI_Manager;
 
+/// <summary>Fläche mit dünnem Rahmen (rund oder eckig nach der Design-Einstellung) – Karte im festen Raster der Fenster.</summary>
+internal sealed class Card : Panel
+{
+    public Card()
+    {
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using GraphicsPath p = Skin.RoundedRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), Skin.SurfaceRadius(this));
+        using var pen = new Pen(ThemeColors.Border);
+        e.Graphics.DrawPath(pen, p);
+    }
+}
+
 /// <summary>
-/// Gemeinsame Bausteine der großen Verwaltungsfenster (llama.cpp-Modelle, Bilder &amp; Rezepte, Einstellungen): Farbschema (hell/dunkel),
+/// Gemeinsame Bausteine der großen Verwaltungsfenster (Modelle, ComfyUI, Einstellungen): Farbschema (hell/dunkel),
 /// DPI-Skalierung und einheitliche Knöpfe, Auswahlfelder, Abschnitte und Chips.
 /// </summary>
 internal abstract class WindowBase : Form
@@ -41,6 +61,29 @@ internal abstract class WindowBase : Form
 
     /// <summary>Pixel bei 96 dpi → Pixel auf diesem Bildschirm.</summary>
     protected int S(int px) => (int)Math.Round(px * DeviceDpi / 96f);
+
+    /// <summary>Element an feste Stelle setzen (Pixel bei 96 dpi); Breite/Höhe 0 = unverändert.</summary>
+    protected T At<T>(Control parent, T c, int x, int y, int w = 0, int h = 0) where T : Control
+    {
+        c.Margin = Padding.Empty;
+        c.Location = new Point(S(x), S(y));
+        if (w > 0 || h > 0) c.Size = new Size(w > 0 ? S(w) : c.Width, h > 0 ? S(h) : c.Height);
+        parent.Controls.Add(c);
+        return c;
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+    private const int WM_SETREDRAW = 0x0B;
+
+    /// <summary>Zeichnen eines Bereichs anhalten (off) bzw. wieder einschalten und alles auf einmal neu zeichnen – kein Flackern beim Umbau.</summary>
+    protected static void Redraw(Control c, bool on)
+    {
+        if (!c.IsHandleCreated) return;
+        SendMessage(c.Handle, WM_SETREDRAW, on ? (IntPtr)1 : IntPtr.Zero, IntPtr.Zero);
+        if (!on) return;
+        c.Invalidate(true);
+        c.Update();
+    }
 
     protected FlowLayoutPanel Column() => new()
     {

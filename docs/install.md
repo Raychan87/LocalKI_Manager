@@ -54,7 +54,7 @@ Install or update later: status window → **Versionen** (versions) → „fehlt
 | Where | What |
 |---|---|
 | `Data\Models\` | GGUF files for llama.cpp – easiest via **tray → „Modelle …“** (models), tab llama.cpp (searches and downloads from Hugging Face or takes an existing file, adds the model and shows the VRAM requirement); by hand: place the file and add it to `config.yaml` (`-m ${modelle}/…`) |
-| `Tools\ComfyUI\ComfyUI\models\…` | image models – easiest via **tray → „Bilder - Rezepte …“** (images & recipes; „Alle fehlenden laden“ (load all missing) or per recipe; the Manager downloads the files into the right folder and verifies them via SHA256). The image MCP hides recipes without their models; in the chat, `list_recipes` shows what is missing. Sources: `ComfyUI-MCP\models.json` (mind the model licenses). For downloads that require a login: set `HF_TOKEN` or `CIVITAI_TOKEN` |
+| `Tools\ComfyUI\ComfyUI\models\…` | image models – easiest via **tray → „ComfyUI - Rezepte …“** (ComfyUI – recipes; „Alle fehlenden laden“ (load all missing) or per recipe; the Manager downloads the files into the right folder and verifies them via SHA256). The image MCP hides recipes without their models; in the chat, `list_recipes` shows what is missing. Sources: `ComfyUI-MCP\models.json` (mind the model licenses). For downloads that require a login: set `HF_TOKEN` or `CIVITAI_TOKEN` |
 | `Data\Models\exl3\` | EXL3 models for exllamav3, one folder per model (`config.json` + `.safetensors`) – easiest via **tray → „Modelle …“**, tab exllamav3 (searches Hugging Face, one variant per bpw, or takes an existing folder) |
 | `Data\Strata\` | Strata models (only with Strata) |
 

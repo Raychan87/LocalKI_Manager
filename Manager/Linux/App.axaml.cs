@@ -94,7 +94,7 @@ internal partial class App : Application, IManagerHost
 
     /// <summary>
     /// Alle Befehle des Menüs (Tray, Rechtsklick und Menüknopf im Statusfenster), wie unter Windows. Enabled = nur
-    /// manchmal wählbar (KI-Dienste starten/stoppen). Die Fenster „llama.cpp-Modelle“ und „Bilder &amp; Rezepte“ gibt es
+    /// manchmal wählbar (KI-Dienste starten/stoppen). Die Fenster „llama.cpp-Modelle“ und „ComfyUI“ gibt es
     /// unter Linux noch nicht (Stufe 2 und 3, siehe docs/todo/linux.md).
     /// </summary>
     private List<(string? Text, Action? Action, Func<bool>? Enabled)> Commands()

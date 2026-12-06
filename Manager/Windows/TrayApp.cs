@@ -46,7 +46,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("Modelle …", (_, _) => ManageLlamaModels()));
         menu.Items.Add(Item("Strata-Modelle …", async (_, _) => await controller.ManageStrataAsync()));
-        ToolStripMenuItem imagesItem = Item("Bilder - Rezepte …", async (_, _) => await ManageImagesAsync());
+        ToolStripMenuItem imagesItem = Item("ComfyUI - Rezepte …", async (_, _) => await ManageImagesAsync());
         menu.Items.Add(imagesItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Item("llama-swap-Oberfläche (Browser)", (_, _) => Open(controller.WithKey("/ui/"))));
@@ -148,7 +148,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     private ImagesWindow? imagesWindow;
 
     /// <summary>
-    /// Bilder &amp; Rezepte (ComfyUI): Rezepte ein-/ausschalten und einstellen, Modelldateien laden/prüfen/löschen, Figuren (LoRAs).
+    /// ComfyUI – Rezepte &amp; Modelle: Rezepte ein-/ausschalten und einstellen, Modelldateien laden/prüfen/löschen, Figuren (LoRAs).
     /// Das Fenster startet den Bild-MCP nach Änderungen selbst neu und blockiert das Tray-Menü nicht.
     /// </summary>
     private async Task ManageImagesAsync()
