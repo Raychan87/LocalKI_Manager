@@ -157,24 +157,35 @@ internal static class ModelTest
             progress.Report("beende den Testserver …");
             if (Current != null) Current = Current with { Status = "stopping" };
             try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
-            if (req.CmdStop != null) await StopAsync(req.CmdStop);
+            if (req.CmdStop != null) await StopAsync(req.CmdStop, Log);
             try { await proc.WaitForExitAsync(new CancellationTokenSource(10000).Token); } catch { }
             Current = null;
         }
     }
 
-    /// <summary>cmdStop (z. B. „strata launch --stop“) ausführen, höchstens 60 Sekunden.</summary>
-    private static async Task StopAsync(string cmdStop)
+    /// <summary>
+    /// cmdStop (z. B. „strata launch --stop“) über die Shell ausführen, höchstens 60 Sekunden. Über die Shell, weil „strata“ unter
+    /// Windows eine .cmd-Datei ist – ohne Shell startet sie nicht, und der Strata-Server bliebe geladen. Ausgabe ins Testprotokoll.
+    /// </summary>
+    private static async Task StopAsync(string cmdStop, Action<string?> log)
     {
         try
         {
-            List<string> w = LlamaSettings.Words(cmdStop);
-            var psi = new ProcessStartInfo(w[0]) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Paths.Root };
-            foreach (string a in w.Skip(1)) psi.ArgumentList.Add(a.Trim('"'));
-            using Process? p = Process.Start(psi);
-            if (p != null) await p.WaitForExitAsync(new CancellationTokenSource(60000).Token);
+            log($"{DateTime.Now:HH:mm:ss}  Beenden: {cmdStop}");
+            ProcessStartInfo psi = Platform.Shell(cmdStop);
+            psi.WorkingDirectory = Paths.Root;
+            psi.RedirectStandardOutput = psi.RedirectStandardError = true;
+            using var p = new Process { StartInfo = psi };
+            p.OutputDataReceived += (_, e) => log(e.Data);
+            p.ErrorDataReceived += (_, e) => log(e.Data);
+            p.Start();
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            using var cts = new CancellationTokenSource(60000);
+            await p.WaitForExitAsync(cts.Token);
+            log($"Beenden fertig (Code {p.ExitCode}).");
         }
-        catch { }
+        catch (Exception ex) { log("Beenden fehlgeschlagen: " + ex.Message); }
     }
 
     private static async Task<string?> ModelNameAsync(string baseUrl, CancellationToken ct)

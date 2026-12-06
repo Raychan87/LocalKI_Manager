@@ -193,7 +193,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         };
         hfMmproj = Dropdown(S(300));
         hfMmproj.DropDownWidth = S(520);
-        hfPlacement = Dropdown(S(180), "Grafikkarte (GPU)", "Prozessor (CPU)");
+        hfPlacement = Dropdown(S(180), HfGgufPlaces);
         hfContext = Dropdown(S(90));
         foreach (int k in ContextSteps.Where(k => k <= 256)) hfContext.Items.Add(k + "k");
         hfContext.SelectedItem = "32k";
@@ -284,8 +284,8 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         hfVariants.DrawItem += DrawHfVariant;
         hfVariants.SelectedIndexChanged += (_, _) => CheckHfButton();
         foreach (ComboBox c in new[] { hfPlacement, hfContext, hfMmproj }) c.SelectedIndexChanged += (_, _) => hfVariants.Invalidate();
-        hfVariants.SelectedIndexChanged += (_, _) => HfExlVariantChanged();
-        hfPlacement.SelectedIndexChanged += (_, _) => HfExlVariantChanged();
+        hfVariants.SelectedIndexChanged += (_, _) => HfVariantChanged();
+        hfPlacement.SelectedIndexChanged += (_, _) => HfVariantChanged();
         hfLoad.Click += async (_, _) => await HfDownloadAsync();
         hfCancel.Click += (_, _) => { if (download != null) download.Cancel(); else if (current != null) Display(current); };
         hfLink.LinkClicked += (_, _) => { if (hfLink.Tag is string u) Open(u); };
@@ -1444,15 +1444,21 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             if (ct.IsCancellationRequested) return;
             ShowHfChips(m, hfHeader, proj.Count > 0);
             hfVariants.Invalidate();
-            // Vorauswahl: größte Variante, die bei gewähltem Kontext ganz auf die GPU passt
-            if (Budget > 0)
+            // Vorauswahl: größte Variante, die bei gewähltem Kontext ganz auf die GPU passt; sonst (MoE) die größte für RAM + VRAM
+            if (Budget > 0 && hfPlacement.SelectedIndex != 2)
             {
-                GgufVariant? top = models2.Where(v => HfEstimate(v)?.Gpu <= Budget * 0.92).OrderByDescending(v => v.Size)
+                GgufVariant? top = models2.Where(v => HfChecks(v)?[0].Fit == Fitness.Good).OrderByDescending(v => v.Size)
                                              .FirstOrDefault(v => v.Size <= sample.Size * 1.6);
-                if (top != null) hfVariants.SelectedItem = top;
+                if (top != null) { hfVariants.SelectedItem = top; hfPlacement.SelectedIndex = 0; }
+                else if (hfHeader?.IsMoe == true && models2.Where(v => HfChecks(v)?[1].Fit == Fitness.Good).OrderByDescending(v => v.Size)
+                                                            .FirstOrDefault(v => v.Size <= sample.Size * 1.6) is GgufVariant h)
+                {
+                    hfVariants.SelectedItem = h;
+                    hfPlacement.SelectedIndex = 1;
+                }
             }
             HfReport(proj.Count > 0 || !m.Image
-                ? "Variante wählen. Rechts steht der geschätzte Grafikspeicher bei gewähltem Kontext."
+                ? "Variante wählen. Rechts: Bedarf nur im VRAM und mit RAM + VRAM (bei „Nur CPU“: im RAM), bei gewähltem Kontext."
                 : "Achtung: Laut Hugging Face versteht das Modell Bilder, aber das Repo hat keine mmproj-Datei – ohne sie nur Text.", proj.Count > 0 || !m.Image ? ThemeColors.Dimmed : ThemeColors.Yellow);
         }
         catch (OperationCanceledException) { }
@@ -1481,14 +1487,23 @@ internal sealed partial class LlamaManagerWindow : WindowBase
 
     private int HfContextValue => int.Parse(((string?)hfContext.SelectedItem ?? "32k").TrimEnd('k')) * 1024;
 
-    private Estimate? HfEstimate(GgufVariant v)
+    /// <summary>Betriebsarten der Auswahl „Läuft auf“ bei GGUF – wie im Modelle-Fenster und in der Testtabelle.</summary>
+    private static readonly string[] HfGgufPlaces = { "Nur VRAM", "RAM + VRAM", "Nur CPU" };
+
+    /// <summary>
+    /// Eignung einer GGUF-Variante je Betriebsart (nur VRAM, RAM + VRAM, nur CPU) bei gewähltem Kontext und Bild-Datei, mit den
+    /// Standardwerten beim Eintragen (GPU: KV-Cache q8_0, CPU: f16). null = GGUF-Kopf noch nicht gelesen.
+    /// </summary>
+    private ModeCheck[]? HfChecks(GgufVariant v)
     {
         if (hfHeader == null) return null;
         GgufInfo g = hfHeader.Scaled(v.Size);
         long mm = hfMmproj.SelectedItem is GgufVariant p ? p.Size : 0;
-        bool cpu = hfPlacement.SelectedIndex == 1;
         int ctx = Math.Min(HfContextValue, g.ContextTrained > 0 ? g.ContextTrained : int.MaxValue);
-        return VramEstimate.Calculate(g, ctx, cpu ? 0 : 999, 0, cpu ? "f16" : "q8_0", cpu ? "f16" : "q8_0", true, mm, cpu);
+        long ram = LlamaModels.RamBudget(SystemInfo.Ram().Total);
+        ModeCheck[] gpuChecks = LlamaModels.Check(LlamaModels.Defaults("hf.gguf", null, true, ctx), g, mm, Budget, ram);
+        ModeCheck cpuCheck = LlamaModels.Check(LlamaModels.Defaults("hf.gguf", null, false, ctx), g, mm, Budget, ram)[2];
+        return new[] { gpuChecks[0], gpuChecks[1], cpuCheck };
     }
 
     private void DrawHfVariant(object? sender, DrawItemEventArgs e)
@@ -1501,20 +1516,57 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         Skin.FillItem(g, r, this, selected, ThemeColors.Surface);
         var tf = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
         bool exists = File.Exists(Path.Combine(LlamaModels.ModelFolder, v.FirstFile));
-        TextRenderer.DrawText(g, v.Label + (exists ? "   (schon geladen)" : ""), Font, new Rectangle(r.X + S(10), r.Y, r.Width - S(360), r.Height), ThemeColors.Text, tf);
+        // Nur CPU: eine Spalte (RAM); sonst zwei Spalten – nur VRAM und RAM + VRAM (wie bei exllamav3)
+        bool cpu = hfPlacement.SelectedIndex == 2;
+        int cols = cpu ? S(260) : S(460);
+        TextRenderer.DrawText(g, v.Label + (exists ? "   (schon geladen)" : ""), Font, new Rectangle(r.X + S(10), r.Y, r.Width - cols - S(150), r.Height), ThemeColors.Text, tf);
         TextRenderer.DrawText(g, Gb(v.Size) + (v.FilePaths.Count > 1 ? $" ({v.FilePaths.Count} Teile)" : ""), Font,
-                              new Rectangle(r.Right - S(350), r.Y, S(130), r.Height), ThemeColors.Dimmed, tf | TextFormatFlags.Right);
-        string text;
-        Color color;
-        if (hfPlacement.SelectedIndex == 1) { text = "CPU – kein VRAM"; color = ThemeColors.Dimmed; }
-        else if (HfEstimate(v) is Estimate s)
+                              new Rectangle(r.Right - cols - S(140), r.Y, S(130), r.Height), ThemeColors.Dimmed, tf | TextFormatFlags.Right);
+        if (HfChecks(v) is not ModeCheck[] c)
         {
-            (string rating, Color f) = Rating(s.Gpu);
-            text = $"≈ {Gb(s.Gpu)}" + (rating.Length > 0 ? $"  {(rating == "passt" ? "✓" : rating == "knapp" ? "~" : "✗")} {rating}" : "");
-            color = f;
+            TextRenderer.DrawText(g, hfHeader == null ? "…" : "", Font, new Rectangle(r.Right - S(210), r.Y, S(200), r.Height), ThemeColors.Dimmed, tf | TextFormatFlags.Right);
+            return;
         }
-        else { text = hfHeader == null ? "…" : ""; color = ThemeColors.Dimmed; }
-        TextRenderer.DrawText(g, text, Font, new Rectangle(r.Right - S(210), r.Y, S(200), r.Height), color, tf | TextFormatFlags.Right);
+        if (cpu)
+        {
+            ModeCheck k = c[2];
+            string ct = $"RAM ≈ {Gb(k.Use.Ram)}  {(k.Fit == Fitness.Bad ? "✗" : "~")} {k.Text}";
+            TextRenderer.DrawText(g, ct, Font, new Rectangle(r.Right - cols, r.Y, cols - S(10), r.Height), PlacementSwitch.ColorOf(k.Fit), tf | TextFormatFlags.Right);
+            return;
+        }
+        (string rating, Color f) = Rating(c[0].Use.Gpu);
+        string text = $"VRAM ≈ {Gb(c[0].Use.Gpu)}" + (rating.Length > 0 ? $"  {(rating == "passt" ? "✓" : rating == "knapp" ? "~" : "✗")} {rating}" : "");
+        TextRenderer.DrawText(g, text, Font, new Rectangle(r.Right - cols, r.Y, S(200), r.Height), f, tf | TextFormatFlags.Right);
+        // RAM + VRAM: Zahlen nur, wenn es nicht ganz in den VRAM passt – sonst „nicht nötig“
+        ModeCheck h = c[1];
+        string ht = h.Fit switch
+        {
+            Fitness.NotNeeded => "RAM + VRAM: nicht nötig",
+            Fitness.Good => $"{Gb(h.Use.Gpu)} + {Gb(h.Use.Ram)} RAM  ✓",
+            Fitness.Tight => $"{Gb(h.Use.Gpu)} + {Gb(h.Use.Ram)} RAM  ~ langsam",
+            Fitness.Unknown => "",
+            _ => $"RAM + VRAM  ✗ {h.Text}",
+        };
+        TextRenderer.DrawText(g, ht, Font, new Rectangle(r.Right - S(250), r.Y, S(240), r.Height), PlacementSwitch.ColorOf(h.Fit), tf | TextFormatFlags.Right);
+    }
+
+    /// <summary>Gewählte Variante bzw. Betriebsart: Aufteilung der Schätzung in der Statuszeile (GGUF hier, EXL3 im Exllama-Teil).</summary>
+    private void HfVariantChanged()
+    {
+        if (hfExl) { HfExlVariantChanged(); return; }
+        if (download != null || hfVariants.SelectedItem is not GgufVariant v || HfChecks(v) is not ModeCheck[] c) return;
+        int mode = Math.Clamp(hfPlacement.SelectedIndex, 0, 2);
+        ModeCheck k = c[mode];
+        Estimate s = k.Use;
+        string split = mode switch
+        {
+            0 => $"Gewichte {Gb(s.Weights)} + Kontext {Gb(s.Context)} + Puffer {Gb(s.Buffer)}" + (s.Image > 0 ? $" + Bild {Gb(s.Image)}" : "") + $" ≈ {Gb(s.Gpu)} VRAM",
+            1 when k.Fit == Fitness.NotNeeded => $"passt ganz in den VRAM – RAM + VRAM ist nicht nötig (Vorschlag: VRAM ≈ {Gb(s.Gpu)} + RAM ≈ {Gb(s.Ram)})",
+            1 => $"VRAM ≈ {Gb(s.Gpu)} + RAM ≈ {Gb(s.Ram)}" + (k.Ideal.CpuMoe > 0 ? $" ({k.Ideal.CpuMoe} Schichten mit Experten im RAM)"
+                 : k.Ideal.Placement == Placement.Mixed ? $" ({k.Ideal.GpuLayers} Schichten auf der GPU, Rest auf der CPU – langsam)" : $" – {k.Text}"),
+            _ => $"RAM ≈ {Gb(s.Ram)} (Gewichte {Gb(s.WeightsRam)} + Kontext {Gb(s.ContextRam)}) – {k.Text}",
+        };
+        HfReport($"{v.Label}, {HfGgufPlaces[mode]}: {split}", k.Fit == Fitness.Bad ? ThemeColors.Red : ThemeColors.Dimmed);
     }
 
     private void CheckHfButton() =>
@@ -1532,7 +1584,7 @@ internal sealed partial class LlamaManagerWindow : WindowBase
         if (hfModel == null || hfVariants.SelectedItem is not GgufVariant v) return;
         string repo = hfModel.Id;
         GgufVariant? proj = hfMmproj.SelectedItem as GgufVariant;
-        bool gpuPlacement = hfPlacement.SelectedIndex == 0;
+        int mode = Math.Clamp(hfPlacement.SelectedIndex, 0, 2);   // 0 = nur VRAM, 1 = RAM + VRAM, 2 = nur CPU
         int ctx = Math.Min(HfContextValue, hfHeader?.ContextTrained > 0 ? hfHeader.ContextTrained : int.MaxValue);
         if (LlamaModels.Used().Contains(v.FirstFile)
             && MessageBox.Show(this, $"{v.FirstFile} ist schon als Modell eingetragen. Trotzdem ein weiteres Modell damit anlegen (z. B. mit anderem Kontext)?",
@@ -1562,9 +1614,17 @@ internal sealed partial class LlamaManagerWindow : WindowBase
                 hfProgress.Value = 0;
                 await LlamaModels.LoadAsync(repo, proj.FilePaths, _ => target, progress, download.Token);
             }
-            LlamaSettings e = LlamaModels.Defaults(file, projName, gpuPlacement, ctx);
+            LlamaSettings e = LlamaModels.Defaults(file, projName, mode != 2, ctx);
             GgufInfo? info = Gguf.Read(Path.Combine(LlamaModels.ModelFolder, file));
-            if (info != null && gpuPlacement) Fit(e, info, MmprojSize(e));
+            bool hybrid = false;
+            if (info != null && mode == 1
+                && LlamaModels.Check(e, info, MmprojSize(e), Budget, LlamaModels.RamBudget(SystemInfo.Ram().Total))[1] is { Fit: not (Fitness.Bad or Fitness.Unknown) } h)
+            {
+                // RAM + VRAM gewählt: ideale Aufteilung übernehmen (MoE: wenige Experten im RAM, sonst Schichten aufteilen)
+                e = h.Ideal;
+                hybrid = true;
+            }
+            else if (info != null && mode != 2) Fit(e, info, MmprojSize(e));
             string id = LlamaModels.AddEntry(LlamaModels.SuggestId(file), e, file, repo);
             download.Dispose();
             download = null;
@@ -1572,7 +1632,11 @@ internal sealed partial class LlamaManagerWindow : WindowBase
             hfProgress.Visible = false;
             await RestartAsync();
             await LoadListAsync(selectedId: id);
-            Status($"„{id}“ ist eingetragen" + (e.Placement != Placement.Gpu || e.CpuMoe > 0 ? " – automatisch so eingestellt, dass es in die Grafikkarte passt." : ".") +
+            string how = hybrid ? (e.CpuMoe > 0 ? $" – RAM + VRAM: {e.CpuMoe} Schichten mit Experten im RAM." : $" – RAM + VRAM: {e.GpuLayers} Schichten auf der GPU, Rest auf der CPU.")
+                : mode == 0 && e.Placement == Placement.Cpu ? " – passt nicht in den VRAM, läuft daher auf der CPU."
+                : mode == 0 && (e.Placement != Placement.Gpu || e.CpuMoe > 0) ? " – passt nicht ganz in den VRAM, daher automatisch auf RAM + VRAM aufgeteilt."
+                : ".";
+            Status($"„{id}“ ist eingetragen" + how +
                    " Einstellungen hier anpassen, dann „Testen“.", ThemeColors.Green);
         }
         catch (OperationCanceledException) { HfReport("Abgebrochen. Halb geladene Dateien (.part) liegen in Data\\Models und können gelöscht werden.", ThemeColors.Red); }

@@ -671,8 +671,8 @@ internal sealed partial class LlamaManagerWindow
         hfVariantsHint.Text = exl
             ? "mehr bpw = genauer, aber größer · 4 bpw ist meist ein guter Kompromiss"
             : "kleiner = weniger Speicher, etwas ungenauer · Q4_K_M ist meist ein guter Kompromiss";
-        // „Läuft auf“: bei GGUF GPU/CPU, bei EXL3 nur VRAM bzw. RAM + VRAM (nur MoE-Modelle)
-        string[] places = exl ? new[] { "Nur VRAM", "RAM + VRAM" } : new[] { "Grafikkarte (GPU)", "Prozessor (CPU)" };
+        // „Läuft auf“: bei GGUF nur VRAM, RAM + VRAM oder nur CPU, bei EXL3 nur VRAM bzw. RAM + VRAM (nur MoE-Modelle)
+        string[] places = exl ? new[] { "Nur VRAM", "RAM + VRAM" } : HfGgufPlaces;
         if (!hfPlacement.Items.Cast<object>().Select(o => o.ToString()).SequenceEqual(places))
         {
             hfPlacement.Items.Clear();

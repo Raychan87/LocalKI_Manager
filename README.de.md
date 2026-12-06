@@ -90,7 +90,7 @@ Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-
 
 Je Engine ein Reiter: **llama.cpp**, **Strata**, **exllamav3**. Ist eine Engine noch nicht installiert, bietet ihr Reiter **„Installieren …“** an. Das Fenster hat eine feste Größe; Modell, Einstellungen, Speicherbedarf und Test stehen in festen Karten, beim Wechsel des Modells oder Reiters verschiebt sich nichts. Jedes Feld erklärt sich beim Darüberfahren.
 
-- Modelle von **Hugging Face** suchen (Fähigkeiten und „passt in die Grafikkarte?“ schon vor dem Download) oder eine GGUF-Datei wählen.
+- Modelle von **Hugging Face** suchen (Fähigkeiten und „passt in die Grafikkarte?“ schon vor dem Download) oder eine GGUF-Datei wählen. Die Auswahl „Läuft auf“ (**Nur VRAM**, **RAM + VRAM**, **Nur CPU**) gilt für den Download; die Variantenliste zeigt je Variante den Bedarf nur im VRAM und mit **RAM + VRAM** (VRAM + RAM in GB, nur wenn es nicht ganz in den VRAM passt), bei „Nur CPU“ den RAM.
 - Einstellen: Betriebsart, Kontext, KV-Cache, Bildverständnis (mmproj) u. a.
 - **Betriebsart** per Umschalter: **Nur VRAM**, **RAM + VRAM** oder **Nur CPU**. Unter jedem Feld steht, ob das Modell bei diesem Kontext und KV-Cache dafür geeignet ist (grün/gelb/rot). „RAM + VRAM“ stellt die ideale Aufteilung ein – bei MoE-Modellen möglichst wenige Experten im RAM, sonst möglichst viele Schichten auf der GPU – und lässt sich darunter feinjustieren.
 - **Speicherbedarf** als Grafik mit zwei Balken (VRAM und RAM, dazu „frei jetzt“); die Legende nennt jeden Anteil in GB (Gewichte, Kontext, Puffer, Bild). Nach **„Testen“** zeigt ein gelbes Dreieck mit Wert den gemessenen Bedarf. Oben in der Karte: Grafikkarte, belegter VRAM und Last.

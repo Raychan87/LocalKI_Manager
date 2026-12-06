@@ -92,7 +92,7 @@ Buttons **Modelle** (models) and **Bilder** (images) in the status window (or ri
 
 One tab per engine: **llama.cpp**, **Strata**, **exllamav3**. If an engine is not installed yet, its tab offers **„Installieren …“** (install). The window has a fixed size; model, settings, memory requirement and test sit in fixed cards, so nothing moves when you switch model or tab. Every field explains itself on hover.
 
-- Search models on **Hugging Face** (capabilities and "does it fit on the graphics card?" shown before downloading) or pick a GGUF file.
+- Search models on **Hugging Face** (capabilities and "does it fit on the graphics card?" shown before downloading) or pick a GGUF file. The „Läuft auf“ (runs on) choice (**Nur VRAM** – VRAM only, **RAM + VRAM**, **Nur CPU** – CPU only) applies to the download; the variant list shows each variant's requirement in VRAM only and with **RAM + VRAM** (VRAM + RAM in GB, only if it does not fit entirely into VRAM), or the RAM for „Nur CPU“.
 - Settings: mode, context, KV cache, image understanding (mmproj) and more.
 - **Mode** via a switch: **Nur VRAM** (VRAM only), **RAM + VRAM** or **Nur CPU** (CPU only). Each field shows whether the model suits it at this context and KV cache (green/yellow/red). „RAM + VRAM“ sets the ideal split – for MoE models as few experts in RAM as possible, otherwise as many layers on the GPU as possible – and can be fine-tuned below.
 - **„Speicherbedarf“** (memory requirement) as a chart with two bars (VRAM and RAM, plus "frei jetzt" – free now); the legend gives each share in GB (weights, context, buffer, image). After **„Testen“** (test) a yellow triangle with its value marks the measured usage. At the top of the card: graphics card, VRAM in use and load.
