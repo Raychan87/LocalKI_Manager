@@ -11,7 +11,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Chat.Linux</AssemblyName>
     <RootNamespace>Local_KI_Chat</RootNamespace>
-    <Version>1.0.0</Version>
     <Product>Local KI Chat</Product>
     <AssemblyTitle>Local KI Chat</AssemblyTitle>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
@@ -23,7 +22,7 @@
     <ProjectReference Include="..\Core\Local_KI_Chat.Core.csproj" />
   </ItemGroup>
 
-  <!-- Avalonia und Avalonia.Controls.WebView (MIT, Lizenzen: docs\third-party.md) -->
+  <!-- Avalonia und Avalonia.Controls.WebView (MIT, Lizenzen: docs\third-party-license.md) -->
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />

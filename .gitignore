@@ -19,14 +19,16 @@
 !/build-all.bat
 !/build-all.sh
 
-# ---- Doku: öffentlich nur Bildschirmfotos (docs\images), Installationsanleitung (EN/DE) und Lizenzhinweise;
-#      alle übrigen .md (Handbuch, Stand, ToDos, Archiv) bleiben privat
+# ---- Doku: öffentlich nur Bilder (docs\images), Installationsanleitungen (Windows/Linux, EN/DE) und Lizenzhinweise;
+#      alle übrigen .md (Stand, ToDos, Archiv) bleiben privat
 !/docs/
 /docs/**/*.md
 /docs/archive/
-!/docs/install.md
-!/docs/install.de.md
-!/docs/third-party.md
+!/docs/install-windows.md
+!/docs/install-windows.de.md
+!/docs/install-linux.md
+!/docs/install-linux.de.md
+!/docs/third-party-license.md
 
 # ---- Manager (Quellcode des Tray-Programms: Core, Windows, Linux; exe und .deb kommen ins Release)
 !/Manager/

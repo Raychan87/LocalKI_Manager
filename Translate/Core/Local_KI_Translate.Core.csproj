@@ -10,7 +10,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Translate.Core</AssemblyName>
     <RootNamespace>Local_KI_Translate</RootNamespace>
-    <Version>1.0.0</Version>
     <Product>Local KI Translate</Product>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
   </PropertyGroup>
@@ -21,7 +20,7 @@
     <InternalsVisibleTo Include="Local_KI_Translate.Linux" />
   </ItemGroup>
 
-  <!-- Rōmaji: Kawazu (MIT) mit NMeCab und IPADIC-Wörterbuch (Lizenzen: docs\third-party.md).
+  <!-- Rōmaji: Kawazu (MIT) mit NMeCab und IPADIC-Wörterbuch (Lizenzen: docs\third-party-license.md).
        Das Wörterbuch wird in diese Bibliothek eingebettet und beim ersten Rōmaji-Aufruf entpackt
        (Windows: %LOCALAPPDATA%\Local_KI_Translate\IpaDic, Linux: ~/.local/share/Local_KI_Translate/IpaDic). -->
   <ItemGroup>

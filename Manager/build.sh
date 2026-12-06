@@ -19,7 +19,7 @@ if ! command -v dpkg-deb >/dev/null 2>&1; then
   exit 1
 fi
 
-VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Local_KI_Manager.Linux.csproj | head -n 1)
+VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ../Directory.Build.props | head -n 1)
 PACKAGE=local-ki-manager
 ROOT=deb/root
 

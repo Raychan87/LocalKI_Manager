@@ -17,7 +17,7 @@ internal sealed class VsCodeWindow : Window
 
     public VsCodeWindow()
     {
-        Title = "Local KI Manager – VS-Code-Konfiguration";
+        Title = AppInfo.Versioned("Local KI Manager – VS-Code-Konfiguration");
         Icon = Ui.AppIcon();
         Width = 620;
         Height = 700;

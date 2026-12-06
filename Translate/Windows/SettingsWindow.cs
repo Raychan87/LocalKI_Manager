@@ -46,7 +46,7 @@ internal sealed class SettingsWindow : Form
         this.llm = llm;
         this.systemOcr = systemOcr;
         this.icon = icon;
-        Text = "Local KI Translate – Einstellungen";
+        Text = AppInfo.Versioned("Local KI Translate – Einstellungen");
         Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
         ShowInTaskbar = true;

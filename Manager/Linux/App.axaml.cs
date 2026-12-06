@@ -216,7 +216,7 @@ internal partial class App : Application, IManagerHost
         {
             if (z.ModelList != null) window.SetModels(z.ModelList);
             if (window.IsVisible) window.Display(z);
-            window.Title = hasTray ? "Local KI Manager" : z.ShortText();
+            window.Title = hasTray ? AppInfo.Title : z.ShortText();
         }
     }
 

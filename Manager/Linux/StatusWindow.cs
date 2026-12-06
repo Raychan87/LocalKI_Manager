@@ -34,7 +34,7 @@ internal sealed class StatusWindow : Window
     /// <param name="menu">Befehle des Tray-Menüs: als Kontextmenü (Rechtsklick) und – ohne Tray – hinter dem Menüknopf.</param>
     public StatusWindow(Func<ContextMenu> menu, bool menuButton)
     {
-        Title = "Local KI Manager";
+        Title = AppInfo.Title;
         Icon = Ui.AppIcon();
         Width = 540;
         SizeToContent = SizeToContent.Height;
@@ -74,12 +74,19 @@ internal sealed class StatusWindow : Window
         Grid.SetColumn(unload, 2);
         strip.Children.Add(unload);
 
+        // dezente Info-Zeile ganz unten: Projektseite und Webseite des Autors
+        var info = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(16, 0, 16, 8) };
+        info.Children.Add(new HyperlinkButton { Content = "Github Repo", NavigateUri = new Uri(AppInfo.RepoUrl), Padding = new Thickness(0), FontSize = 11 });
+        info.Children.Add(new HyperlinkButton { Content = "Fototour und Technik", NavigateUri = new Uri(AppInfo.WebsiteUrl), Padding = new Thickness(0), FontSize = 11 });
+
         view.UpdateClicked += w => UpdateClicked?.Invoke(w);
         view.UninstallClicked += w => UninstallClicked?.Invoke(w);
         view.DeleteOldClicked += w => DeleteOldClicked?.Invoke(w);
         var root = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
+        DockPanel.SetDock(info, Dock.Bottom);
+        root.Children.Add(info);
         DockPanel.SetDock(strip, Dock.Bottom);
         root.Children.Add(strip);
         root.Children.Add(view);

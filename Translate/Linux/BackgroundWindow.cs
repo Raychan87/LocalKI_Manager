@@ -31,7 +31,7 @@ internal sealed class BackgroundWindow : Window
     public BackgroundWindow(BackgroundDocuments background, WindowIcon? icon)
     {
         this.background = background;
-        Title = "Local KI Translate – Hintergrund-Übersetzung";
+        Title = AppInfo.Versioned("Local KI Translate – Hintergrund-Übersetzung");
         if (icon != null) Icon = icon;
         Width = 540;
         SizeToContent = SizeToContent.Height;

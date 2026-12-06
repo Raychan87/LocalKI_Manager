@@ -443,7 +443,7 @@ internal sealed class ManagerController : IDisposable
             startingUntil = DateTime.Now.AddSeconds(30);
         if (error == null)
             host.Hint($"{name} ist {(updated ? "installiert" : "aktualisiert")}."
-                      + (updated && w == Tool.Strata ? " Modell einrichten: docs/install.de.md, Schritt 4." : "")
+                      + (updated && w == Tool.Strata ? " Modell einrichten: docs/install-windows.de.md, Schritt 4." : "")
                       + (updated && w == Tool.ExLlama && OperatingSystem.IsWindows() ? " Modelle: Rechtsklick → Modelle … → Reiter exllamav3." : ""), HintKind.Info);
         else
             await host.MessageAsync("Local KI Manager", $"{name}: {(updated ? "Die Installation" : "Das Update")} hat nicht geklappt.\n\n{error}",
@@ -580,9 +580,11 @@ internal sealed class ManagerController : IDisposable
     {
         try
         {
-            SwapClient.Exit();
+            SwapClient.Exit();   // Windows: samt aller Kindprozesse (kein cmd/PowerShell bleibt offen)
             ImageMcp.Stop();
-            if (Setup.StrataPresent()) Platform.StopStrata(5000);
+            // Strata läuft als Kind von llama-swap und ist damit schon beendet; ein neues cmd zum Stoppen
+            // würde beim Herunterfahren nur wieder eine Konsole öffnen. Unter Linux läuft der Dienst weiter.
+            if (!OperatingSystem.IsWindows() && Setup.StrataPresent()) Platform.StopStrata(5000);
         }
         catch { }
     }

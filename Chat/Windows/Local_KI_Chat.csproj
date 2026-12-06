@@ -16,7 +16,6 @@
     <ApplicationIcon>..\..\Manager\LokalKI.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
-    <Version>1.0.0</Version>
     <Product>Local KI Chat</Product>
     <AssemblyTitle>Local KI Chat</AssemblyTitle>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>

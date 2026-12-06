@@ -1,0 +1,126 @@
+# Installation – Linux
+
+[English](install-linux.md) · **Deutsch** · [Windows](install-windows.de.md)
+
+> 🧪 **Die Linux-Fassung ist gebaut, aber noch nicht auf einem Linux-Rechner getestet.** Der Manager kann installieren und starten; die Fenster *Modelle* und *ComfyUI* gibt es unter Linux noch nicht (Modelle trägst du von Hand in `config.yaml` ein).
+
+<img src="images/install-steps.svg" alt="Ablauf: Herunterladen, Starten, Einrichten, Modelle laden" width="900">
+
+## 1. Voraussetzungen
+
+| Was | Hinweis |
+|---|---|
+| Ubuntu oder Debian, amd64 | GNOME, KDE, XFCE, Cinnamon …; X11 und Wayland |
+| NVIDIA-Treiber (empfohlen) | der Manager wählt llama.cpp mit CUDA 13 oder 12.8, ohne NVIDIA mit Vulkan |
+| `git`, `python3`, `python3-venv` | für ComfyUI und den Bild-MCP (`sudo apt install git python3 python3-venv`) |
+| `ffmpeg` | für animierte Sticker (`sudo apt install ffmpeg`) |
+| Speicherplatz | ca. 300 GB bei allen Modellen |
+
+Die Pakete bringen die .NET-Laufzeit mit. Es muss nichts weiter installiert werden.
+
+## 2. Pakete installieren
+
+Die `.deb`-Dateien aus dem [Release](https://github.com/Raychan87/LocalKI_Manager/releases) laden (oder selbst bauen: `Manager/build.sh`, `Chat/build.sh`, `Translate/build.sh`) und installieren:
+
+```bash
+sudo apt install ./local-ki-manager_<Version>_amd64.deb
+sudo apt install ./local-ki-chat_<Version>_amd64.deb         # optional
+sudo apt install ./local-ki-translate_<Version>_amd64.deb    # optional
+```
+
+| Paket | Programm | Installiert nach | Empfohlen dazu |
+|---|---|---|---|
+| `local-ki-manager` | Manager | `/opt/local-ki-manager` | `git`, `python3-venv`, `ffmpeg`, `libnotify-bin` |
+| `local-ki-chat` | Chat | `/opt/local-ki-chat` | `libwebkit2gtk-4.1-0`, `fonts-noto-color-emoji` |
+| `local-ki-translate` | Translate | `/opt/local-ki-translate` | `tesseract-ocr`, `tesseract-ocr-deu`, `tesseract-ocr-eng`, `fonts-noto-cjk`, `libnotify-bin` |
+
+Alle drei stehen danach im Startmenü und als Befehl (`local-ki-manager` …).
+
+## 3. Erster Start des Managers
+
+`local-ki-manager` starten.
+
+| Schritt | Ergebnis |
+|---|---|
+| Datenordner | Abfrage, Standard `~/LocalKI` |
+| Konfiguration | `Config/llama-swap/config.yaml` aus der Linux-Vorlage |
+| API-Key | zufälliger Key, einmal angezeigt; gespeichert in `Data/keys.json` (Rechte 600) |
+| Einrichtungsdialog | Haken setzen, der Manager lädt die Programme |
+
+Der Einrichtungsdialog bietet an:
+
+| Programm | Pflicht | Wofür |
+|---|:-:|---|
+| **llama-swap** | ✅ | eine Adresse für alle Modelle |
+| **llama.cpp** | | GGUF-Modelle (Variante nach Treiber) |
+| **ComfyUI** | | Bilder und Sticker (`git clone` mit eigener Python-Umgebung, PyTorch mit CUDA) |
+| **Strata** | | Code- und Agenten-Modelle (über dessen `install.sh`) |
+| **exllamav3** | | EXL3-Modelle, nur NVIDIA |
+
+Nachholen und aktualisieren: Statusfenster → **Versionen**.
+
+> Ohne Tray-Symbol (GNOME auf Debian) ist das Statusfenster das Hauptfenster; **☰ Menü** öffnet das Tray-Menü, Schließen minimiert nur. Beenden: **Beenden (KI wird gestoppt)**.
+
+## 4. Modelle
+
+| Was | Wohin | So |
+|---|---|---|
+| GGUF-Modelle | `~/LocalKI/Data/Models/` | Datei ablegen, Eintrag in `config.yaml` (Beispiel unten) |
+| EXL3-Modelle | `~/LocalKI/Data/Models/exl3/` | je Modell ein Ordner |
+| Strata-Modelle | Strata-Launcher | Preset speichern, der Manager trägt es ein |
+| Bildmodelle | `~/LocalKI/Tools/ComfyUI/ComfyUI/models/` | von Hand; Quellen in `ComfyUI-MCP/models.json` |
+
+Beispiel-Eintrag unter `models:` in `Config/llama-swap/config.yaml`:
+
+```yaml
+  mein-modell:
+    name: "[llama.cpp] Mein Modell"
+    cmd: ${llama} -m ${modelle}/mein-modell.gguf -ngl 99 -c 8192
+    ttl: 300
+```
+
+Danach `mein-modell` in `groups:` → `gpu:` → `members:` ergänzen und llama-swap neu starten (Menü → *KI-Dienste stoppen*, dann *KI-Dienste starten*).
+
+## 5. Chat und Translate
+
+| Programm | Start | Erste Einstellung |
+|---|---|---|
+| **Chat** | Startmenü oder `local-ki-chat` | Server `127.0.0.1`, Key aus dem Manager (**API-Key kopieren**) |
+| **Translate** | Startmenü oder `local-ki-translate` | Modell wählen (Einstellungen → *Modell & Sprachen*) |
+
+Unterschiede zu Windows: Translate liest Bilder nur per **Strg+V** oder Ziehen ins Fenster (Texterkennung mit Tesseract), und es gibt kein Tastenkürzel für markierten Text.
+
+## 6. Clients
+
+| Client | Einstellung |
+|---|---|
+| VS Code Copilot | Menü → **VS-Code-Konfiguration …** zeigt die Modell-Einträge; Adresse `http://127.0.0.1:9292/v1`, Key aus dem Manager |
+| Bild-Werkzeuge | MCP-Adresse `http://127.0.0.1:9294/mcp` – gleicher Eintrag wie in der [Windows-Anleitung](install-windows.de.md#6-vs-code-und-andere-clients) |
+
+> Der Bild-MCP für Linux ist noch nicht fertig (siehe Hinweis oben).
+
+## 7. Zugriff von einem anderen Rechner
+
+```bash
+sudo ufw allow 9292/tcp   # llama-swap (Modelle)
+sudo ufw allow 9294/tcp   # Bild-MCP
+```
+
+Auf dem anderen Rechner: Server = IP des PCs, Key = derselbe.
+
+## 8. Test
+
+| Test | Erwartung |
+|---|---|
+| `local-ki-manager` | Statusfenster, LED grün |
+| Browser: `http://127.0.0.1:9292/ui` | llama-swap-Oberfläche |
+| Chat: „Übersetze ins Deutsche: good morning“ | Antwort nach wenigen Sekunden |
+
+## Probleme
+
+| Problem | Lösung |
+|---|---|
+| Kein Tray-Symbol | GNOME braucht die AppIndicator-Erweiterung (Ubuntu hat sie, Debian nicht) – sonst **☰ Menü** nutzen |
+| Chat startet nicht | `libwebkit2gtk-4.1-0` und `libgtk-3-0` installieren |
+| Translate liest kein Bild | `tesseract-ocr` und die Sprachpakete installieren |
+| Programme bekommen den Key nicht | im Manager **Einstellungen …** → *Zugangsschlüssel* bzw. **API-Key kopieren** |

@@ -25,6 +25,7 @@ public partial class SettingsWindow : Window
     internal SettingsWindow(Settings settings, LlmClient llm, ISystemOcr systemOcr)
     {
         InitializeComponent();
+        Title = AppInfo.Versioned("Local KI Translate – Einstellungen");
         this.settings = settings;
         this.llm = llm;
         this.systemOcr = systemOcr;

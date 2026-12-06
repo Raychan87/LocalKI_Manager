@@ -65,7 +65,7 @@ internal sealed class MessageWindow : Window
 
     private MessageWindow(string title, string text, HintKind kind, string[] buttons, int defaultButton)
     {
-        Title = title;
+        Title = AppInfo.Versioned(title);
         Icon = Ui.AppIcon();
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
@@ -109,7 +109,7 @@ internal sealed class ChoiceWindow : Window
 
     private ChoiceWindow(string title, string text, IReadOnlyList<(string Label, string? Hint)> options, string okText)
     {
-        Title = title;
+        Title = AppInfo.Versioned(title);
         Icon = Ui.AppIcon();
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
@@ -161,7 +161,7 @@ internal sealed class DataFolderWindow : Window
 
     private DataFolderWindow()
     {
-        Title = "Local KI Manager – Datenordner";
+        Title = AppInfo.Versioned("Local KI Manager – Datenordner");
         Icon = Ui.AppIcon();
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
@@ -236,7 +236,7 @@ internal sealed class SetupWindow : Window
     {
         this.updater = updater;
         this.swap = swap;
-        Title = "Local KI Manager – Einrichtung";
+        Title = AppInfo.Versioned("Local KI Manager – Einrichtung");
         Icon = Ui.AppIcon();
         SizeToContent = SizeToContent.WidthAndHeight;
         CanResize = false;
@@ -349,7 +349,7 @@ internal sealed class SettingsWindow : Window
     public SettingsWindow(string swapKey, Action applyTheme)
     {
         this.applyTheme = applyTheme;
-        Title = "Local KI Manager – Einstellungen";
+        Title = AppInfo.Versioned("Local KI Manager – Einstellungen");
         Icon = Ui.AppIcon();
         Width = 720;
         Height = 600;

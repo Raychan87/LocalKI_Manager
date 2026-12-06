@@ -20,7 +20,7 @@ internal sealed class BackgroundWindow : Form
     public BackgroundWindow(BackgroundDocuments background, Icon icon)
     {
         this.background = background;
-        Text = "Local KI Translate – Hintergrund-Übersetzung";
+        Text = AppInfo.Versioned("Local KI Translate – Hintergrund-Übersetzung");
         Icon = icon;
         StartPosition = FormStartPosition.Manual;
         ShowInTaskbar = true;

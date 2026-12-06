@@ -76,6 +76,7 @@ public partial class MainWindow : Window
     internal MainWindow(Settings settings, LlmClient llm, TextRecognizer recognizer, Action openSettings)
     {
         InitializeComponent();
+        Title = AppInfo.Title;
         this.settings = settings;
         this.recognizer = recognizer;
         translator = new Translator(llm);

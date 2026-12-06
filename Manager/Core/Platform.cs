@@ -142,7 +142,13 @@ internal static class Platform
     {
         try
         {
-            if (OperatingSystem.IsWindows()) { p.Kill(); return; }
+            if (OperatingSystem.IsWindows())
+            {
+                // samt Kindprozessen (llama-server, cmd/PowerShell der Modelle) – sonst bleiben sie als Konsolen stehen
+                p.Kill(entireProcessTree: true);
+                p.WaitForExit(3000);
+                return;
+            }
             if (p.HasExited) return;
             SendSignal(p.Id, 15);   // SIGTERM
             if (!p.WaitForExit(waitMs)) p.Kill(true);

@@ -68,7 +68,7 @@ internal sealed partial class Updater : IDisposable
             Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – ca. 600 MB",
             Tool.ComfyUI => "Bilder erzeugen, für den Bild-MCP – ca. 2 GB Download, entpackt ca. 6 GB",
             Tool.Ffmpeg => "für animierte WEBM-Sticker – ca. 115 MB",
-            Tool.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (docs\\install.de.md, Schritt 4)",
+            Tool.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (docs\\install-windows.de.md, Schritt 4)",
             Tool.ExLlama => "führt EXL3-Modelle aus (nur NVIDIA) – TabbyAPI mit eigener Python-Umgebung (PyTorch mit CUDA) per uv, Konsolenfenster, ca. 6 GB",
             _ => "",
         }
@@ -557,7 +557,7 @@ internal sealed partial class Updater : IDisposable
         ProgressInfo = "Strata wird installiert (Konsolenfenster) …";
         int code = await VisibleAsync("powershell.exe",
             "-NoProfile -ExecutionPolicy Bypass -Command \"irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 | iex; " +
-            "Write-Host ''; Write-Host 'Fertig. Modell einrichten: siehe docs\\install.de.md, Schritt 4 (Datenordner Data\\Strata).'; Read-Host 'Enter schliesst das Fenster'\"",
+            "Write-Host ''; Write-Host 'Fertig. Modell einrichten: siehe docs\\install-windows.de.md, Schritt 4 (Datenordner Data\\Strata).'; Read-Host 'Enter schliesst das Fenster'\"",
             Paths.Root);
         Setup.RefreshPath();
         if (!Setup.StrataPresent()) throw new Exception($"Strata ist nach der Installation nicht zu finden (Code {code}).");

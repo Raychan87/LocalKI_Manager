@@ -19,6 +19,7 @@ internal sealed class StatusWindow : Form
     private int y, width;
 
     // Leiste unten: Modell auswählen und vorladen
+    private readonly LinkLabel repoLink = new(), websiteLink = new();
     private readonly Panel strip = new() { Dock = DockStyle.Bottom, BackColor = ThemeColors.Background };
     private readonly ThemedComboBox selection = new();
     private readonly Button load = new() { Text = "Laden" };
@@ -62,7 +63,7 @@ internal sealed class StatusWindow : Form
 
     public StatusWindow(ContextMenuStrip menu, Icon icon)
     {
-        Text = "Local KI Manager";
+        Text = AppInfo.Title;
         Icon = icon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = false;
@@ -100,7 +101,19 @@ internal sealed class StatusWindow : Form
         load.Click += (_, _) => { if (selection.SelectedItem is ModelEntry m) LoadClicked?.Invoke(m.Id); };
         unload.Click += (_, _) => { if (selection.SelectedItem is ModelEntry m) UnloadClicked?.Invoke(m.Id); };
         selection.SelectedIndexChanged += (_, _) => CheckButtons();
-        strip.Controls.AddRange(new Control[] { selection, load, unload });
+        // dezente Links ganz unten: Projekt auf GitHub und Webseite des Autors
+        foreach (var (text, url, link) in new[] { ("Github Repo", AppInfo.RepoUrl, repoLink), ("Fototour und Technik", AppInfo.WebsiteUrl, websiteLink) })
+        {
+            link.Text = text;
+            link.AutoSize = true;
+            link.LinkColor = ThemeColors.Dimmed;
+            link.ActiveLinkColor = ThemeColors.Text;
+            link.LinkBehavior = LinkBehavior.HoverUnderline;
+            link.Cursor = Cursors.Hand;
+            string target = url;
+            link.LinkClicked += (_, _) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true }); } catch { } };
+        }
+        strip.Controls.AddRange(new Control[] { selection, load, unload, repoLink, websiteLink });
         Controls.Add(strip);
         ArrangeStrip();
         Skin.Apply(this);   // Form (Rund/Eckig) für Knöpfe und Auswahl
@@ -109,7 +122,7 @@ internal sealed class StatusWindow : Form
     private void ArrangeStrip()
     {
         int margin = S(16), gap = S(8), bb = S(84), h = S(32);
-        strip.Height = h + S(24);
+        strip.Height = h + S(24) + S(18);   // unten eine Zeile für die Links
         selection.Font = fText;
         selection.SetHeight(h);
         load.Font = unload.Font = fText;
@@ -117,6 +130,10 @@ internal sealed class StatusWindow : Form
         unload.SetBounds(w - margin - bb, S(8), bb, h);
         load.SetBounds(w - margin - 2 * bb - gap, S(8), bb, h);
         selection.SetBounds(margin, S(8), Math.Max(S(80), load.Left - gap - margin), h);
+        repoLink.Font = websiteLink.Font = fSmall;
+        int linkY = S(8) + h + S(10);
+        repoLink.Location = new Point(margin, linkY);
+        websiteLink.Location = new Point(margin + repoLink.PreferredSize.Width + S(16), linkY);
 
         // "Chat", "Modelle", "ComfyUI" und "Translate" in der Kopfzeile hinter dem Titel: gleich breit, gleich hoch wie Laden/Entladen,
         // senkrecht mittig zum Titel (Titel wird in Kopf() bei y = S(12) gezeichnet)

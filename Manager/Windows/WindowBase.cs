@@ -30,7 +30,7 @@ internal abstract class WindowBase : Form
 {
     protected WindowBase(string title, Icon icon)
     {
-        Text = title;
+        Text = AppInfo.Versioned(title);
         Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = ThemeColors.Background;

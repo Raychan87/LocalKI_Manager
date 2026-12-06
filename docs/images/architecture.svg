@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#6b4fb5"/></marker></defs>
+  <rect width="900" height="540" rx="16" fill="#f5f2fb"/>
+  <g text-anchor="middle">
+    <!-- externe Clients -->
+    <g fill="#ffffff" stroke="#b9a9e6" stroke-width="1.5">
+      <rect x="470" y="18" width="190" height="46" rx="10"/><rect x="680" y="18" width="190" height="46" rx="10"/>
+    </g>
+    <g fill="#2a2640" font-weight="600" font-size="15"><text x="565" y="46">VS Code · Copilot</text><text x="775" y="46">Jeder OpenAI-Client</text></g>
+        <text x="40" y="46" text-anchor="start" font-size="13" fill="#6b6780">Alles läuft lokal – keine Cloud, keine Konten.</text>
+
+    <!-- Manager -->
+    <rect x="24" y="84" width="852" height="432" rx="18" fill="#2a2640"/>
+    <text x="48" y="116" text-anchor="start" fill="#ffffff" font-weight="700" font-size="20">Local KI Manager</text>
+    <text x="48" y="136" text-anchor="start" fill="#cfc7ea" font-size="13">Tray-Programm · installiert, aktualisiert, startet und überwacht alles</text>
+
+    <!-- Chat und Translate -->
+    <rect x="48" y="156" width="250" height="64" rx="12" fill="#8b6bea" stroke="#ffffff" stroke-width="2"/>
+    <text x="173" y="184" fill="#fff" font-weight="700" font-size="17">Local KI Chat</text>
+    <text x="173" y="205" fill="#efe9ff" font-size="12.5">Chat · Bilder · Agenten</text>
+    <rect x="316" y="156" width="250" height="64" rx="12" fill="#8b6bea" stroke="#ffffff" stroke-width="2"/>
+    <text x="441" y="184" fill="#fff" font-weight="700" font-size="17">Local KI Translate</text>
+    <text x="441" y="205" fill="#efe9ff" font-size="12.5">Text · Bilder · Dokumente</text>
+    <path d="M173 220V262" stroke="#cfc7ea" stroke-width="2" marker-end="url(#a)" fill="none"/>
+    <path d="M441 220V262" stroke="#cfc7ea" stroke-width="2" marker-end="url(#a)" fill="none"/>
+
+    <!-- llama-swap -->
+    <rect x="48" y="266" width="804" height="60" rx="12" fill="#6b4fb5"/>
+    <text x="450" y="292" fill="#fff" font-weight="700" font-size="17">llama-swap  ·  Port 9292  ·  eine Adresse für alle Modelle</text>
+    <text x="450" y="313" fill="#e6defa" font-size="13">lädt das passende Modell – auf der GPU läuft immer nur eins</text>
+    <path d="M620 64V262" stroke="#6b4fb5" stroke-width="2" marker-end="url(#a)" fill="none"/>
+    <path d="M775 64V262" stroke="#6b4fb5" stroke-width="2" marker-end="url(#a)" fill="none"/>
+    <path d="M118 326V368" stroke="#cfc7ea" stroke-width="2" marker-end="url(#a)" fill="none"/>
+    <path d="M298 326V368" stroke="#cfc7ea" stroke-width="2" marker-end="url(#a)" fill="none"/>
+    <path d="M478 326V368" stroke="#cfc7ea" stroke-width="2" marker-end="url(#a)" fill="none"/>
+    <path d="M658 326V368" stroke="#cfc7ea" stroke-width="2" marker-end="url(#a)" fill="none"/>
+
+    <!-- Engines -->
+    <g fill="#ffffff" stroke="#b9a9e6" stroke-width="1.5">
+      <rect x="48" y="372" width="140" height="76" rx="10"/><rect x="228" y="372" width="140" height="76" rx="10"/>
+      <rect x="408" y="372" width="140" height="76" rx="10"/><rect x="588" y="372" width="140" height="76" rx="10"/>
+    </g>
+    <g fill="#2a2640" font-weight="700" font-size="15"><text x="118" y="404">llama.cpp</text><text x="298" y="404">Strata</text><text x="478" y="404">exllamav3</text><text x="658" y="404">ComfyUI</text></g>
+    <g fill="#6b6780" font-size="12.5"><text x="118" y="425">GGUF-Modelle</text><text x="298" y="425">Code &amp; Agenten</text><text x="478" y="425">EXL3-Modelle</text><text x="658" y="425">Bilder &amp; Sticker</text></g>
+
+    <!-- Bild-MCP -->
+    <path d="M658 448V470" stroke="#cfc7ea" stroke-width="2" stroke-dasharray="5 4" fill="none"/>
+    <rect x="570" y="470" width="276" height="34" rx="9" fill="#ffffff" stroke="#b9a9e6" stroke-width="1.5"/>
+    <text x="708" y="492" fill="#2a2640" font-weight="700" font-size="13.5">Bild-MCP · Port 9294 · 58 Rezepte</text>
+  </g>
+</svg>

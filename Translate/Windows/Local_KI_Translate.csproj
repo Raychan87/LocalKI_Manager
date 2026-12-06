@@ -18,7 +18,6 @@
     <ApplicationIcon>..\..\Manager\LokalKI.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
-    <Version>1.0.0</Version>
     <Product>Local KI Translate</Product>
     <AssemblyTitle>Local KI Translate</AssemblyTitle>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>

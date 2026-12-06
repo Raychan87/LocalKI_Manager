@@ -70,7 +70,7 @@ internal sealed class MainWindow : Form
         documentTranslator = new DocumentTranslator(recognizer, blockTranslator, imageTools);
         textTranslator = new TextDocumentTranslator(blockTranslator);
 
-        Text = "Local KI Translate";
+        Text = AppInfo.Title;
         Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Palette.Background;

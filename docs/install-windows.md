@@ -1,0 +1,149 @@
+# Installation – Windows
+
+**English** · [Deutsch](install-windows.de.md) · [Linux](install-linux.md)
+
+> The programs are in German. Buttons and menus are named as they appear in the program, with an English translation in parentheses.
+
+<img src="images/install-steps.svg" alt="Steps: download, start, set up, load models" width="900">
+
+## 1. Requirements
+
+| What | Note |
+|---|---|
+| Windows 10/11, 64-bit | |
+| NVIDIA graphics card, **current driver** | llama.cpp uses CUDA 13; without NVIDIA only the CPU is used |
+| Disk space | about 300 GB with all models (Strata ~95 GB, image models ~80 GB) |
+| Visual C++ Redistributable x64 | only if ComfyUI fails with a `c10.dll` error: <https://aka.ms/vc14/vc_redist.x64.exe> |
+| WebView2 runtime | only for the chat, already part of Windows 10/11 |
+
+The programs are standalone `.exe` files. No .NET installation is needed.
+
+## 2. Download
+
+1. Create a folder, e.g. `D:\LokalKI` (any location, all paths are relative).
+2. Put these files from the [release](https://github.com/Raychan87/LocalKI_Manager/releases) into it:
+
+| File | Program |
+|---|---|
+| `Local_KI_Manager.exe` | Manager (required) |
+| `Local_KI_Chat.exe` | Chat |
+| `Local_KI_Translate.exe` | Translator |
+
+3. Get the helper files (templates, image MCP) with the repo: `git clone https://github.com/Raychan87/LocalKI_Manager.git D:\LokalKI` or unpack the ZIP. The `.exe` files then sit next to `Config\` and `ComfyUI-MCP\`.
+
+> Build it yourself: `Manager\build.bat`, `Chat\build.bat`, `Translate\build.bat` (need the .NET 10 SDK).
+
+## 3. First start
+
+Start `Local_KI_Manager.exe`. The manager does this automatically:
+
+| Step | Result |
+|---|---|
+| Create folders | `Tools\`, `Data\Models`, `Data\Images`, `Data\Logs` … |
+| Configuration | `Config\llama-swap\config.yaml` from the template |
+| API key | random key as the environment variable `LLAMA_SWAP_KEY`, shown once and copied |
+| Setup dialog | you tick boxes, the manager downloads the programs |
+
+The setup dialog offers:
+
+| Program | Required | Purpose |
+|---|:-:|---|
+| **llama-swap** | ✅ | one address for all models |
+| **llama.cpp** | | GGUF models |
+| **ComfyUI** | | images and stickers (about 2 GB) |
+| **ffmpeg** | | animated stickers |
+| **Strata** | | code and agent models |
+| **exllamav3** | | EXL3 models, NVIDIA only (about 6 GB) |
+
+Add them later: status window → **Versionen** (Versions) → "fehlt → installieren" (missing → install).
+
+<img src="images/manager-status.png" alt="Status window" width="480">
+
+> Running programs (VS Code, Copilot CLI) only see a new key after a restart.
+
+## 4. Load models
+
+| What | Where | How |
+|---|---|---|
+| Language models (GGUF) | tray → **Modelle …** (Models) → tab *llama.cpp* | **+ Hugging Face …**: search, pick a variant, download – the manager adds the model |
+| EXL3 models | tab *exllamav3* | same, one variant per bit level |
+| Code models | tab *Strata* or tray → *Strata-Modelle …* | load a model in the Strata launcher and save it as a preset; the manager adds it automatically |
+| Image models | tray → **ComfyUI - Rezepte …** (ComfyUI recipes) | **Alle fehlenden laden** (load all missing) or per recipe |
+
+<img src="images/manager-models.png" alt="Models window" width="800">
+
+The manager shows before the download whether a model fits into the graphics card (green/yellow/red).
+For downloads that need a login: tray → **Einstellungen …** (Settings) → *Zugangsschlüssel* (access keys: Hugging Face, Civitai).
+
+## 5. Chat and Translate
+
+| Program | Start | First setting |
+|---|---|---|
+| **Chat** | `Local_KI_Chat.exe` or tray → *Chat öffnen* | nothing needed on the PC |
+| **Translate** | `Local_KI_Translate.exe` | choose a model (Settings → *Modell & Sprachen*) |
+
+Translate shortcuts: **Ctrl+C+C** (text), **Ctrl+Alt+O** (screen region).
+
+## 6. VS Code and other clients
+
+| Client | Setting |
+|---|---|
+| VS Code Copilot | tray → **VS-Code-Konfiguration …** (VS Code configuration) shows the model entries to copy |
+| Any OpenAI client | address `http://127.0.0.1:9292/v1`, key = `LLAMA_SWAP_KEY` |
+| Image tools in VS Code | `Ctrl+Shift+P` → *MCP: Open User Configuration*, entry below |
+
+```json
+{
+  "inputs": [
+    { "type": "promptString", "id": "lokalki-key", "description": "API key (LLAMA_SWAP_KEY)", "password": true }
+  ],
+  "servers": {
+    "comfyui": {
+      "type": "http",
+      "url": "http://127.0.0.1:9294/mcp",
+      "headers": { "Authorization": "Bearer ${input:lokalki-key}" }
+    }
+  }
+}
+```
+
+Template: `Config\VSCode\mcp.json.vorlage`. Copilot CLI: `%USERPROFILE%\.copilot\mcp-config.json` with `"headers": { "Authorization": "Bearer ${LLAMA_SWAP_KEY}" }`.
+
+## 7. Access from a laptop
+
+Once on the PC, as administrator (PowerShell):
+
+```powershell
+netsh advfirewall firewall add rule name="LokalKI llama-swap" dir=in action=allow protocol=TCP localport=9292
+netsh advfirewall firewall add rule name="LokalKI Bild-MCP" dir=in action=allow protocol=TCP localport=9294
+```
+
+| Port | Service |
+|---|---|
+| 9292 | llama-swap (models) |
+| 9294 | image MCP |
+
+If Windows asks about `python.exe`, allow **private networks** only.
+On the laptop the matching `.exe` is enough: server = IP of the PC, key = the same as on the PC (`LLAMA_SWAP_KEY`).
+
+## 8. Test
+
+| Test | Expected |
+|---|---|
+| Start `Local_KI_Manager.exe` | LED green, status window says "bereit" (ready) |
+| Browser: `http://127.0.0.1:9292/ui` | llama-swap interface |
+| Browser: `http://127.0.0.1:9294/health` | `{"ok": true, …}` |
+| Chat: "Translate to German: good morning" | answer within seconds |
+| Chat with the **Bilder** (Images) switch: "Create an anime image: cat with a hat" | image after 1–5 minutes |
+
+## Updates and problems
+
+| Topic | Solution |
+|---|---|
+| Update | status window → **Versionen** → click the red version |
+| Remove old versions | **Versionen** → "alt löschen" (delete old) |
+| Remove a program | **Versionen** → ✕ |
+| ComfyUI does not start (`c10.dll`) | install the Visual C++ Redistributable (link above) |
+| Chat says "nicht verbunden" (not connected) | is the manager running? Check server and key in the chat settings |
+| Image functions greyed out | ComfyUI is not installed → setup dialog or **Versionen** |
+| Moving the folder | works, all paths are relative; Strata remembers the old data folder – create the preset again with the new path (`--data-dir`) |

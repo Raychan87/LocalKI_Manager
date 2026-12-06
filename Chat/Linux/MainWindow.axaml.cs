@@ -27,6 +27,7 @@ public partial class MainWindow : Window, IChatHost
     {
         InitializeComponent();
         if (Design.IsDesignMode) return;
+        Title = AppInfo.Title;
         settings = Settings.Load();
         controller = new ChatController(this, settings);
         Width = Math.Max(800, settings.WindowWidth);

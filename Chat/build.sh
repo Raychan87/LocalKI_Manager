@@ -17,7 +17,7 @@ if ! command -v dpkg-deb >/dev/null 2>&1; then
   exit 1
 fi
 
-VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Local_KI_Chat.Linux.csproj | head -n 1)
+VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' ../Directory.Build.props | head -n 1)
 PACKAGE=local-ki-chat
 ROOT=deb/root
 

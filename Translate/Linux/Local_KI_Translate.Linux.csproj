@@ -12,7 +12,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Local_KI_Translate.Linux</AssemblyName>
     <RootNamespace>Local_KI_Translate</RootNamespace>
-    <Version>1.0.0</Version>
     <Product>Local KI Translate</Product>
     <AssemblyTitle>Local KI Translate</AssemblyTitle>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
@@ -24,7 +23,7 @@
     <ProjectReference Include="..\Core\Local_KI_Translate.Core.csproj" />
   </ItemGroup>
 
-  <!-- Avalonia (MIT, Lizenzen: docs\third-party.md) -->
+  <!-- Avalonia (MIT, Lizenzen: docs\third-party-license.md) -->
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.1" />
     <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />

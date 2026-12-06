@@ -24,7 +24,7 @@ internal sealed class MainWindow : Form, IChatHost
     public MainWindow()
     {
         controller = new ChatController(this, settings);
-        Text = "Local KI Chat";
+        Text = AppInfo.Title;
         try { Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath ?? Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(Math.Max(800, settings.WindowWidth), Math.Max(600, settings.WindowHeight));
