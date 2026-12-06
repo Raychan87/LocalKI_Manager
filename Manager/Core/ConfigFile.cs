@@ -156,6 +156,7 @@ internal static class ConfigFile
             string b = string.Join("\n", lines[(i + 1)..j]);
             Match preset = Regex.Match(b, Strata.PresetPattern);
             string kind = preset.Success || b.Contains("strata-serve", StringComparison.OrdinalIgnoreCase) ? "Strata"
+                       : ExLlama.IsBlock(b) ? "exllamav3"
                        : b.Contains("${llama}") || b.Contains("llama-server", StringComparison.OrdinalIgnoreCase) ? "llama.cpp"
                        : b.Contains("ComfyUI", StringComparison.OrdinalIgnoreCase) ? "ComfyUI" : "anderes";
             string? name = Regex.Match(b, @"(?m)^\s{4}name:\s*(.+?)\s*$") is { Success: true } n ? n.Groups[1].Value.Trim('"') : null;
@@ -167,19 +168,26 @@ internal static class ConfigFile
     }
 
     /// <summary>Modell-Eintrag samt Gruppen-Zeilen entfernen; leere Markierung "vom Local KI Manager" fällt mit weg.</summary>
-    public static void Remove(string id)
-    {
-        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
-        int i = lines.FindIndex(z => Regex.IsMatch(z, $@"^  ""?{Regex.Escape(id)}""?:\s*(#.*)?$"));
-        if (i < 0) throw new Exception($"Modell {id} steht nicht in config.yaml.");
-        int j = BlockEnd(lines.ToArray(), i);
-        // Kommentarzeilen direkt darüber (Beschreibung des Modells, Einrückung 2) und eine Leerzeile gehören dazu
-        int src = i;
-        while (src > 0 && lines[src - 1].StartsWith("  #", StringComparison.Ordinal) && !lines[src - 1].StartsWith("  # --- ", StringComparison.Ordinal)) src--;
-        if (src > 0 && lines[src - 1].Trim().Length == 0) src--;
-        lines.RemoveRange(src, j - src);
+    public static void Remove(string id) => Remove(new[] { id });
 
-        lines.RemoveAll(z => Regex.IsMatch(z, $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$"));
+    /// <summary>Mehrere Modell-Einträge auf einmal entfernen (eine Sicherung statt einer je Eintrag).</summary>
+    public static void Remove(IReadOnlyCollection<string> ids)
+    {
+        if (ids.Count == 0) return;
+        var lines = File.ReadAllLines(Paths.SwapConfig).ToList();
+        foreach (string id in ids)
+        {
+            int i = lines.FindIndex(z => Regex.IsMatch(z, $@"^  ""?{Regex.Escape(id)}""?:\s*(#.*)?$"));
+            if (i < 0) throw new Exception($"Modell {id} steht nicht in config.yaml.");
+            int j = BlockEnd(lines.ToArray(), i);
+            // Kommentarzeilen direkt darüber (Beschreibung des Modells, Einrückung 2) und eine Leerzeile gehören dazu
+            int src = i;
+            while (src > 0 && lines[src - 1].StartsWith("  #", StringComparison.Ordinal) && !lines[src - 1].StartsWith("  # --- ", StringComparison.Ordinal)) src--;
+            if (src > 0 && lines[src - 1].Trim().Length == 0) src--;
+            lines.RemoveRange(src, j - src);
+
+            lines.RemoveAll(z => Regex.IsMatch(z, $@"^\s{{6,}}-\s+""?{Regex.Escape(id)}""?\s*(#.*)?$"));
+        }
 
         // Markierung ohne Modelle darunter entfernen
         for (int k = lines.Count - 1; k >= 0; k--)

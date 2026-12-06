@@ -43,7 +43,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
         menu.Items.Add(Item("Chat öffnen", (_, _) => OpenChat()));
         menu.Items.Add(Item("Translate öffnen", (_, _) => OpenTranslate()));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(Item("llama.cpp-Modelle …", (_, _) => ManageLlamaModels()));
+        menu.Items.Add(Item("Modelle …", (_, _) => ManageLlamaModels()));
         menu.Items.Add(Item("Strata-Modelle …", async (_, _) => await controller.ManageStrataAsync()));
         menu.Items.Add(Item("Bilder - Rezepte …", async (_, _) => await ManageImagesAsync()));
         menu.Items.Add(new ToolStripSeparator());
@@ -102,7 +102,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
     private LlamaManagerWindow? llamaWindow;
 
     /// <summary>
-    /// llama.cpp-Modelle verwalten (hinzufügen, einstellen, VRAM, entfernen – auch Strata-Einträge). Das Fenster startet
+    /// Modelle verwalten (Reiter llama.cpp, Strata, exllamav3: hinzufügen, einstellen, VRAM, entfernen). Das Fenster startet
     /// llama-swap nach jeder Änderung selbst neu; es bleibt offen, ohne das Tray-Menü zu blockieren.
     /// </summary>
     private void ManageLlamaModels()
@@ -114,7 +114,7 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
             llamaWindow.Activate();
             return;
         }
-        llamaWindow = new LlamaManagerWindow(basis, controller.Swap, controller.RestartSwapAsync);
+        llamaWindow = new LlamaManagerWindow(basis, controller.Swap, controller.RestartSwapAsync, controller.ManageStrataAsync, controller.UpdateAsync);
         llamaWindow.FormClosed += (_, _) => { llamaWindow = null; _ = RefreshDisplayAsync(); };
         llamaWindow.Show();
     }
@@ -212,6 +212,8 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
             window.ImagesClicked += async () => await ManageImagesAsync();
             window.UnloadClicked += id => _ = controller.UnloadModelAsync(id);
             window.UpdateClicked += w => _ = controller.UpdateAsync(w);
+            window.UninstallClicked += w => _ = controller.UninstallAsync(w);
+            window.DeleteOldClicked += w => _ = controller.DeleteOldAsync(w);
         }
         if (!window.Visible)
         {
@@ -235,6 +237,13 @@ internal sealed class TrayApp : ApplicationContext, IManagerHost
 
     public Task<bool> ConfirmAsync(string title, string text) =>
         Task.FromResult(MessageBox.Show(text, title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK);
+
+    public Task<bool[]?> ChooseAsync(string title, string text, IReadOnlyList<(string Label, string? Hint)> options, string okText)
+    {
+        using var dialog = new ChoiceDialog(title, text, options, okText, basis);
+        dialog.ShowDialog();
+        return Task.FromResult(dialog.Choice);
+    }
 
     public Task MessageAsync(string title, string text, HintKind kind)
     {

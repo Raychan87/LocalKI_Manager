@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace Local_KI_Manager;
 
 /// <summary>
-/// Modell-Einträge für VS Code (chatLanguageModels.json → "models") aus config.yaml: alle llama.cpp- und Strata-Modelle
+/// Modell-Einträge für VS Code (chatLanguageModels.json → "models") aus config.yaml: alle llama.cpp-, Strata- und exllamav3-Modelle
 /// samt Zweitnamen (aliases). Wird bei jedem Öffnen neu erzeugt und nirgends gespeichert; der API-Key steht nicht darin.
 /// </summary>
 internal static class VsCodeConfig
@@ -28,12 +28,12 @@ internal static class VsCodeConfig
         string[] lines = File.ReadAllLines(Paths.SwapConfig);
         foreach (ConfigFile.Model m in ConfigFile.Models())
         {
-            if (m.Kind is not ("llama.cpp" or "Strata")) continue;
+            if (m.Kind is not ("llama.cpp" or "Strata" or "exllamav3")) continue;
             List<string> block = Block(lines, m.Id);
             string text = string.Join("\n", block.Where(z => !z.TrimStart().StartsWith('#')));
             bool vision = Regex.IsMatch(text, @"(?m)^      vision:\s*true");
             int? context = Context(text, m);
-            string name = Regex.Replace(m.Name ?? m.Id, @"^\((?:Strata|llama\.cpp)\)\s*", "");
+            string name = Regex.Replace(m.Name ?? m.Id, @"^\((?:Strata|llama\.cpp|exllamav3)\)\s*", "");
             Entry Make(string id, string? variant) => new(id, $"{name} ({m.Kind}{(variant == null ? "" : ", " + variant)})",
                                                          vision, context ?? FallbackContext, context != null);
             list.Add(Make(m.Id, null));
@@ -70,6 +70,9 @@ internal static class VsCodeConfig
 
     private static int? Context(string text, ConfigFile.Model m)
     {
+        if (m.Kind == "exllamav3")
+            return Regex.Match(text, @"--max-seq-len\s+(\d+)") is { Success: true } x && int.Parse(x.Groups[1].Value) > 0
+                ? int.Parse(x.Groups[1].Value) : null;
         if (m.Kind == "llama.cpp")
             return Regex.Match(text, @"(?<![\w-])(?:-c|--ctx-size)\s+(\d+)") is { Success: true } c && int.Parse(c.Groups[1].Value) > 0
                 ? int.Parse(c.Groups[1].Value) : null;

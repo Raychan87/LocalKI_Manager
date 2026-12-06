@@ -238,6 +238,8 @@ internal partial class App : Application, IManagerHost
             window.LoadClicked += id => _ = c.LoadModelAsync(id);
             window.UnloadClicked += id => _ = c.UnloadModelAsync(id);
             window.UpdateClicked += w => _ = c.UpdateAsync(w);
+            window.UninstallClicked += w => _ = c.UninstallAsync(w);
+            window.DeleteOldClicked += w => _ = c.DeleteOldAsync(w);
             window.ChatClicked += OpenChat;
             window.TranslateClicked += OpenTranslate;
             window.Closing += (_, e) =>
@@ -269,6 +271,9 @@ internal partial class App : Application, IManagerHost
 
     public async Task<bool> ConfirmAsync(string title, string text) =>
         await MessageWindow.ShowAsync(title, text, HintKind.Info, ["Abbrechen", "OK"], 1) == 1;
+
+    public Task<bool[]?> ChooseAsync(string title, string text, IReadOnlyList<(string Label, string? Hint)> options, string okText) =>
+        ChoiceWindow.ShowAsync(title, text, options, okText);
 
     public Task MessageAsync(string title, string text, HintKind kind) =>
         MessageWindow.ShowAsync(title, text, kind, ["OK"]);

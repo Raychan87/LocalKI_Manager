@@ -25,6 +25,12 @@ internal interface IManagerHost
     /// <summary>Meldungsfenster mit OK.</summary>
     Task MessageAsync(string title, string text, HintKind kind);
 
+    /// <summary>
+    /// Rückfrage mit Häkchen (alle zunächst aus) und einem Knopf für die gefährliche Aktion (rot).
+    /// Ergebnis: Zustand der Häkchen, null = abgebrochen.
+    /// </summary>
+    Task<bool[]?> ChooseAsync(string title, string text, IReadOnlyList<(string Label, string? Hint)> options, string okText);
+
     /// <summary>Neu erzeugten API-Key zeigen (und in die Zwischenablage legen).</summary>
     Task ShowNewKeyAsync(string key);
 
@@ -399,10 +405,11 @@ internal sealed class ManagerController : IDisposable
         string swapExe = Path.GetFileName(SwapClient.Exe);
         string text = updated
             ? $"{name} {v?.IsNew ?? ""} installieren?\n\n{Updater.Description(w)}"
-              + (w is Tool.ComfyUI or Tool.Strata ? "\n\nllama-swap wird danach neu gestartet." : "")
+              + (w is Tool.ComfyUI or Tool.Strata or Tool.ExLlama ? "\n\nllama-swap wird danach neu gestartet." : "")
             : $"{name} von {v?.Installed ?? "?"} auf {v?.IsNew ?? "die neueste Version"} aktualisieren?\n\n"
               + (w == Tool.ComfyUI ? "ComfyUI wird dafür entladen."
                  : w == Tool.Strata ? "Strata wird dafür beendet."
+                 : w == Tool.ExLlama ? "Alle Modelle werden dafür entladen. Der alte Stand bleibt als TabbyAPI_alt erhalten."
                  : w == Tool.Ffmpeg ? "Die alte Version bleibt als ffmpeg_alt erhalten."
                  : "Alle Modelle werden entladen und llama-swap kurz beendet.")
               + (w == Tool.LlamaCpp ? "\nDie alte Version bleibt als llama.cpp_alt erhalten." : "")
@@ -417,15 +424,92 @@ internal sealed class ManagerController : IDisposable
         host.Hint($"{name} wird {(updated ? "installiert" : "aktualisiert")} … (Fortschritt im Statusfenster)", HintKind.Info);
         host.ShowStatus();
         string? error = await Updater.RefreshAsync(w, Swap);
-        if (w is Tool.LlamaSwap or Tool.LlamaCpp || (updated && w is Tool.ComfyUI or Tool.Strata))
+        if (w is Tool.LlamaSwap or Tool.LlamaCpp || (updated && w is Tool.ComfyUI or Tool.Strata or Tool.ExLlama))
             startingUntil = DateTime.Now.AddSeconds(30);
         if (error == null)
             host.Hint($"{name} ist {(updated ? "installiert" : "aktualisiert")}."
-                      + (updated && w == Tool.Strata ? " Modell einrichten: docs/install.de.md, Schritt 4." : ""), HintKind.Info);
+                      + (updated && w == Tool.Strata ? " Modell einrichten: docs/install.de.md, Schritt 4." : "")
+                      + (updated && w == Tool.ExLlama && OperatingSystem.IsWindows() ? " Modelle: Rechtsklick → Modelle … → Reiter exllamav3." : ""), HintKind.Info);
         else
             await host.MessageAsync("Local KI Manager", $"{name}: {(updated ? "Die Installation" : "Das Update")} hat nicht geklappt.\n\n{error}",
                                     HintKind.Error);
         await Updater.CheckAsync();
+        await host.RefreshDisplayAsync();
+    }
+
+    /// <summary>Werkzeug deinstallieren – Dialog mit Häkchen für Modelle und config.yaml-Einträge.</summary>
+    public async Task UninstallAsync(Tool w)
+    {
+        if (!Updater.Uninstallable(w) || Updater.Running != null) return;
+        string name = Updater.GetName(w);
+        host.Hint($"{name}: Größe wird ermittelt …", HintKind.Info);
+        UninstallPlan plan = await Task.Run(() => Updater.Plan(w));
+        List<string> old = Updater.OldVersions(w);
+        long oldBytes = await Task.Run(() => Updater.Size(old));
+
+        var text = new System.Text.StringBuilder($"{name} wirklich deinstallieren?\n\nGelöscht wird:\n");
+        if (plan.Program.Count == 0 && old.Count == 0) text.Append("  (keine Programmdateien gefunden)\n");
+        else if (w == Tool.ComfyUI)
+            text.Append($"  {Updater.Rel(Paths.ComfyUI)} – Programm und Python ({Updater.SizeText(plan.ProgramBytes)})\n");
+        else
+            foreach (string p in plan.Program) text.Append($"  {Updater.Rel(p)}\n");
+        if (w != Tool.ComfyUI && plan.ProgramBytes > 0) text.Append($"  zusammen {Updater.SizeText(plan.ProgramBytes)}\n");
+        foreach (string p in old) text.Append($"  {Updater.Rel(p)} (alte Version)\n");
+        if (old.Count > 0) text.Append($"  alte Versionen zusammen {Updater.SizeText(oldBytes)}\n");
+        if (w == Tool.Strata && OperatingSystem.IsWindows()) text.Append("  der Strata-Eintrag im Benutzer-PATH\n");
+        if (plan.Kept.Count > 0)
+            text.Append("\nBleibt erhalten:\n  " + string.Join(", ", plan.Kept.Select(Path.GetFileName)) + " (in " + Updater.Rel(Path.Combine(Paths.ComfyUI, "ComfyUI")) + ")\n"
+                        + "  Eine spätere Neuinstallation übernimmt diese Ordner.\n");
+        text.Append("\nDas lässt sich nicht rückgängig machen.");
+
+        var options = new List<(string Label, string? Hint)>();
+        int modelIndex = -1, entryIndex = -1;
+        if (plan.Models.Count > 0)
+        {
+            modelIndex = options.Count;
+            options.Add(("Auch die Modelle löschen", $"{plan.ModelLabel}, {Updater.SizeText(plan.ModelBytes)}"
+                         + (w == Tool.ComfyUI ? ". Ohne Häkchen bleiben sie für eine Neuinstallation liegen." : "")));
+        }
+        if (plan.Entries.Count > 0)
+        {
+            entryIndex = options.Count;
+            options.Add(($"Auch die {plan.Entries.Count} Einträge aus config.yaml entfernen",
+                         string.Join(", ", plan.Entries.Take(6)) + (plan.Entries.Count > 6 ? ", …" : "")
+                         + ". Ohne Häkchen werden sie nur ausgeblendet, solange das Werkzeug fehlt; entfernte Einträge"
+                         + " kommen bei einer Neuinstallation nicht von selbst zurück."));
+        }
+
+        bool[]? choice = await host.ChooseAsync("Local KI Manager – Deinstallieren", text.ToString(), options, "Deinstallieren");
+        if (choice == null) return;
+        bool models = modelIndex >= 0 && choice[modelIndex];
+        bool entries = entryIndex >= 0 && choice[entryIndex];
+
+        host.Hint($"{name} wird deinstalliert … (Fortschritt im Statusfenster)", HintKind.Info);
+        host.ShowStatus();
+        if (w == Tool.ComfyUI) ImageMcp.Stop();   // der Bild-MCP läuft mit dem Python von ComfyUI
+        string? error = await Updater.UninstallAsync(plan, models, entries, Swap);
+        startingUntil = DateTime.Now.AddSeconds(30);
+        if (error == null) host.Hint($"{name} ist deinstalliert.", HintKind.Info);
+        else await host.MessageAsync("Local KI Manager", $"{name}: Nicht alles ließ sich löschen.\n\n{error}\n\n"
+                                     + "Läuft noch ein Programm, das die Dateien benutzt? Dann beenden und noch einmal deinstallieren.", HintKind.Error);
+        await Updater.CheckAsync();
+        await host.RefreshDisplayAsync();
+    }
+
+    /// <summary>Alte Versionen (…_alt) eines Werkzeugs löschen – nach Rückfrage mit Ordnern und Größe.</summary>
+    public async Task DeleteOldAsync(Tool w)
+    {
+        List<string> old = Updater.OldVersions(w);
+        if (old.Count == 0) return;
+        long bytes = await Task.Run(() => Updater.Size(old));
+        string name = Updater.GetName(w);
+        string list = string.Join("\n", old.Select(p => "  " + Updater.Rel(p)));
+        if (!await host.AskAsync("Local KI Manager – Alte Versionen löschen",
+                $"Alte Versionen von {name} löschen?\n\n{list}\n\nzusammen {Updater.SizeText(bytes)} – das lässt sich nicht rückgängig machen."))
+            return;
+        string? error = await Updater.DeleteOldAsync(w);
+        if (error == null) host.Hint($"Alte Versionen von {name} gelöscht ({Updater.SizeText(bytes)}).", HintKind.Info);
+        else await host.MessageAsync("Local KI Manager", $"{name}: Nicht alles ließ sich löschen.\n\n{error}", HintKind.Error);
         await host.RefreshDisplayAsync();
     }
 

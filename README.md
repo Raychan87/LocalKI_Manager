@@ -10,12 +10,12 @@ Local AI on a Windows PC with an NVIDIA graphics card: chat/code models and imag
   VS Code (Copilot) · Copilot CLI · other OpenAI-compatible clients
                 │  OpenAI API (/v1)          │  MCP (image tools)
                 ▼                            ▼
-  ┌──────────────── llama-swap  :9292 ────────────────┐     ComfyUI-MCP :9294
-  │  starts the right model, switches the GPU over      │◄────(recipes)
-  ├──────────────┬────────────────┬─────────────────────┤
-  │ Strata       │ llama.cpp      │ ComfyUI             │
-  │ code/agent   │ GGUF models    │ image models        │
-  └──────────────┴────────────────┴─────────────────────┘
+  ┌─────────────────── llama-swap  :9292 ───────────────────┐     ComfyUI-MCP :9294
+  │  starts the right model, switches the GPU over          │◄────(recipes)
+  ├────────────┬──────────────┬──────────────┬──────────────┤
+  │ Strata     │ llama.cpp    │ exllamav3    │ ComfyUI      │
+  │ code/agent │ GGUF models  │ EXL3 models  │ image models │
+  └────────────┴──────────────┴──────────────┴──────────────┘
         only one of them runs on the GPU at a time
 ```
 
@@ -55,19 +55,20 @@ LokalKI\
 ├─ Config\
 │  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml with key, not in the repo)
 │  ├─ Strata\                strata-serve.ps1 (starts Strata for llama-swap)
+│  ├─ TabbyAPI\              tabby-serve.py (starts TabbyAPI/exllamav3 for llama-swap)
 │  └─ VSCode\                mcp.json.vorlage, chat agent Schnell.agent.md
-├─ Tools\                    external, not in the repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\
-└─ Data\                     not in the repo: Models\, Strata\, Images\, Logs\, Downloads\
+├─ Tools\                    external, not in the repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\, TabbyAPI\, uv\
+└─ Data\                     not in the repo: Models\ (GGUF; exl3\ for EXL3), Strata\, Images\, Logs\, Downloads\
 ```
 
 All paths are **relative** to the LokalKI folder – it can live anywhere and be copied. Only Strata is installed permanently (data folder `Data\Strata`).
 
 | Part | What it does |
 |---|---|
-| **Local KI Manager** | Tray program: LED status, status window (loaded models, RAM/VRAM/GPU/CPU, image progress, tokens/s), preload a model, updates for llama-swap, llama.cpp, ComfyUI and Strata, autostart, image MCP as a service, links the custom ComfyUI nodes. The AI only runs while the program is running. |
+| **Local KI Manager** | Tray program: LED status, status window (loaded models, RAM/VRAM/GPU/CPU, image progress, tokens/s), preload a model, install and update llama-swap, llama.cpp, ComfyUI, Strata and exllamav3 (everything except llama-swap is optional), autostart, image MCP as a service, links the custom ComfyUI nodes. The AI only runs while the program is running. |
 | **ComfyUI-MCP** | MCP server for VS Code/Copilot (HTTP on port 9294 or stdio): offers image tools and turns them into ComfyUI jobs based on **recipes** (model + workflow + settings). Custom ComfyUI nodes in `custom_nodes\`, e.g. paint by numbers (prints the original line art; A5, A4 or A3, portrait or landscape) and a ToonOut loader (anime cut-out for animated stickers). |
 | **Local KI Chat** | Dedicated chat program for llama-swap and the image MCP – on the PC or over the network (see below). |
-| **Config** | llama-swap template with all models, Strata start script, VS Code templates |
+| **Config** | llama-swap template with all models, start scripts for Strata and TabbyAPI (exllamav3), VS Code templates |
 
 ## Setup (short)
 
@@ -78,23 +79,26 @@ In detail: **[docs/install.md](docs/install.md)**.
 3. On first start the Manager sets up everything needed:
    - creates `Config\llama-swap\config.yaml` from the template,
    - generates an API key and sets it as the environment variable `LLAMA_SWAP_KEY`,
-   - offers to install missing programs: **llama-swap** and **llama.cpp** (required), **ComfyUI** and **ffmpeg** (optional, preselected), **Strata** (optional).
-4. Add models: GGUF files go to `Data\Models` (names are in `config.yaml`), image models to `Tools\ComfyUI\ComfyUI\models` (in the chat, `list_recipes` shows what is missing), Strata model see [docs/install.md](docs/install.md).
+   - offers to install missing programs: **llama-swap** (required), **llama.cpp**, **ComfyUI** and **ffmpeg** (optional, preselected), **Strata** and **exllamav3** (optional).
+4. Add models: GGUF files go to `Data\Models` (names are in `config.yaml`), EXL3 models to `Data\Models\exl3` (one folder per model), image models to `Tools\ComfyUI\ComfyUI\models` (in the chat, `list_recipes` shows what is missing), Strata model see [docs/install.md](docs/install.md).
 
 ## Managing
 
 Buttons **Modelle** (models) and **Bilder** (images) in the status window (or right-click the tray icon).
 
-### llama.cpp models
+### Models
 
-<img src="docs/images/llama_manager.png" alt="llama.cpp models window" width="800">
+<img src="docs/images/llama_manager.png" alt="Models window" width="800">
+
+One tab per engine: **llama.cpp**, **Strata**, **exllamav3**. If an engine is not installed yet, its tab offers **„Installieren …“** (install).
 
 - Search models on **Hugging Face** (capabilities and "does it fit on the graphics card?" shown before downloading) or pick a GGUF file.
 - Settings: GPU/CPU, context, KV cache, image understanding (mmproj) and more.
 - Memory requirement as an estimate; **„Laden & VRAM messen“** (load & measure VRAM) also gives the real value.
 - **ID** = name of the model in the API (`model`); the displayed name can be chosen freely.
 - **Strata models:** details of the preset (context, image understanding, drafting, KV cache, optimized yes/no, last used), the ID to copy, and **„Optimieren …“** (optimize): Strata searches the fastest settings for this PC (`strata tune auto`, quick about 20 minutes or thorough up to 2 hours) and keeps them with the preset.
-- Remove entries, including Strata entries. New Strata presets: tray → *Strata-Modelle …* (Strata models).
+- Remove entries, including Strata entries. New Strata presets: **„+ Strata-Launcher …“** in the Strata tab or tray → *Strata-Modelle …* (Strata models).
+- **exllamav3** (EXL3 models, NVIDIA only, runs entirely in VRAM): search on Hugging Face – one variant per bpw (bits per weight), with "does it fit?" – or take an EXL3 folder (*+ EXL3-Ordner …*); settings: context, KV cache (FP16, 8, 6 or 4 bit), image understanding, unload after. Runs via [TabbyAPI](https://github.com/theroyallab/tabbyAPI) with its own Python environment (set up with uv); the status window offers an update whenever TabbyAPI moves to a new exllamav3 version.
 
 ### Images & recipes (ComfyUI)
 
@@ -120,11 +124,13 @@ Tray → *Einstellungen …* (settings), two tabs:
 
 Copy the API key of the local AI with tray → *API-Key kopieren* (copy API key).
 
-Tray → *VS-Code-Konfiguration …* (VS Code configuration) shows the model entries for VS Code to copy into `"models": [ … ]` – generated from the llama.cpp and Strata models set up in the Manager, with the local or network address.
+Tray → *VS-Code-Konfiguration …* (VS Code configuration) shows the model entries for VS Code to copy into `"models": [ … ]` – generated from the llama.cpp, Strata and exllamav3 models set up in the Manager, with the local or network address.
 
 New entries are added to a marked section at the end of `models:` in `config.yaml` (with a backup in `Data\Backup\config` first) and may be adjusted afterwards.
 
 If an optional part or a model file is missing, the Manager hides the affected models (they do not appear in any model list). You can install missing parts at any time in the status window under **Versionen → „fehlt → installieren“** (versions → missing → install).
+
+The **✕** at the end of a line in **Versionen** uninstalls a tool (except llama-swap), after a confirmation that lists what gets deleted. Two checkboxes decide whether its models and its entries in `config.yaml` go as well; both are off by default. For ComfyUI, `custom_nodes`, `output` and `user` always stay, and so do the models unless you tick the box. A later reinstall takes them over. **„alt löschen“** (delete old) removes the old versions an update left behind (`…_alt`).
 
 ## Usage
 

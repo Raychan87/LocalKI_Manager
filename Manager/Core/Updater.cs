@@ -1,21 +1,22 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Local_KI_Manager;
 
-internal enum Tool { LlamaSwap, LlamaCpp, ComfyUI, Ffmpeg, Strata }
+internal enum Tool { LlamaSwap, LlamaCpp, ComfyUI, Ffmpeg, Strata, ExLlama }
 
 internal sealed record VersionRow(Tool Tool, string Name, string? Installed, string? IsNew, string? Error);
 
 /// <summary>
-/// Versionen von llama-swap, llama.cpp, ComfyUI, ffmpeg und Strata ermitteln, mit GitHub vergleichen, aktualisieren –
-/// und fehlende Teile neu installieren. Pflicht sind llama-swap und llama.cpp, der Rest ist optional.
+/// Versionen von llama-swap, llama.cpp, ComfyUI, ffmpeg, Strata und exllamav3 ermitteln, mit GitHub vergleichen, aktualisieren –
+/// und fehlende Teile neu installieren. Pflicht ist nur llama-swap, der Rest ist optional.
 /// Vor jedem Update werden die betroffenen Modelle entladen bzw. llama-swap beendet.
 /// </summary>
-internal sealed class Updater : IDisposable
+internal sealed partial class Updater : IDisposable
 {
     private readonly HttpClient gh = new() { Timeout = TimeSpan.FromSeconds(20) };
     private readonly HttpClient dl = new() { Timeout = TimeSpan.FromMinutes(30) };
@@ -33,10 +34,11 @@ internal sealed class Updater : IDisposable
         (Tool.ComfyUI, "ComfyUI", "comfyanonymous/ComfyUI"),
         (Tool.Ffmpeg, "ffmpeg", "GyanD/codexffmpeg"),
         (Tool.Strata, "Strata", "Niko1221/Strata"),
+        (Tool.ExLlama, "exllamav3", "theroyallab/tabbyAPI"),   // über TabbyAPI; Version = die von TabbyAPI vorgegebene exllamav3
     };
 
     public static IEnumerable<Tool> All => Items.Select(x => x.W);
-    public static bool Required(Tool w) => w is Tool.LlamaSwap or Tool.LlamaCpp;
+    public static bool Required(Tool w) => w is Tool.LlamaSwap;
     /// <summary>ffmpeg: Windows in Tools\ffmpeg (vom Manager geladen), Linux aus dem Systempaket (im PATH).</summary>
     private static string? FfmpegExe => OperatingSystem.IsWindows()
         ? Path.Combine(Paths.Root, "Tools", "ffmpeg", "bin", "ffmpeg.exe")
@@ -54,6 +56,7 @@ internal sealed class Updater : IDisposable
         Tool.ComfyUI => Setup.ComfyPresent(),
         Tool.Ffmpeg => FfmpegExe is string f && File.Exists(f),
         Tool.Strata => Setup.StrataPresent(),
+        Tool.ExLlama => Setup.TabbyPresent(),
         _ => false,
     };
 
@@ -62,19 +65,21 @@ internal sealed class Updater : IDisposable
         ? w switch
         {
             Tool.LlamaSwap => "schaltet die Modelle um (Port 9292) – Pflicht, ca. 20 MB",
-            Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – Pflicht, ca. 600 MB",
+            Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13) – ca. 600 MB",
             Tool.ComfyUI => "Bilder erzeugen, für den Bild-MCP – ca. 2 GB Download, entpackt ca. 6 GB",
             Tool.Ffmpeg => "für animierte WEBM-Sticker – ca. 115 MB",
             Tool.Strata => "schnelle Code-/Agent-Modelle, wird fest installiert; Modell danach selbst einrichten (docs\\install.de.md, Schritt 4)",
+            Tool.ExLlama => "führt EXL3-Modelle aus (nur NVIDIA) – TabbyAPI mit eigener Python-Umgebung (PyTorch mit CUDA) per uv, Konsolenfenster, ca. 6 GB",
             _ => "",
         }
         : w switch
         {
             Tool.LlamaSwap => "schaltet die Modelle um (Port 9292) – Pflicht, ca. 20 MB",
-            Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13 oder 12 je nach Treiber, ohne NVIDIA Vulkan) – Pflicht, ca. 600 MB",
+            Tool.LlamaCpp => "führt GGUF-Modelle aus (CUDA 13 oder 12 je nach Treiber, ohne NVIDIA Vulkan) – ca. 600 MB",
             Tool.ComfyUI => "Bilder erzeugen, für den Bild-MCP – per git mit eigener Python-Umgebung (PyTorch mit CUDA), ca. 6 GB; braucht git und python3-venv",
             Tool.Ffmpeg => "für animierte WEBM-Sticker – Systempaket: sudo apt install ffmpeg",
             Tool.Strata => "schnelle Code-/Agent-Modelle, Installation mit dem install.sh von Strata (Terminalfenster); Modell danach selbst einrichten",
+            Tool.ExLlama => "führt EXL3-Modelle aus (nur NVIDIA) – TabbyAPI mit eigener Python-Umgebung (PyTorch mit CUDA) per uv, Terminalfenster, ca. 6 GB",
             _ => "",
         };
 
@@ -94,7 +99,8 @@ internal sealed class Updater : IDisposable
     public IReadOnlyList<VersionRow> Lines =>
         Items.Select(x => state.TryGetValue(x.W, out VersionRow? z) ? z : new VersionRow(x.W, x.Name, null, null, null)).ToList();
 
-    public string GetName(Tool w) => Items.First(x => x.W == w).Name;
+    public string GetName(Tool w) => ToolName(w);
+    public static string ToolName(Tool w) => Items.First(x => x.W == w).Name;
 
     // ------------------------------------------------------------------ Pruefen
 
@@ -111,8 +117,9 @@ internal sealed class Updater : IDisposable
                 if (!Installable(w)) { state[w] = new VersionRow(w, name, inst, null, error); continue; }   // Systempaket
                 try
                 {
-                    // "latest" = stabiler Release (bei llama.cpp v1.x, nicht die taeglichen bNNNNN-Builds)
-                    string? tag = (await ReleaseAsync(repo))?.Tag;
+                    // "latest" = stabiler Release (bei llama.cpp v1.x, nicht die taeglichen bNNNNN-Builds);
+                    // exllamav3: die Version, die TabbyAPI gerade vorgibt (TabbyAPI selbst hat keine Releases)
+                    string? tag = w == Tool.ExLlama ? await ExLlama.LatestAsync(gh) : (await ReleaseAsync(repo))?.Tag;
                     bool oldBuild = w == Tool.LlamaCpp && inst != null && inst.StartsWith('b');
                     if (tag != null && (inst == null || oldBuild || Compare(tag, inst) > 0)) updated = tag;
                 }
@@ -165,6 +172,9 @@ internal sealed class Updater : IDisposable
                 string c = await OutputAsync(Platform.Shell("strata --version"));
                 m = Regex.Match(c, @"(\d+\.\d+\.\d+)");
                 return m.Success ? "v" + m.Groups[1].Value : null;
+
+            case Tool.ExLlama:
+                return Setup.TabbyPresent() ? ExLlama.InstalledVersion() ?? "?" : null;
         }
         return null;
     }
@@ -224,9 +234,11 @@ internal sealed class Updater : IDisposable
                     await FfmpegAsync();
                     break;
                 case Tool.Strata: if (updated) await InstallStrataAsync(); else await StrataAsync(swap); break;
+                case Tool.ExLlama: await TabbyAsync(swap, updated); break;
             }
-            // Neu installiertes ComfyUI/Strata: llama-swap neu starten, damit deren Modelle nicht mehr ausgeblendet sind
-            if (updated && startSwap && (w is Tool.ComfyUI or Tool.Strata) && File.Exists(SwapClient.Exe))
+            // Neu installiertes ComfyUI/Strata/exllamav3 (und llama.cpp ohne Neustart): llama-swap neu starten,
+            // damit deren Modelle nicht mehr ausgeblendet sind
+            if (updated && startSwap && (w is Tool.ComfyUI or Tool.Strata or Tool.ExLlama) && File.Exists(SwapClient.Exe))
             {
                 ProgressInfo = "starte llama-swap neu …";
                 await StopAllAsync(swap);
@@ -436,10 +448,13 @@ internal sealed class Updater : IDisposable
         if (code != 0) throw new Exception($"Entpacken fehlgeschlagen (tar Code {code}). Windows 10 kann evtl. kein 7z – dann {name} von Hand nach Tools\\ComfyUI entpacken.");
         string source = Directory.GetDirectories(disabled).FirstOrDefault(d => Directory.Exists(Path.Combine(d, "python_embeded")))
                         ?? throw new Exception("python_embeded nicht im Archiv gefunden");
-        if (Directory.Exists(Paths.ComfyUI)) Directory.Move(Paths.ComfyUI, Paths.ComfyUI + "_alt_" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        bool leftover = ComfyIsLeftover();   // Rest einer Deinstallation: Modelle, eigene Knoten usw. übernehmen
+        string? aside = Directory.Exists(Paths.ComfyUI) ? Paths.ComfyUI + "_alt_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") : null;
+        if (aside != null) Directory.Move(Paths.ComfyUI, aside);
         Directory.Move(source, Paths.ComfyUI);
         Directory.Delete(disabled, true);
         File.Delete(archive);
+        if (leftover) RestoreComfyLeftovers(aside);
 
         // Zusatzknoten, die Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft CustomNodes.Check
         await RecipeNodesAsync();
@@ -456,7 +471,9 @@ internal sealed class Updater : IDisposable
         if (Setup.FindInPath("python3") == null) throw new Exception("python3 fehlt: sudo apt install python3 python3-venv");
         Release rel = await ReleaseAsync("comfyanonymous/ComfyUI") ?? throw new Exception("kein Release gefunden");
         string index = await TorchIndexAsync();
-        if (Directory.Exists(Paths.ComfyUI)) Directory.Move(Paths.ComfyUI, Paths.ComfyUI + "_alt_" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        bool leftover = ComfyIsLeftover();   // Rest einer Deinstallation: Modelle, eigene Knoten usw. übernehmen
+        string? aside = Directory.Exists(Paths.ComfyUI) ? Paths.ComfyUI + "_alt_" + DateTime.Now.ToString("yyyyMMdd-HHmmss") : null;
+        if (aside != null) Directory.Move(Paths.ComfyUI, aside);
         Directory.CreateDirectory(Paths.ComfyUI);
         ProgressInfo = "ComfyUI wird installiert (Terminalfenster, einige Minuten) …";
         int code = await Platform.TerminalAsync(
@@ -470,6 +487,7 @@ internal sealed class Updater : IDisposable
         if (code != 0 || !Setup.ComfyPresent())
             throw new Exception($"Installation endete mit Code {code}. Fehlt python3-venv? sudo apt install python3-venv " +
                                 "(Protokoll: Data/Logs/comfyui-install.log, falls kein Terminal da war)");
+        if (leftover) RestoreComfyLeftovers(aside);
 
         // Zusatzknoten, die Rezepte brauchen (Hochskalieren in Kacheln); eigene Knoten verknüpft CustomNodes.Check
         await RecipeNodesAsync();
@@ -543,6 +561,118 @@ internal sealed class Updater : IDisposable
             Paths.Root);
         Setup.RefreshPath();
         if (!Setup.StrataPresent()) throw new Exception($"Strata ist nach der Installation nicht zu finden (Code {code}).");
+    }
+
+    /// <summary>
+    /// exllamav3 über TabbyAPI installieren bzw. aktualisieren: uv (astral-sh/uv) nach Tools\uv, TabbyAPI (Zweig main) nach
+    /// Tools\TabbyAPI, dann holt uv Python 3.12 und installiert TabbyAPI samt PyTorch (CUDA 13 bzw. 12 je nach Treiber) und
+    /// exllamav3 in die venv Tools\TabbyAPI\venv. Bei einem Update bleibt die venv (nur Geändertes wird nachgeladen),
+    /// der alte Quelltext liegt danach in TabbyAPI_alt. Läuft sichtbar im Konsolen- bzw. Terminalfenster.
+    /// </summary>
+    private async Task TabbyAsync(SwapClient swap, bool install)
+    {
+        (int Major, int Minor)? cuda = await SystemInfo.DriverCudaAsync();
+        if (cuda == null)
+            throw new Exception("exllamav3 braucht eine NVIDIA-Grafikkarte mit Treiber – nvidia-smi fehlt oder nennt keine CUDA-Version.");
+        if (cuda is { Major: < 12 } or { Major: 12, Minor: < 8 })
+            throw new Exception($"Der NVIDIA-Treiber kann nur CUDA {cuda.Value.Major}.{cuda.Value.Minor} – exllamav3 braucht mindestens CUDA 12.8. Bitte den Treiber aktualisieren.");
+        string extra = cuda.Value.Major >= 13 ? "cu13" : "cu12";
+
+        // uv: klein, wird jedes Mal frisch geladen
+        Release uvRelease = await ReleaseAsync("astral-sh/uv") ?? throw new Exception("kein uv-Release gefunden");
+        string uvName = OperatingSystem.IsWindows() ? "uv-x86_64-pc-windows-msvc.zip" : "uv-x86_64-unknown-linux-gnu.tar.gz";
+        var uvFile = uvRelease.Files.FirstOrDefault(d => d.Name == uvName);
+        if (uvFile.Url == null) throw new Exception($"{uvName} fehlt im uv-Release {uvRelease.Tag}");
+        string uvTmp = Extract(await LoadAsync(uvFile.Url, uvFile.Name, uvFile.Size));
+        string uvExe = Platform.Exe("uv");
+        string uvSource = Directory.GetFiles(uvTmp, uvExe, SearchOption.AllDirectories).FirstOrDefault()
+                          ?? throw new Exception(uvExe + " nicht im uv-Archiv");
+        Directory.CreateDirectory(Paths.Uv);
+        foreach (string f in Directory.GetFiles(Path.GetDirectoryName(uvSource)!))   // uv und uvx
+            File.Copy(f, Path.Combine(Paths.Uv, Path.GetFileName(f)), true);
+        Directory.Delete(uvTmp, true);
+
+        // TabbyAPI: Quelltext des Zweigs main
+        ProgressInfo = "lade TabbyAPI …";
+        string zip = await LoadAsync("https://api.github.com/repos/theroyallab/tabbyAPI/zipball/main", "tabbyAPI.zip", 0);
+        string tmp = Extract(zip);
+        string source = Directory.GetDirectories(tmp).FirstOrDefault(d => File.Exists(Path.Combine(d, "main.py")))
+                        ?? throw new Exception("main.py nicht im TabbyAPI-Archiv");
+
+        if (!install)
+        {
+            ProgressInfo = "entlade die Modelle …";
+            if (SwapClient.ProcessRunning()) await swap.UnloadAsync();
+            await Task.Delay(2000);
+        }
+        string folder = Paths.TabbyApi, old = folder + "_alt";
+        if (Directory.Exists(folder))
+        {
+            if (Directory.Exists(old)) Directory.Delete(old, true);
+            Directory.Move(folder, old);
+        }
+        Directory.Move(source, folder);
+        Directory.Delete(tmp, true);
+        if (Directory.Exists(Path.Combine(old, "venv")))
+        {
+            Directory.Move(Path.Combine(old, "venv"), Path.Combine(folder, "venv"));   // Umgebung behalten
+            foreach (string f in new[] { "config.yml", "api_tokens.yml" })            // eigene Einstellungen behalten
+                if (File.Exists(Path.Combine(old, f))) File.Copy(Path.Combine(old, f), Path.Combine(folder, f), true);
+        }
+
+        ProgressInfo = (install ? "exllamav3 wird installiert" : "exllamav3 wird aktualisiert")
+                       + (OperatingSystem.IsWindows() ? " (Konsolenfenster, einige Minuten) …" : " (Terminalfenster, einige Minuten) …");
+        string check = "import torch, exllamav3, importlib.metadata as m; print(); print('exllamav3', m.version('exllamav3'), '- PyTorch', torch.__version__, '- CUDA:', torch.cuda.is_available())";
+        int code;
+        if (OperatingSystem.IsWindows())
+        {
+            // Eigene .cmd-Datei: bei Fehlern bleibt das Fenster offen
+            string script = Path.Combine(WorkFolder, "tabby-install.cmd");
+            string uv = Path.Combine(Paths.Uv, "uv.exe");
+            await File.WriteAllTextAsync(script,
+                "@echo off\r\nchcp 65001 >nul\r\n" +
+                $"set \"UV_PYTHON_INSTALL_DIR={Path.Combine(Paths.Uv, "python")}\"\r\n" +
+                $"set \"UV_CACHE_DIR={Path.Combine(Paths.Uv, "cache")}\"\r\n" +
+                "set \"UV_PYTHON_PREFERENCE=only-managed\"\r\n" +
+                $"cd /d \"{folder}\"\r\n" +
+                $"if not exist venv\\Scripts\\python.exe \"{uv}\" venv --python 3.12 venv || goto error\r\n" +
+                // Bis zu drei Versuche: Unter Windows meldet uv gelegentlich "Zugriff verweigert" beim Umbenennen im Cache
+                // (Virenscanner prüft gerade frisch entpackte Dateien); Geladenes bleibt im Cache, der nächste Versuch ist schnell
+                "set tries=0\r\n:install\r\nset /a tries+=1\r\n" +
+                $"\"{uv}\" pip install --python venv\\Scripts\\python.exe \".[{extra}]\" && goto installed\r\n" +
+                "if %tries% geq 3 goto error\r\n" +
+                "echo.\r\necho Fehler beim Installieren - neuer Versuch in 5 Sekunden (%tries% von 3 fehlgeschlagen) ...\r\n" +
+                "ping -n 6 127.0.0.1 >nul\r\ngoto install\r\n:installed\r\n" +   // 5 s warten, auch ohne Konsoleneingabe
+                $"venv\\Scripts\\python.exe -c \"{check}\" || goto error\r\n" +
+                "exit /b 0\r\n" +
+                ":error\r\necho.\r\necho Installation fehlgeschlagen - Fenster schliesst nach Tastendruck.\r\npause >nul\r\nexit /b 1\r\n",
+                new UTF8Encoding(false));
+            code = await Platform.TerminalAsync($"\"{script}\"", "exllamav3-Installation", folder, Paths.Log("exllamav3-install.log"));
+            try { File.Delete(script); } catch { }
+        }
+        else
+        {
+            string uv = Platform.Quote(Path.Combine(Paths.Uv, "uv"));
+            code = await Platform.TerminalAsync(
+                "set -e\n" +
+                $"export UV_PYTHON_INSTALL_DIR={Platform.Quote(Path.Combine(Paths.Uv, "python"))}\n" +
+                $"export UV_CACHE_DIR={Platform.Quote(Path.Combine(Paths.Uv, "cache"))}\n" +
+                "export UV_PYTHON_PREFERENCE=only-managed\n" +
+                $"[ -x venv/bin/python ] || {uv} venv --python 3.12 venv\n" +
+                // bis zu drei Versuche, wie unter Windows
+                "for i in 1 2 3; do\n" +
+                $"  {uv} pip install --python venv/bin/python '.[{extra}]' && break\n" +
+                "  [ \"$i\" = 3 ] && exit 1\n" +
+                "  echo; echo \"Fehler beim Installieren - neuer Versuch in 5 Sekunden ($i von 3 fehlgeschlagen) ...\"; sleep 5\n" +
+                "done\n" +
+                $"venv/bin/python -c \"{check}\"",
+                "exllamav3-Installation", folder, Paths.Log("exllamav3-install.log"));
+        }
+        if (code != 0 || !Setup.TabbyPresent() || ExLlama.InstalledVersion() == null)
+            throw new Exception($"Die Installation endete mit Code {code}." +
+                                (OperatingSystem.IsWindows() ? "" : " Protokoll: Data/Logs/exllamav3-install.log, falls kein Terminal da war.") +
+                                (Directory.Exists(old) ? " Der alte Stand liegt in Tools\\TabbyAPI_alt." : ""));
+        Directory.CreateDirectory(Paths.Exl3Models);
     }
 
     private static async Task StopAllAsync(SwapClient swap)

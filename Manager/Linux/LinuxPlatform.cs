@@ -22,8 +22,8 @@ internal static class LinuxSettings
     }
 
     /// <summary>
-    /// Vorlagen aus dem Paket (/opt/local-ki-manager/template) in den Datenordner kopieren: config.vorlage.linux.yaml und
-    /// strata-serve.sh werden immer erneuert (gehören zum Programm), config.yaml legt Setup.CreateConfig daraus an.
+    /// Vorlagen aus dem Paket (/opt/local-ki-manager/template) in den Datenordner kopieren: config.vorlage.linux.yaml,
+    /// strata-serve.sh und tabby-serve.py werden immer erneuert (gehören zum Programm), config.yaml legt Setup.CreateConfig daraus an.
     /// </summary>
     public static void CopyTemplates()
     {

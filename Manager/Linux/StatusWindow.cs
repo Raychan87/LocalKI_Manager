@@ -26,6 +26,8 @@ internal sealed class StatusWindow : Window
     public event Action<string>? LoadClicked;
     public event Action<string>? UnloadClicked;
     public event Action<Tool>? UpdateClicked;
+    public event Action<Tool>? UninstallClicked;
+    public event Action<Tool>? DeleteOldClicked;
     public event Action? ChatClicked;
     public event Action? TranslateClicked;
 
@@ -73,6 +75,8 @@ internal sealed class StatusWindow : Window
         strip.Children.Add(unload);
 
         view.UpdateClicked += w => UpdateClicked?.Invoke(w);
+        view.UninstallClicked += w => UninstallClicked?.Invoke(w);
+        view.DeleteOldClicked += w => DeleteOldClicked?.Invoke(w);
         var root = new DockPanel();
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
@@ -187,9 +191,12 @@ internal sealed class StatusView : Control
     private DrawingContext? g;
     private double y, width;
     private double contentHeight = 300;
-    private readonly List<(Rect Field, Tool W)> updateFields = new();
+    private readonly List<(Rect Field, Tool W, ToolAction A)> updateFields = new();
+    private (Tool W, ToolAction A)? hover;
 
     public event Action<Tool>? UpdateClicked;
+    public event Action<Tool>? UninstallClicked;
+    public event Action<Tool>? DeleteOldClicked;
 
     public StatusView()
     {
@@ -411,6 +418,25 @@ internal sealed class StatusView : Control
             bool installable = Updater.Installable(v.Tool);
             string inst = missing ? (Updater.Required(v.Tool) ? "fehlt" : "fehlt (optional)") : v.Installed ?? "?";
             double rightX = width - 16;
+            bool idle = z.UpdateRunning == null;
+            // ganz rechts: ✕ = deinstallieren, davor „alt löschen“, wenn ein Update alte Versionen hinterlassen hat
+            if (!missing && Updater.Uninstallable(v.Tool) && z.UpdateRunning != v.Tool)
+            {
+                FormattedText fx = Format("✕", FText, idle ? Dimmed : Ui.Brush("LkBorder"));
+                var field = new Rect(rightX - fx.Width, y, fx.Width, h);
+                g!.DrawText(fx, new Point(field.X, y + (h - fx.Height) / 2));
+                if (idle) updateFields.Add((field, v.Tool, ToolAction.Uninstall));
+                rightX -= fx.Width + 8;
+            }
+            if (z.UpdateRunning != v.Tool && Updater.OldVersions(v.Tool).Count > 0)
+            {
+                FormattedText fo = Format("alt löschen", FSmall, Dimmed);
+                var field = new Rect(rightX - fo.Width, y, fo.Width, h);
+                g!.DrawText(fo, new Point(field.X, y + (h - fo.Height) / 2));
+                g.DrawLine(new Pen(Dimmed, 1), new Point(field.Left, field.Bottom - 3), new Point(field.Right, field.Bottom - 3));
+                if (idle) updateFields.Add((field, v.Tool, ToolAction.DeleteOld));
+                rightX -= fo.Width + 10;
+            }
             if (z.UpdateRunning == v.Tool)
             {
                 string t = z.UpdateText ?? "wird aktualisiert …";
@@ -425,7 +451,7 @@ internal sealed class StatusView : Control
                 var field = new Rect(rightX - ft.Width, y, ft.Width, h);
                 g!.DrawText(ft, new Point(field.X, y + (h - ft.Height) / 2));
                 g.DrawLine(new Pen(Red, 1), new Point(field.Left, field.Bottom - 2), new Point(field.Right, field.Bottom - 2));
-                if (z.UpdateRunning == null) updateFields.Add((field, v.Tool));
+                if (idle) updateFields.Add((field, v.Tool, ToolAction.Update));
                 rightX -= ft.Width + 10;
             }
             else if (missing && !installable)
@@ -451,7 +477,16 @@ internal sealed class StatusView : Control
     {
         base.OnPointerMoved(e);
         Point p = e.GetPosition(this);
-        Cursor = updateFields.Any(f => f.Field.Contains(p)) ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        var hit = updateFields.Where(f => f.Field.Contains(p)).Select(f => ((Tool, ToolAction)?)(f.W, f.A)).FirstOrDefault();
+        Cursor = hit != null ? new Cursor(StandardCursorType.Hand) : Cursor.Default;
+        if (hit != hover)
+        {
+            hover = hit;
+            ToolTip.SetTip(this, hit is (Tool w, ToolAction a) && a != ToolAction.Update
+                ? (a == ToolAction.Uninstall ? Updater.ToolName(w) + " deinstallieren …" : "Alte Versionen von " + Updater.ToolName(w) + " löschen …")
+                : null);
+            ToolTip.SetIsOpen(this, ToolTip.GetTip(this) != null);
+        }
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -459,8 +494,12 @@ internal sealed class StatusView : Control
         base.OnPointerPressed(e);
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         Point p = e.GetPosition(this);
-        foreach (var (field, w) in updateFields)
-            if (field.Contains(p)) { UpdateClicked?.Invoke(w); return; }
+        foreach (var (field, w, a) in updateFields)
+            if (field.Contains(p))
+            {
+                (a switch { ToolAction.Uninstall => UninstallClicked, ToolAction.DeleteOld => DeleteOldClicked, _ => UpdateClicked })?.Invoke(w);
+                return;
+            }
     }
 
     // ------------------------------------------------------------------ Bausteine

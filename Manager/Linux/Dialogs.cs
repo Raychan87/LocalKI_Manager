@@ -99,6 +99,60 @@ internal sealed class MessageWindow : Window
     }
 }
 
+/// <summary>
+/// Rückfrage mit Text, Häkchen (alle zunächst aus) und einem roten Knopf für die Aktion, z. B. „Deinstallieren“.
+/// Ergebnis: Zustand der Häkchen, null = abgebrochen.
+/// </summary>
+internal sealed class ChoiceWindow : Window
+{
+    private readonly TaskCompletionSource<bool[]?> result = new();
+
+    private ChoiceWindow(string title, string text, IReadOnlyList<(string Label, string? Hint)> options, string okText)
+    {
+        Title = title;
+        Icon = Ui.AppIcon();
+        SizeToContent = SizeToContent.WidthAndHeight;
+        CanResize = false;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        var panel = new StackPanel { Margin = new Thickness(20), Spacing = 4, Width = 580 };
+        panel.Children.Add(new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap });
+        var boxes = new List<CheckBox>();
+        foreach (var (label, hint) in options)
+        {
+            var box = new CheckBox { Content = label, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 10, 0, 0) };
+            panel.Children.Add(box);
+            boxes.Add(box);
+            if (!string.IsNullOrEmpty(hint))
+            {
+                TextBlock d = Ui.Text(hint, "hint");
+                d.Margin = new Thickness(28, 0, 0, 0);
+                panel.Children.Add(d);
+            }
+        }
+        Button cancel = Ui.Button("Abbrechen", Close);
+        cancel.IsDefault = true;   // Enter bricht ab – die Aktion braucht einen bewussten Klick
+        cancel.IsCancel = true;
+        Button ok = Ui.Button(okText, () => { result.TrySetResult(boxes.Select(b => b.IsChecked == true).ToArray()); Close(); });
+        ok.Background = Ui.Brush("LkRed");
+        ok.Foreground = Brushes.White;
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
+        row.Children.Add(cancel);
+        row.Children.Add(ok);
+        panel.Children.Add(row);
+        Content = panel;
+        Opened += (_, _) => cancel.Focus();
+        Closed += (_, _) => result.TrySetResult(null);
+    }
+
+    public static Task<bool[]?> ShowAsync(string title, string text, IReadOnlyList<(string Label, string? Hint)> options, string okText)
+    {
+        var w = new ChoiceWindow(title, text, options, okText);
+        w.ShowAndFocus();
+        return w.result.Task;
+    }
+}
+
 /// <summary>Erster Start: Datenordner wählen (Standard ~/LocalKI). Ergebnis: Pfad oder null (abgebrochen).</summary>
 internal sealed class DataFolderWindow : Window
 {
@@ -196,7 +250,7 @@ internal sealed class SetupWindow : Window
             var box = new CheckBox
             {
                 Content = updater.GetName(w) + (required ? "  (Pflicht)" : "  (optional)"),
-                IsChecked = required, IsEnabled = !required, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0),
+                IsChecked = required || w == Tool.LlamaCpp, IsEnabled = !required, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 8, 0, 0),
             };
             panel.Children.Add(box);
             TextBlock d = Ui.Text(Updater.Description(w), "hint");

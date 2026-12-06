@@ -5,17 +5,31 @@ using System.Text.RegularExpressions;
 namespace Local_KI_Manager;
 
 /// <summary>
-/// llama.cpp-Modelle verwalten – alles in einem Fenster: links die Modelle aus config.yaml (und noch nicht eingetragene
-/// GGUF-Dateien), rechts Fähigkeiten, Einstellungen (GPU/CPU, Kontext, KV-Cache …) und der geschätzte bzw. gemessene
-/// Grafikspeicher. „Von Hugging Face“ sucht Modelle, zeigt Infos und je Variante, ob sie in die Grafikkarte passt.
+/// Modelle verwalten – ein Fenster mit Reitern je Engine: llama.cpp, Strata, exllamav3. Links die Modelle aus config.yaml
+/// (und noch nicht eingetragene GGUF-Dateien bzw. EXL3-Ordner), rechts Fähigkeiten, Einstellungen (Kontext, KV-Cache …)
+/// und der geschätzte bzw. gemessene Grafikspeicher. „Von Hugging Face“ sucht Modelle, zeigt Infos und je Variante, ob sie
+/// in die Grafikkarte passt. Fehlt die Engine eines Reiters, bietet er die Installation an.
+/// Die exllamav3-Teile stehen in LlamaManagerWindow.Exllama.cs.
 /// </summary>
-internal sealed class LlamaManagerWindow : WindowBase
+internal sealed partial class LlamaManagerWindow : WindowBase
 {
     private const long Reserve = 800L << 20;   // für Windows/Desktop auf der Grafikkarte freihalten
     private static readonly int[] ContextSteps = { 4, 8, 16, 32, 48, 64, 96, 128, 192, 256, 384, 512, 1024 };
 
     private readonly SwapClient swap;
     private readonly Func<Task> restartSwap;
+    private readonly Func<Task> manageStrata;
+    private readonly Func<Tool, Task> install;
+
+    /// <summary>Reiter: welche Engine links in der Liste steht.</summary>
+    private enum Engine { Llama, Strata, Exl }
+    private Engine engine = Engine.Llama;
+    private readonly Button[] tabs = new Button[3];
+    private readonly Button leftA, leftB;
+    // Rechts, wenn die Engine des Reiters fehlt: Hinweis und „Installieren …“
+    private readonly Panel missingPanel;
+    private readonly Label missingTitle, missingText;
+    private readonly Button missingButton;
 
     // ------------------------------------------------------------------ Listeneinträge
     private abstract class Item { }
@@ -30,6 +44,11 @@ internal sealed class LlamaManagerWindow : WindowBase
         public long MmprojSize;
         public bool FileMissing, MmprojMissing;
         public bool IsLlama => Model.Kind == "llama.cpp" && E != null;
+        // exllamav3: Einstellungen, config.json und Größe der Gewichte
+        public ExlSettings? X;
+        public Exl3Config? XConfig;
+        public long XWeights;
+        public bool IsExl => X != null;
         public string Name => Model.Name ?? Model.Id;
     }
     private sealed class FileItem : Item { public string FileName = ""; public GgufInfo? Info; public long Size; }
@@ -91,11 +110,13 @@ internal sealed class LlamaManagerWindow : WindowBase
     public bool MarkChanged { get; private set; }
 
     private long Budget => gpu is { VramTotalMb: > 0 } g ? ((long)g.VramTotalMb << 20) - Reserve : 0;
-    public LlamaManagerWindow(Icon icon, SwapClient swap, Func<Task> restartSwap)
-        : base("Local KI Manager – llama.cpp-Modelle", icon)
+    public LlamaManagerWindow(Icon icon, SwapClient swap, Func<Task> restartSwap, Func<Task> manageStrata, Func<Tool, Task> install)
+        : base("Local KI Manager – Modelle", icon)
     {
         this.swap = swap;
         this.restartSwap = restartSwap;
+        this.manageStrata = manageStrata;
+        this.install = install;
         // Groß genug, dass nichts scrollen muss – aber nie größer als der Bildschirm
         Rectangle work = Screen.FromPoint(Cursor.Position).WorkingArea;
         Size = new Size(Math.Min(S(1360), work.Width), Math.Min(S(880), work.Height));
@@ -111,12 +132,27 @@ internal sealed class LlamaManagerWindow : WindowBase
             Dock = DockStyle.Fill, AutoSize = false, AutoEllipsis = true, TextAlign = ContentAlignment.TopRight, ForeColor = ThemeColors.Dimmed,
             Padding = new Padding(S(16), S(4), 0, 0),
         };
-        top2.Controls.Add(new Label { Text = "llama.cpp-Modelle", Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f) });
+        top2.Controls.Add(new Label { Text = "Modelle", Dock = DockStyle.Left, AutoSize = true, Font = new Font("Segoe UI Semibold", 14f) });
         top2.Controls.Add(gpuText);
         gpuText.BringToFront();   // zuletzt andocken: nimmt den Platz neben dem Titel
 
-        // ---------------- links: Liste + zwei gleich breite Knöpfe nebeneinander
+        // ---------------- links: Reiter, Liste + zwei gleich breite Knöpfe nebeneinander
         var left = new Panel { Dock = DockStyle.Left, Width = S(360), Padding = new Padding(S(12), S(4), S(6), S(12)) };
+        var tabBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = S(46), ColumnCount = 3, RowCount = 1, Padding = new Padding(0, 0, 0, S(8)) };
+        string[] tabNames = { "llama.cpp", "Strata", "exllamav3" };
+        for (int i = 0; i < 3; i++)
+        {
+            tabBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+            var b = MakeButton(tabNames[i], ThemeColors.Surface);
+            b.AutoSize = false;
+            b.Dock = DockStyle.Fill;
+            b.Margin = new Padding(i == 0 ? 0 : S(3), 0, i == 2 ? 0 : S(3), 0);
+            b.Padding = Padding.Empty;
+            var nr = (Engine)i;
+            b.Click += async (_, _) => await SwitchEngineAsync(nr);
+            tabs[i] = b;
+            tabBar.Controls.Add(b, i, 0);
+        }
         list = new ListBox
         {
             Dock = DockStyle.Fill, DrawMode = DrawMode.OwnerDrawVariable, BackColor = ThemeColors.Surface, ForeColor = ThemeColors.Text,
@@ -125,16 +161,16 @@ internal sealed class LlamaManagerWindow : WindowBase
         var leftButtons = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = S(46), ColumnCount = 2, RowCount = 1, Padding = new Padding(0, S(8), 0, 0) };
         leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
         leftButtons.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        Button newHf = MakeButton("+ Hugging Face …", ThemeColors.AccentDark);
-        Button newFile = MakeButton("+ GGUF-Datei …", ThemeColors.Surface);
-        foreach (Button b in new[] { newHf, newFile }) { b.AutoSize = false; b.Dock = DockStyle.Fill; }
-        newHf.Margin = new Padding(0, 0, S(4), 0);
-        newFile.Margin = new Padding(S(4), 0, 0, 0);
-        tips.SetToolTip(newHf, "Modell auf Hugging Face suchen, ansehen und herunterladen");
-        tips.SetToolTip(newFile, "Eine GGUF-Datei von der Platte wählen (wird nach Data\\Models verschoben)");
-        leftButtons.Controls.Add(newHf, 0, 0);
-        leftButtons.Controls.Add(newFile, 1, 0);
+        leftA = MakeButton("+ Hugging Face …", ThemeColors.AccentDark);
+        leftB = MakeButton("+ GGUF-Datei …", ThemeColors.Surface);
+        foreach (Button b in new[] { leftA, leftB }) { b.AutoSize = false; b.Dock = DockStyle.Fill; }
+        leftA.Margin = new Padding(0, 0, S(4), 0);
+        leftB.Margin = new Padding(S(4), 0, 0, 0);
+        leftTips = tips;
+        leftButtons.Controls.Add(leftA, 0, 0);
+        leftButtons.Controls.Add(leftB, 1, 0);
         left.Controls.Add(list);
+        left.Controls.Add(tabBar);
         left.Controls.Add(leftButtons);
 
         right = new Panel { Dock = DockStyle.Fill, Padding = new Padding(S(10), S(4), S(14), S(12)) };
@@ -223,6 +259,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         Row("Bildverständnis", mmproj, mmprojLoad);
         Row("Entladen nach", ttl, Dimmed("Min. ohne Anfrage (0 = nie)"));
         Row("Weitere Parameter", additional);
+        exlArea = BuildExlArea(tips);
         settingsArea = Column();
         settingsArea.Margin = new Padding(0, 0, S(28), 0);
         settingsArea.Controls.Add(Section("Einstellungen"));
@@ -261,7 +298,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         middle.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         var leftColumn = Column();
-        leftColumn.Controls.AddRange(new Control[] { settingsArea, infoArea });
+        leftColumn.Controls.AddRange(new Control[] { settingsArea, exlArea, infoArea });
         middle.Controls.Add(leftColumn, 0, 0);
         middle.Controls.Add(vramArea, 1, 0);
 
@@ -322,8 +359,10 @@ internal sealed class LlamaManagerWindow : WindowBase
         hfButtons.Margin = new Padding(0, S(8), 0, 0);
         Label Small(string t, int left = 0) => new() { Text = t, AutoSize = true, ForeColor = ThemeColors.Dimmed, Anchor = AnchorStyles.Left, Margin = new Padding(left, S(6), S(8), 0) };
         var hfSettings = TextLine(Small("Bildverständnis"), hfMmproj, Small("Läuft auf", S(12)), hfPlacement, Small("Kontext", S(12)), hfContext);
+        hfSettingsLine = hfSettings;
         hfSettings.Margin = new Padding(0, S(8), 0, 0);
         var variantsHeader = TextLine(Section("Variante (Quantisierung)"), Small("kleiner = weniger Speicher, etwas ungenauer · Q4_K_M ist meist ein guter Kompromiss", S(10)));
+        hfVariantsHint = (Label)variantsHeader.Controls[1];
         variantsHeader.Margin = new Padding(0, S(6), 0, 0);
         ((Control)variantsHeader.Controls[0]).Margin = new Padding(0, S(2), 0, 0);
         ((Control)variantsHeader.Controls[1]).Margin = new Padding(S(10), S(6), 0, 0);
@@ -335,7 +374,8 @@ internal sealed class LlamaManagerWindow : WindowBase
         }
         hfTable.RowCount = 0;
         HfRow(new Label { Text = "Von Hugging Face hinzufügen", AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), Margin = new Padding(0) }, SizeType.AutoSize);
-        HfRow(Dimmed("Nur Repos mit GGUF-Dateien. Ohne Download: Fähigkeiten, Größe und ob es in die Grafikkarte passt."), SizeType.AutoSize);
+        hfDescription = Dimmed("Nur Repos mit GGUF-Dateien. Ohne Download: Fähigkeiten, Größe und ob es in die Grafikkarte passt.");
+        HfRow(hfDescription, SizeType.AutoSize);
         HfRow(TextLine(hfSearch, hfSort, hfSearchButton), SizeType.AutoSize);
         HfRow(hfResults, SizeType.Percent, 45);
         HfRow(hfRepo, SizeType.AutoSize);
@@ -347,8 +387,20 @@ internal sealed class LlamaManagerWindow : WindowBase
         HfRow(hfButtons, SizeType.AutoSize);
         hfTable.RowCount = hfTable.RowStyles.Count;
 
+        // ================= Engine fehlt =================
+        missingTitle = new Label { AutoSize = true, Font = new Font("Segoe UI Semibold", 15f), Margin = new Padding(0) };
+        missingText = new Label { AutoSize = true, ForeColor = ThemeColors.Text, Margin = new Padding(0, S(10), 0, 0) };
+        missingButton = MakeButton("Installieren …", ThemeColors.AccentDark);
+        missingButton.Margin = new Padding(0, S(14), 0, 0);
+        var missingColumn = Column();
+        missingColumn.Controls.AddRange(new Control[] { missingTitle, missingText, missingButton });
+        missingPanel = new Panel { Dock = DockStyle.Fill, Visible = false };
+        missingPanel.Controls.Add(missingColumn);
+        missingButton.Click += async (_, _) => await InstallEngineAsync();
+
         right.Controls.Add(detail);
         right.Controls.Add(hf);
+        right.Controls.Add(missingPanel);
         right.SizeChanged += (_, _) => AdjustWidths();
         Controls.Add(right);
         Controls.Add(left);
@@ -358,8 +410,8 @@ internal sealed class LlamaManagerWindow : WindowBase
         list.MeasureItem += MeasureList;
         list.DrawItem += DrawList;
         list.SelectedIndexChanged += (_, _) => SelectionChanged();
-        newHf.Click += (_, _) => ShowHf();
-        newFile.Click += async (_, _) => await ChooseFileAsync();
+        leftA.Click += async (_, _) => await LeftAAsync();
+        leftB.Click += async (_, _) => await LeftBAsync();
 
         foreach (Control c in new Control[] { name, additional }) c.TextChanged += (_, _) => FormChanged();
         foreach (ComboBox c in new[] { placement, cacheType, flash, mmproj }) c.SelectedIndexChanged += (_, _) => FormChanged();
@@ -377,10 +429,15 @@ internal sealed class LlamaManagerWindow : WindowBase
         hfSearchButton.Click += async (_, _) => await HfSearchAsync();
         hfSearch.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await HfSearchAsync(); } };
         hfResults.DrawItem += DrawHfResult;
-        hfResults.SelectedIndexChanged += async (_, _) => { if (hfResults.SelectedItem is HfModel m) await ShowHfRepoAsync(m); };
+        hfResults.SelectedIndexChanged += async (_, _) =>
+        {
+            if (hfResults.SelectedItem is not HfModel m) return;
+            if (hfExl) await ShowHfExlRepoAsync(m); else await ShowHfRepoAsync(m);
+        };
         hfVariants.DrawItem += DrawHfVariant;
         hfVariants.SelectedIndexChanged += (_, _) => CheckHfButton();
         foreach (ComboBox c in new[] { hfPlacement, hfContext, hfMmproj }) c.SelectedIndexChanged += (_, _) => hfVariants.Invalidate();
+        hfVariants.SelectedIndexChanged += (_, _) => HfExlVariantChanged();
         hfLoad.Click += async (_, _) => await HfDownloadAsync();
         hfCancel.Click += (_, _) => { if (download != null) download.Cancel(); else if (current != null) Display(current); };
         hfLink.LinkClicked += (_, _) => { if (hfLink.Tag is string u) Open(u); };
@@ -390,6 +447,7 @@ internal sealed class LlamaManagerWindow : WindowBase
         {
             Dwm.TitleBar(Handle);
             AdjustWidths();
+            SwitchTabLook();
             await LiveAsync();
             await LoadListAsync();
             clock.Start();
@@ -402,9 +460,10 @@ internal sealed class LlamaManagerWindow : WindowBase
     private void AdjustWidths()
     {
         int w = Math.Max(S(300), right.ClientSize.Width - right.Padding.Horizontal - S(4));
-        foreach (Control c in new Control[] { capabilities, warning, hfRow, detailStatus, hfChips, hfInfo, hfStatus })
+        foreach (Control c in new Control[] { capabilities, warning, hfRow, detailStatus, hfChips, hfInfo, hfStatus, missingText })
             c.MaximumSize = new Size(w, 0);
-        int v = Math.Max(S(260), w - settingsArea.PreferredSize.Width - settingsArea.Margin.Horizontal - S(6));
+        Control form = exlArea.Visible ? exlArea : settingsArea;
+        int v = Math.Max(S(260), w - form.PreferredSize.Width - form.Margin.Horizontal - S(6));
         if (bar.Width != v) bar.Width = v;
         vramText.MaximumSize = new Size(v, 0);
     }
@@ -450,32 +509,51 @@ internal sealed class LlamaManagerWindow : WindowBase
         {
             if (current is ModelItem old) selectedId = old.Model.Id;
             else if (current is FileItem d) selectedFile = d.FileName;
+            else if (current is ExlFolderItem x) selectedFile = x.Folder;
         }
         List<Item> entries;
         measurements = VramMeasurements.All();
-        try { entries = await Task.Run(Collect); }
+        Engine tab = engine;
+        try { entries = await Task.Run(() => Collect(tab)); }
         catch (Exception ex) { detailStatus.Text = "config.yaml nicht lesbar: " + ex.Message; return; }
+        if (IsDisposed || tab != engine) return;   // inzwischen anderer Reiter
 
         switchingSelection = true;
         list.BeginUpdate();
         list.Items.Clear();
         foreach (Item p in entries) list.Items.Add(p);
         list.EndUpdate();
-        int index = entries.FindIndex(p => p is ModelItem m && m.Model.Id == selectedId || p is FileItem d && d.FileName == selectedFile);
-        if (index < 0) index = entries.FindIndex(p => p is not Header);
+        int index = entries.FindIndex(p => p is ModelItem m && m.Model.Id == selectedId || p is FileItem d && d.FileName == selectedFile
+                                           || p is ExlFolderItem x && x.Folder == selectedFile);
+        bool missing = EngineMissing(tab);
+        if (index < 0 && !missing) index = entries.FindIndex(p => p is not Header);
         switchingSelection = false;
         lastSelection = -1;
         if (index >= 0) list.SelectedIndex = index;   // löst Anzeigen aus
-        else { current = null; ShowHf(); }
+        else
+        {
+            switchingSelection = true;
+            list.SelectedIndex = -1;
+            switchingSelection = false;
+            current = null;
+            ShowEmpty();
+        }
     }
 
-    private static List<Item> Collect()
+    private static List<Item> Collect(Engine tab)
     {
         var gpuList = new List<ModelItem>();
         var cpuList = new List<ModelItem>();
         var others = new List<ModelItem>();
         foreach (ConfigFile.Model m in ConfigFile.Models().Where(m => m.Id != "comfyui_auto"))   // ComfyUI braucht der Bild-MCP
         {
+            bool mine = tab switch
+            {
+                Engine.Llama => m.Kind is "llama.cpp" or "anderes",
+                Engine.Strata => m.Kind == "Strata",
+                _ => m.Kind == "exllamav3",
+            };
+            if (!mine) continue;
             var p = new ModelItem { Model = m, Group = ConfigFile.GroupOf(m.Id) };
             if (m.Kind == "llama.cpp" && ConfigFile.Block(m.Id) is List<string> block)
             {
@@ -492,14 +570,17 @@ internal sealed class LlamaManagerWindow : WindowBase
                 }
                 (p.E.Placement == Placement.Cpu ? cpuList : gpuList).Add(p);
             }
+            else if (m.Kind == "exllamav3" && ConfigFile.Block(m.Id) is List<string> xblock)
+            {
+                p.Block = xblock;
+                p.X = ExlSettings.FromBlock(xblock);
+                p.Origin = LlamaSettings.Origin(xblock);
+                p.FileMissing = !File.Exists(Path.Combine(p.X.FolderPath, "config.json"));
+                if (!p.FileMissing) { p.XConfig = ExLlama.ReadConfig(p.X.FolderPath); p.XWeights = ExLlama.WeightBytes(p.X.FolderPath); }
+                gpuList.Add(p);
+            }
             else others.Add(p);
         }
-        var files = LlamaModels.Unused().Select(f =>
-        {
-            string path = Path.Combine(LlamaModels.ModelFolder, f);
-            GgufInfo? info = Gguf.Read(path);
-            return new FileItem { FileName = f, Info = info, Size = info?.Total ?? new FileInfo(path).Length };
-        }).ToList();
 
         var entries = new List<Item>();
         void Group(string title, IEnumerable<Item> entryList)
@@ -509,10 +590,33 @@ internal sealed class LlamaManagerWindow : WindowBase
             entries.Add(new Header { Text = title });
             entries.AddRange(l);
         }
-        Group("GRAFIKKARTE", gpuList.OrderBy(p => p.Name));
-        Group("PROZESSOR (CPU)", cpuList.OrderBy(p => p.Name));
-        Group("STRATA UND ANDERE", others.OrderBy(p => p.Name));
-        Group("NICHT EINGETRAGEN (Data\\Models)", files);
+        switch (tab)
+        {
+            case Engine.Llama:
+                var files = LlamaModels.Unused().Select(f =>
+                {
+                    string path = Path.Combine(LlamaModels.ModelFolder, f);
+                    GgufInfo? info = Gguf.Read(path);
+                    return new FileItem { FileName = f, Info = info, Size = info?.Total ?? new FileInfo(path).Length };
+                }).ToList();
+                Group("GRAFIKKARTE", gpuList.OrderBy(p => p.Name));
+                Group("PROZESSOR (CPU)", cpuList.OrderBy(p => p.Name));
+                Group("ANDERE", others.OrderBy(p => p.Name));
+                Group("NICHT EINGETRAGEN (Data\\Models)", files);
+                break;
+            case Engine.Strata:
+                Group("STRATA-PRESETS", others.OrderBy(p => p.Name));
+                break;
+            default:
+                var folders = ExLlama.Unused().Select(f =>
+                {
+                    string path = Path.Combine(Paths.Exl3Models, f);
+                    return new ExlFolderItem { Folder = f, Config = ExLlama.ReadConfig(path), Weights = ExLlama.WeightBytes(path) };
+                }).ToList();
+                Group("GRAFIKKARTE", gpuList.OrderBy(p => p.Name));
+                Group("NICHT EINGETRAGEN (Data\\Models\\exl3)", folders);
+                break;
+        }
         return entries;
     }
 
@@ -563,9 +667,30 @@ internal sealed class LlamaManagerWindow : WindowBase
                 }
                 else if (p.Info != null) rightText = "RAM";
             }
+            else if (p.IsExl)
+            {
+                var parts = new List<string> { p.X!.Short };
+                if (p.XWeights > 0) parts.Add(Gb(p.XWeights));
+                if (p.X.Vision) parts.Add("Bild");
+                if (p.FileMissing) parts.Add("Ordner fehlt!");
+                line2 = string.Join(" · ", parts);
+                if (measurements.GetValueOrDefault(p.Model.Id) is { } meas && meas.Cmd == ExlKey(p.X))
+                { rightText = $"{meas.Gb:0.0} GB"; rightColor = ThemeColors.Text; }
+                else if (!p.FileMissing)
+                {
+                    Estimate s = ExLlama.Calculate(p.XWeights, p.XConfig, p.X.Context, p.X.CacheMode);
+                    rightText = "≈ " + Gb(s.Gpu);
+                    rightColor = Rating(s.Gpu).Color;
+                }
+            }
             else line2 = p.Model.Kind + (p.Model.StrataPreset != null ? $" · Preset {p.Model.StrataPreset}" : "");
             if (loaded.Contains(p.Model.Id)) entry = ThemeColors.Green;
             if (p.FileMissing || p.MmprojMissing || (p.E != null && p.E.VisionMeta && p.E.MmprojPath == null)) entry = ThemeColors.Red;
+        }
+        else if (item is ExlFolderItem ef)
+        {
+            line1 = ef.Folder;
+            line2 = Gb(ef.Weights) + (ef.Config?.Bpw is double bpw ? $" · {bpw:0.##} bpw" : "") + " · noch nicht eingetragen";
         }
         else
         {
@@ -615,7 +740,7 @@ internal sealed class LlamaManagerWindow : WindowBase
     private void Display(Item p)
     {
         current = p;
-        hf.Visible = false;
+        hf.Visible = missingPanel.Visible = false;
         detail.Visible = true;
         filling = true;
         try
@@ -627,7 +752,13 @@ internal sealed class LlamaManagerWindow : WindowBase
             hfRow.Text = "";
             hfRow.Visible = false;
             mmprojLoad.Visible = false;
+            exlArea.Visible = false;
 
+            if (p is ExlFolderItem || p is ModelItem { IsExl: true })
+            {
+                DisplayExl(p);
+                return;
+            }
             if (p is ModelItem m && !m.IsLlama)
             {
                 edited = null;
@@ -641,7 +772,7 @@ internal sealed class LlamaManagerWindow : WindowBase
                 Warn(strata
                     ? "Strata-Modelle stellt Strata selbst ein (Strata-Launcher). „Optimieren …“ lässt Strata die schnellsten Einstellungen für diesen PC suchen. " +
                       "Entfernen löscht auch das Preset in Strata, die Modelldateien in Data\\Strata bleiben."
-                    : "Dieses Modell ist kein llama.cpp-Modell – hier kann es nur entfernt werden.", ThemeColors.Dimmed);
+                    : "Dieses Modell ist kein llama.cpp-, Strata- oder exllamav3-Modell – hier kann es nur entfernt werden.", ThemeColors.Dimmed);
                 settingsArea.Visible = vramArea.Visible = false;
                 save.Visible = discard.Visible = measure.Visible = false;
                 infoArea.Visible = true;
@@ -953,6 +1084,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private void ShowEstimate()
     {
+        if (IsExlCurrent) { ShowExlEstimate(); return; }
         if (edited == null) return;
         GgufInfo? info = CurrentInfo;
         LlamaSettings e = edited;
@@ -1047,6 +1179,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private void Fit()
     {
+        if (IsExlCurrent) { FitExl(); return; }
         if (edited == null || CurrentInfo is not GgufInfo info) return;
         Fit(edited, info, MmprojSize(edited));
         filling = true;
@@ -1083,6 +1216,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private async Task SaveAsync()
     {
+        if (IsExlCurrent) { await SaveExlAsync(); return; }
         if (edited == null || current == null) return;
         LlamaSettings e = edited;
         if (e.Name.Length == 0) { Status("Bitte einen Namen angeben.", ThemeColors.Red); return; }
@@ -1127,7 +1261,8 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private async Task MeasureAsync()
     {
-        if (current is not ModelItem mp || mp.E == null) return;
+        if (current is not ModelItem mp || (mp.E == null && mp.X == null)) return;
+        string key = mp.X != null ? ExlKey(mp.X) : CmdKey(mp.E!);
         if (changed) { Status("Erst speichern – gemessen wird, was in config.yaml steht.", ThemeColors.Yellow); return; }
         if (gpu == null) { Status("Keine NVIDIA-Grafikkarte/nvidia-smi gefunden – Messen geht nicht.", ThemeColors.Red); return; }
         measure.Enabled = save.Enabled = remove.Enabled = false;
@@ -1159,7 +1294,7 @@ internal sealed class LlamaManagerWindow : WindowBase
             GpuInfo? afterwards = await SystemInfo.GpuAsync();
             if (afterwards == null) { Status("nvidia-smi antwortet nicht.", ThemeColors.Red); return; }
             double gb = Math.Max(0, (afterwards.VramUsedMb - before.VramUsedMb) / 1024.0);
-            VramMeasurements.Remember(mp.Model.Id, new VramMeasurements.Measurement(gb, CmdKey(mp.E), DateTime.Now, time.Elapsed.TotalSeconds));
+            VramMeasurements.Remember(mp.Model.Id, new VramMeasurements.Measurement(gb, key, DateTime.Now, time.Elapsed.TotalSeconds));
             measurements = VramMeasurements.All();
             Status($"Gemessen: {gb:0.0} GB Grafikspeicher, geladen in {time.Elapsed.TotalSeconds:0} s. Das Modell bleibt geladen.", ThemeColors.Green);
             await LiveAsync();
@@ -1196,6 +1331,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private async Task RemoveAsync()
     {
+        if (IsExlCurrent) { await RemoveExlAsync(); return; }
         if (current is FileItem d)
         {
             List<string> parts = FileParts(d.FileName).ToList();
@@ -1320,7 +1456,8 @@ internal sealed class LlamaManagerWindow : WindowBase
             MessageBox.Show(this, "Die Änderungen sind noch nicht gespeichert. Verwerfen?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         changed = false;
-        detail.Visible = false;
+        detail.Visible = missingPanel.Visible = false;
+        PrepareHf(engine == Engine.Exl);
         hf.Visible = true;
         switchingSelection = true;
         list.SelectedIndex = -1;
@@ -1348,7 +1485,7 @@ internal sealed class LlamaManagerWindow : WindowBase
             }
             HfReport("suche …", ThemeColors.Yellow);
             string sort = hfSort.SelectedIndex switch { 1 => "likes", 2 => "lastModified", 3 => "trendingScore", _ => "downloads" };
-            List<HfModel> list = await HuggingFace.SearchAsync(t, sort, ct);
+            List<HfModel> list = await HuggingFace.SearchAsync(t, sort, ct, hfExl ? "exl3" : "gguf");
             if (ct.IsCancellationRequested) return;
             foreach (HfModel m in list) hfResults.Items.Add(m);
             HfReport(list.Count == 0 ? "Nichts gefunden." : $"{list.Count} Repos – eins auswählen.", list.Count == 0 ? ThemeColors.Red : ThemeColors.Dimmed);
@@ -1483,6 +1620,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private void DrawHfVariant(object? sender, DrawItemEventArgs e)
     {
+        if (e.Index >= 0 && hfVariants.Items[e.Index] is Exl3Variant xv) { DrawHfExlVariant(e, xv); return; }
         if (e.Index < 0 || hfVariants.Items[e.Index] is not GgufVariant v) return;
         Graphics g = e.Graphics;
         Rectangle r = e.Bounds;
@@ -1507,7 +1645,7 @@ internal sealed class LlamaManagerWindow : WindowBase
     }
 
     private void CheckHfButton() =>
-        hfLoad.Enabled = download == null && hfModel != null && hfVariants.SelectedItem is GgufVariant;
+        hfLoad.Enabled = download == null && hfModel != null && hfVariants.SelectedItem is GgufVariant or Exl3Variant;
 
     private void HfReport(string text, Color color)
     {
@@ -1517,6 +1655,7 @@ internal sealed class LlamaManagerWindow : WindowBase
 
     private async Task HfDownloadAsync()
     {
+        if (hfExl) { await HfExlDownloadAsync(); return; }
         if (hfModel == null || hfVariants.SelectedItem is not GgufVariant v) return;
         string repo = hfModel.Id;
         GgufVariant? proj = hfMmproj.SelectedItem as GgufVariant;

@@ -5,6 +5,8 @@
 # Ordner:
 #   Tools\llama.cpp\     llama-server.exe (CUDA-13-ZIP + cudart-ZIP)
 #   Data\Models\         GGUF-Dateien fuer llama.cpp
+#   Tools\TabbyAPI\     TabbyAPI fuer exllamav3 (venv per uv), Start ueber Config\TabbyAPI	abby-serve.py
+#   Data\Models\exl3\    EXL3-Modelle (je Modell ein Ordner)
 #   Data\Strata\         Strata-Daten (Presets Q4 und Inkling2Mini; Strata selbst ist fest installiert)
 
 # Pflicht-Key fuer Zugriffe (Notebook, Copilot). Nicht weitergeben!
@@ -17,6 +19,7 @@ logTimeFormat: "stampmilli"
 
 macros:
   "llama": Tools/llama.cpp/llama-server.exe --host 127.0.0.1 --port ${PORT}
+  "tabby": Tools/TabbyAPI/venv/Scripts/python.exe Config/TabbyAPI/tabby-serve.py --host 127.0.0.1 --port ${PORT} --disable-auth true
   "modelle": Data/Models
 
 models:

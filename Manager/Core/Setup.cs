@@ -7,7 +7,7 @@ namespace Local_KI_Manager;
 
 /// <summary>
 /// Erste Einrichtung und modularer Betrieb: Ordner, config.yaml aus der Vorlage, API-Key, welche Teile installiert sind.
-/// Fehlt ein Teil (Strata, ComfyUI, llama.cpp) oder eine Modelldatei, startet llama-swap mit config.aktiv.yaml –
+/// Fehlt ein Teil (Strata, ComfyUI, llama.cpp, exllamav3) oder eine Modelldatei bzw. ein Modellordner, startet llama-swap mit config.aktiv.yaml –
 /// einer Kopie von config.yaml, in der die betroffenen Modelle "unlisted: true" haben (in keiner Modellliste sichtbar).
 /// </summary>
 internal static class Setup
@@ -22,7 +22,7 @@ internal static class Setup
 
     public static void CreateFolders()
     {
-        foreach (string d in new[] { "Tools", "Data/Models", "Data/Strata", "Data/Images", "Data/Logs", "Data/Downloads/Characters" })
+        foreach (string d in new[] { "Tools", "Data/Models", "Data/Models/exl3", "Data/Strata", "Data/Images", "Data/Logs", "Data/Downloads/Characters" })
         {
             try { Directory.CreateDirectory(Path.Combine(Paths.Root, d)); } catch { }
         }
@@ -84,6 +84,8 @@ internal static class Setup
     public static bool ComfyPresent() => File.Exists(Paths.Python) && File.Exists(Path.Combine(Paths.ComfyUI, "ComfyUI", "main.py"));
     public static bool LlamaCppPresent() => File.Exists(Path.Combine(Paths.LlamaCpp, Platform.Exe("llama-server")));
     public static bool StrataPresent() => FindInPath("strata") != null;
+    /// <summary>exllamav3: TabbyAPI samt eigener Python-Umgebung.</summary>
+    public static bool TabbyPresent() => File.Exists(Paths.TabbyPython) && File.Exists(Path.Combine(Paths.TabbyApi, "main.py"));
 
     /// <summary>Linux: Ordner für Programme des Benutzers (Strata installiert sich dorthin), fehlt oft im PATH des Desktops.</summary>
     private static string UserBin => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin");
@@ -154,7 +156,7 @@ internal static class Setup
         try { lines = File.ReadAllLines(Paths.SwapConfig); }
         catch { return Paths.SwapConfig; }
 
-        bool strata = StrataPresent(), comfy = ComfyPresent(), llama = LlamaCppPresent();
+        bool strata = StrataPresent(), comfy = ComfyPresent(), llama = LlamaCppPresent(), tabby = TabbyPresent();
         string? models2 = lines.Select(z => Regex.Match(z, "^\\s+\"?modelle\"?\\s*:\\s*(.+?)\\s*$"))
                                 .FirstOrDefault(m => m.Success)?.Groups[1].Value.Trim('"');
         var insert = new SortedDictionary<int, string>();   // Zeilenindex -> eingerückte Zeile "unlisted: true"
@@ -186,6 +188,10 @@ internal static class Setup
                 reason = "ComfyUI fehlt";
             else if (!llama && (b.Contains("${llama}") || b.Contains("llama-server", StringComparison.OrdinalIgnoreCase)))
                 reason = "llama.cpp fehlt";
+            else if (ExLlama.IsBlock(b) && !tabby)
+                reason = "exllamav3 fehlt";
+            else if (ExLlama.IsBlock(b) && ExLlama.Folder(b) is string folder && !File.Exists(Path.Combine(Paths.Exl3Models, folder, "config.json")))
+                reason = "Modellordner fehlt: " + folder;
             else
                 foreach (Match m in Regex.Matches(b, "-m\\s+(\\S+\\.gguf)"))
                 {

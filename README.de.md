@@ -8,12 +8,12 @@ Lokale KI auf einem Windows-PC mit NVIDIA-Grafikkarte: Chat-/Code-Modelle und Bi
   VS Code (Copilot) · Copilot CLI · andere OpenAI-kompatible Clients
                 │  OpenAI-API (/v1)          │  MCP (Bild-Werkzeuge)
                 ▼                            ▼
-  ┌──────────────── llama-swap  :9292 ────────────────┐     ComfyUI-MCP :9294
-  │  startet das passende Modell, schaltet die GPU um   │◄────(Rezepte)
-  ├──────────────┬────────────────┬─────────────────────┤
-  │ Strata       │ llama.cpp      │ ComfyUI             │
-  │ Code/Agent   │ GGUF-Modelle   │ Bildmodelle         │
-  └──────────────┴────────────────┴─────────────────────┘
+  ┌─────────────────── llama-swap  :9292 ───────────────────┐     ComfyUI-MCP :9294
+  │  startet das passende Modell, schaltet die GPU um       │◄────(Rezepte)
+  ├────────────┬──────────────┬──────────────┬──────────────┤
+  │ Strata     │ llama.cpp    │ exllamav3    │ ComfyUI      │
+  │ Code/Agent │ GGUF-Modelle │ EXL3-Modelle │ Bildmodelle  │
+  └────────────┴──────────────┴──────────────┴──────────────┘
         auf der GPU läuft immer nur eins davon
 ```
 
@@ -53,19 +53,20 @@ LokalKI\
 ├─ Config\
 │  ├─ llama-swap\            config.vorlage.yaml (→ config.yaml mit Key, nicht im Repo)
 │  ├─ Strata\                strata-serve.ps1 (startet Strata für llama-swap)
+│  ├─ TabbyAPI\              tabby-serve.py (startet TabbyAPI/exllamav3 für llama-swap)
 │  └─ VSCode\                mcp.json.vorlage, Chat-Agent Schnell.agent.md
-├─ Tools\                    extern, nicht im Repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\
-└─ Data\                     nicht im Repo: Models\, Strata\, Images\, Logs\, Downloads\
+├─ Tools\                    extern, nicht im Repo: llama-swap\, llama.cpp\, ComfyUI\, ffmpeg\, TabbyAPI\, uv\
+└─ Data\                     nicht im Repo: Models\ (GGUF; exl3\ für EXL3), Strata\, Images\, Logs\, Downloads\
 ```
 
 Alle Pfade sind **relativ** zum LokalKI-Ordner – er kann überall liegen und kopiert werden. Nur Strata wird fest installiert (Datenordner `Data\Strata`).
 
 | Teil | Was es macht |
 |---|---|
-| **Local KI Manager** | Tray-Programm: LED-Status, Statusfenster (geladene Modelle, RAM/VRAM/GPU/CPU, Bild-Fortschritt, Token/s), Modell vorladen, Updates von llama-swap, llama.cpp, ComfyUI und Strata, Autostart, Bild-MCP als Dienst, verknüpft die eigenen ComfyUI-Knoten. Die KI läuft nur, solange das Programm läuft. |
+| **Local KI Manager** | Tray-Programm: LED-Status, Statusfenster (geladene Modelle, RAM/VRAM/GPU/CPU, Bild-Fortschritt, Token/s), Modell vorladen, Installation und Updates von llama-swap, llama.cpp, ComfyUI, Strata und exllamav3 (alles außer llama-swap ist optional), Autostart, Bild-MCP als Dienst, verknüpft die eigenen ComfyUI-Knoten. Die KI läuft nur, solange das Programm läuft. |
 | **ComfyUI-MCP** | MCP-Server für VS Code/Copilot (HTTP auf Port 9294 oder stdio): bietet Bild-Werkzeuge an und baut daraus ComfyUI-Aufträge nach **Rezepten** (Modell + Workflow + Einstellungen). Eigene ComfyUI-Knoten in `custom_nodes\`, z. B. Malen nach Zahlen (druckt die Linien des Originals mit; A5, A4 oder A3, hoch oder quer) und ToonOut-Lader (Anime-Freistellen für animierte Sticker). |
 | **Local KI Chat** | Eigenes Chat-Programm für llama-swap und den Bild-MCP – auf dem PC oder im Netz (siehe unten). |
-| **Config** | llama-swap-Vorlage mit allen Modellen, Strata-Startskript, VS-Code-Vorlagen |
+| **Config** | llama-swap-Vorlage mit allen Modellen, Startskripte für Strata und TabbyAPI (exllamav3), VS-Code-Vorlagen |
 
 ## Einrichten (kurz)
 
@@ -76,23 +77,26 @@ Ausführlich: **[docs/install.de.md](docs/install.de.md)**.
 3. Der Manager richtet beim ersten Start alles Nötige ein:
    - legt `Config\llama-swap\config.yaml` aus der Vorlage an,
    - erzeugt einen API-Key und setzt ihn als Umgebungsvariable `LLAMA_SWAP_KEY`,
-   - bietet fehlende Programme zur Installation an: **llama-swap** und **llama.cpp** (Pflicht), **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** (optional).
-4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `list_recipes`, was fehlt), Strata-Modell siehe [docs/install.de.md](docs/install.de.md).
+   - bietet fehlende Programme zur Installation an: **llama-swap** (Pflicht), **llama.cpp**, **ComfyUI** und **ffmpeg** (optional, vorausgewählt), **Strata** und **exllamav3** (optional).
+4. Modelle dazulegen: GGUF-Dateien nach `Data\Models` (Namen stehen in `config.yaml`), EXL3-Modelle nach `Data\Models\exl3` (je Modell ein Ordner), Bildmodelle nach `Tools\ComfyUI\ComfyUI\models` (im Chat zeigt `list_recipes`, was fehlt), Strata-Modell siehe [docs/install.de.md](docs/install.de.md).
 
 ## Verwalten
 
 Knöpfe **Modelle** und **Bilder** im Statusfenster (oder Rechtsklick aufs Tray-Symbol).
 
-### llama.cpp-Modelle
+### Modelle
 
-<img src="docs/images/llama_manager.png" alt="Fenster llama.cpp-Modelle" width="800">
+<img src="docs/images/llama_manager.png" alt="Fenster Modelle" width="800">
+
+Je Engine ein Reiter: **llama.cpp**, **Strata**, **exllamav3**. Ist eine Engine noch nicht installiert, bietet ihr Reiter **„Installieren …“** an.
 
 - Modelle von **Hugging Face** suchen (Fähigkeiten und „passt in die Grafikkarte?“ schon vor dem Download) oder eine GGUF-Datei wählen.
 - Einstellen: GPU/CPU, Kontext, KV-Cache, Bildverständnis (mmproj) u. a.
 - Speicherbedarf als Schätzung, mit **„Laden & VRAM messen“** auch der echte Wert.
 - **ID** = Name des Modells in der API (`model`); der angezeigte Name ist frei wählbar.
 - **Strata-Modelle:** Angaben des Presets (Kontext, Bildverständnis, Drafting, KV-Cache, optimiert ja/nein, zuletzt benutzt), die ID zum Kopieren und **„Optimieren …“**: Strata sucht die schnellsten Einstellungen für diesen PC (`strata tune auto`, schnell ca. 20 Minuten oder gründlich bis 2 Stunden) und speichert sie beim Preset.
-- Entfernen, auch Strata-Einträge. Neue Strata-Presets: Tray → *Strata-Modelle …*.
+- Entfernen, auch Strata-Einträge. Neue Strata-Presets: **„+ Strata-Launcher …“** im Reiter Strata oder Tray → *Strata-Modelle …*.
+- **exllamav3** (EXL3-Modelle, nur NVIDIA, läuft ganz im Grafikspeicher): auf Hugging Face suchen – je bpw (Bits je Gewicht) eine Variante, mit „passt es?“ – oder einen EXL3-Ordner übernehmen (*+ EXL3-Ordner …*); einstellbar: Kontext, KV-Cache (FP16, 8, 6 oder 4 Bit), Bildverständnis, Entladen nach. Läuft über [TabbyAPI](https://github.com/theroyallab/tabbyAPI) mit eigener Python-Umgebung (eingerichtet per uv); das Statusfenster bietet ein Update an, sobald TabbyAPI eine neue exllamav3-Version vorgibt.
 
 ### Bilder & Rezepte (ComfyUI)
 
@@ -118,11 +122,13 @@ Tray → *Einstellungen …*, zwei Reiter:
 
 Den API-Key der lokalen KI kopierst du mit Tray → *API-Key kopieren*.
 
-Tray → *VS-Code-Konfiguration …* zeigt die Modell-Einträge für VS Code zum Kopieren in `"models": [ … ]` – erzeugt aus den im Manager eingerichteten llama.cpp- und Strata-Modellen, mit lokaler oder Netzwerk-Adresse.
+Tray → *VS-Code-Konfiguration …* zeigt die Modell-Einträge für VS Code zum Kopieren in `"models": [ … ]` – erzeugt aus den im Manager eingerichteten llama.cpp-, Strata- und exllamav3-Modellen, mit lokaler oder Netzwerk-Adresse.
 
 Neue Einträge landen in einem markierten Abschnitt am Ende von `models:` in `config.yaml` (vorher Sicherung in `Data\Backup\config`) und dürfen danach angepasst werden.
 
 Fehlt ein optionales Teil oder eine Modelldatei, blendet der Manager die betroffenen Modelle aus (sie erscheinen in keiner Modellliste). Nachinstallieren geht jederzeit im Statusfenster unter **Versionen → „fehlt → installieren“**.
+
+Das **✕** am Ende einer Zeile unter **Versionen** deinstalliert ein Werkzeug (außer llama-swap), nach einer Rückfrage, die auflistet, was gelöscht wird. Zwei Häkchen entscheiden, ob auch seine Modelle und seine Einträge in `config.yaml` wegkommen; beide sind zunächst aus. Bei ComfyUI bleiben `custom_nodes`, `output` und `user` immer erhalten, die Modelle ohne Häkchen ebenfalls. Eine spätere Neuinstallation übernimmt sie. **„alt löschen“** entfernt die alten Versionen, die ein Update hinterlassen hat (`…_alt`).
 
 ## Benutzen
 

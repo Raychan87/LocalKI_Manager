@@ -39,7 +39,7 @@ Das Repo enthält die eigenen Dateien und die leere Ordnerstruktur (`Tools\`, `D
 | legt fehlende Ordner an | `Tools\`, `Data\Models`, `Data\Images`, `Data\Logs` … |
 | legt `Config\llama-swap\config.yaml` an | Kopie von `config.vorlage.yaml`; der Key darin kommt aus der Umgebungsvariable |
 | erzeugt einen API-Key | nur wenn `LLAMA_SWAP_KEY` fehlt: zufälliger Key `sk-…`, als Benutzer-Umgebungsvariable gesetzt, einmal angezeigt und in die Zwischenablage kopiert (für das Notebook) |
-| bietet fehlende Programme an | Dialog mit Haken: **llama-swap**, **llama.cpp** (Pflicht), **ComfyUI** (ca. 2 GB, optional), **ffmpeg** (optional), **Strata** (optional, fest installiert) |
+| bietet fehlende Programme an | Dialog mit Haken: **llama-swap** (Pflicht), **llama.cpp** (optional, vorausgewählt), **ComfyUI** (ca. 2 GB, optional), **ffmpeg** (optional), **Strata** (optional, fest installiert), **exllamav3** (optional, ca. 6 GB) |
 | verknüpft die eigenen ComfyUI-Knoten | Junction `Tools\ComfyUI\ComfyUI\custom_nodes\…` → `ComfyUI-MCP\custom_nodes\…` |
 | blendet aus, was fehlt | Modelle ohne installiertes Programm oder ohne Modelldatei bietet llama-swap nicht an (`config.aktiv.yaml`); im Statusfenster steht „ausgeblendet (…)“ |
 
@@ -51,8 +51,9 @@ Später nachinstallieren oder aktualisieren: Statusfenster → **Versionen** →
 
 | Wohin | Was |
 |---|---|
-| `Data\Models\` | GGUF-Dateien für llama.cpp – am einfachsten **Tray → „llama.cpp-Modelle …“** (sucht und lädt von Hugging Face oder nimmt eine vorhandene Datei, trägt das Modell ein und zeigt den VRAM-Bedarf); von Hand: Datei ablegen und in `config.yaml` eintragen (`-m ${modelle}/…`) |
+| `Data\Models\` | GGUF-Dateien für llama.cpp – am einfachsten **Tray → „Modelle …“**, Reiter llama.cpp (sucht und lädt von Hugging Face oder nimmt eine vorhandene Datei, trägt das Modell ein und zeigt den VRAM-Bedarf); von Hand: Datei ablegen und in `config.yaml` eintragen (`-m ${modelle}/…`) |
 | `Tools\ComfyUI\ComfyUI\models\…` | Bildmodelle – am einfachsten **Tray → „Bilder - Rezepte …“** („Alle fehlenden laden“ bzw. je Rezept; der Manager lädt die Dateien in den richtigen Ordner und prüft sie per SHA256). Rezepte ohne ihre Modelle blendet der Bild-MCP aus; im Chat zeigt `list_recipes`, was fehlt. Quellen: `ComfyUI-MCP\models.json` (Lizenzen der Modelle beachten). Für Downloads mit Anmeldung: `HF_TOKEN` bzw. `CIVITAI_TOKEN` setzen |
+| `Data\Models\exl3\` | EXL3-Modelle für exllamav3, je Modell ein Ordner (`config.json` + `.safetensors`) – am einfachsten **Tray → „Modelle …“**, Reiter exllamav3 (sucht auf Hugging Face, je bpw eine Variante, oder übernimmt einen vorhandenen Ordner) |
 | `Data\Strata\` | Strata-Modelle (nur mit Strata) |
 
 **Strata (optional):** installiert der Manager (offizielles Installationsskript im Konsolenfenster). Modelle danach am einfachsten über **Tray → „Strata-Modelle …“**: Das öffnet den Strata-Launcher; dort ein Modell aussuchen (wird geladen) und als Preset speichern. Nach dem Schließen trägt der Manager jedes neue Preset automatisch als Modell in `config.yaml` ein (markierter Abschnitt am Ende von `models:` plus GPU-Gruppe, vorher Sicherung in `Data\Backup\config`) und startet llama-swap neu. Gelöschte Presets werden ausgeblendet.
@@ -117,6 +118,8 @@ cd <LokalKI>\Tools\ComfyUI
 
 ComfyUI selbst aktualisieren: im Local KI Manager (Statusfenster → Versionen) oder `Tools\ComfyUI\update\update_comfyui.bat`.
 
+**exllamav3 (optional, nur NVIDIA):** installiert der Manager im Konsolenfenster (einige Minuten, ca. 6 GB): [uv](https://github.com/astral-sh/uv) nach `Tools\uv\`, den Quelltext von [TabbyAPI](https://github.com/theroyallab/tabbyAPI) (dem Server für exllamav3) nach `Tools\TabbyAPI\`; uv holt dann Python 3.12 nach `Tools\uv\python\` und installiert PyTorch, exllamav3 und die übrigen Pakete in `Tools\TabbyAPI\venv\` – je nach Treiber CUDA 13 oder 12.8 (mindestens CUDA 12.8 nötig). Fest installiert wird nichts. llama-swap startet TabbyAPI über `Config\TabbyAPI\tabby-serve.py` (Makro `${tabby}` in `config.yaml`; ältere Konfigurationen bekommen das Makro mit dem ersten EXL3-Modell).
+
 **ffmpeg** (für animierte Telegram-Sticker) installiert der Manager nach `Tools\ffmpeg\`. Von Hand: `ffmpeg-…-essentials_build.zip` von <https://github.com/GyanD/codexffmpeg/releases> entpacken, Ordner in `ffmpeg` umbenennen und nach `Tools\` legen (darin `bin\ffmpeg.exe`).
 
 ## Updates später
@@ -130,3 +133,4 @@ Am einfachsten im Local KI Manager: Statusfenster → **Versionen** → rote Ver
 | llama.cpp | Ordner umbenennen (Sicherung), neue ZIPs `llama-…-bin-win-cuda-13.x-x64.zip` + `cudart-…` von <https://github.com/ggml-org/llama.cpp/releases> nach `Tools\llama.cpp\` entpacken |
 | ComfyUI | `Tools\ComfyUI\update\update_comfyui.bat` |
 | Strata | `strata update` bzw. `irm -TimeoutSec 120 https://github.com/Niko1221/Strata/releases/latest/download/install.ps1 \| iex` |
+| exllamav3 | Quelltext von TabbyAPI in `Tools\TabbyAPI\` erneuern (`venv\` behalten), dann in diesem Ordner: `..\uv\uv.exe pip install --python venv\Scripts\python.exe ".[cu13]"` (`cu12` bei Treibern unter CUDA 13) |

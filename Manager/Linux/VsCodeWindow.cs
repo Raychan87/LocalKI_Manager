@@ -53,7 +53,7 @@ internal sealed class VsCodeWindow : Window
     {
         view.Text = VsCodeConfig.Build(entries, address.SelectedIndex == 1 ? network : "127.0.0.1");
         string note = VsCodeConfig.Note(entries);
-        status.Text = entries.Count == 0 ? "Keine llama.cpp- oder Strata-Modelle eingerichtet."
+        status.Text = entries.Count == 0 ? "Keine llama.cpp-, Strata- oder exllamav3-Modelle eingerichtet."
                     : $"{entries.Count} Einträge." + (note.Length > 0 ? " " + note : "");
     }
 

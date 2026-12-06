@@ -40,10 +40,10 @@ internal static class HuggingFace
 
     private static HttpClient Http => LlamaModels.Http;
 
-    /// <summary>GGUF-Repos suchen; sortierung: downloads, likes, lastModified, trendingScore.</summary>
-    public static async Task<List<HfModel>> SearchAsync(string text, string sorting, CancellationToken ct)
+    /// <summary>Repos suchen (filter: gguf oder exl3); sortierung: downloads, likes, lastModified, trendingScore.</summary>
+    public static async Task<List<HfModel>> SearchAsync(string text, string sorting, CancellationToken ct, string filter = "gguf")
     {
-        string url = $"https://huggingface.co/api/models?search={Uri.EscapeDataString(text.Trim())}&filter=gguf&sort={sorting}&direction=-1&limit=40{Fields}";
+        string url = $"https://huggingface.co/api/models?search={Uri.EscapeDataString(text.Trim())}&filter={filter}&sort={sorting}&direction=-1&limit=40{Fields}";
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         cts.CancelAfter(TimeSpan.FromSeconds(30));
         using HttpResponseMessage r = await Http.GetAsync(url, cts.Token);

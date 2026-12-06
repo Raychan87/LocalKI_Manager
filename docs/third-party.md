@@ -10,9 +10,21 @@ Die Windows-Fassung (`Manager/Windows`, WinForms) bindet keine fremden Bibliothe
 Abschnitt „Oberfläche der Linux-Fassung“), per NuGet beim Bauen.
 
 Die Programme, die der Manager herunterlädt und startet (llama-swap, llama.cpp, ComfyUI mit PyTorch und den
-Zusatzknoten ComfyUI-MooshieTiledDiffusion und ComfyUI_UltimateSDUpscale – beide GPL-3.0 –, ffmpeg, Strata), gehören
-nicht zum Repo und nicht zum Paket: Sie kommen direkt von ihren Anbietern (GitHub-Releases, PyPI bzw. unter Linux
-ffmpeg aus dem Systempaket) und stehen unter deren eigenen Lizenzen.
+Zusatzknoten ComfyUI-MooshieTiledDiffusion und ComfyUI_UltimateSDUpscale – beide GPL-3.0 –, ffmpeg, Strata,
+exllamav3 über TabbyAPI mit uv), gehören nicht zum Repo und nicht zum Paket: Sie kommen direkt von ihren Anbietern
+(GitHub-Releases, PyPI bzw. unter Linux ffmpeg aus dem Systempaket) und stehen unter deren eigenen Lizenzen.
+
+Für exllamav3 lädt der Manager:
+
+| Komponente | Zweck | Lizenz | Quelle |
+|---|---|---|---|
+| **uv** (neuestes Release) | Python 3.12 holen und die Pakete von TabbyAPI installieren | Apache-2.0 **oder** MIT, © Astral Software | https://github.com/astral-sh/uv |
+| **TabbyAPI** (Zweig `main`, als Quelltext) | OpenAI-kompatibler Server für exllamav3 | AGPL-3.0, © theroyallab | https://github.com/theroyallab/tabbyAPI |
+| **exllamav3** (Version, die TabbyAPI vorgibt) | führt EXL3-Modelle auf NVIDIA-Grafikkarten aus | MIT, © turboderp | https://github.com/turboderp-org/exllamav3 |
+| PyTorch und die übrigen Python-Pakete von TabbyAPI | Laufzeit | je Paket (PyTorch: BSD-3-Clause) | PyPI bzw. download.pytorch.org |
+
+Sie landen in `Tools/uv` und `Tools/TabbyAPI` und werden unverändert ausgeführt. Das Startskript
+`Config/TabbyAPI/tabby-serve.py` ist eigener Code (MIT) und enthält nichts aus TabbyAPI.
 
 Bildmodelle (ComfyUI) lädt der Manager nur auf Wunsch, direkt von ihren Quellen; welche Datei woher kommt und unter
 welcher Lizenz steht, steht in `ComfyUI-MCP/models.json` (Felder `url`, `page`, `license`). Für animierte Sticker sind das

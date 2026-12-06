@@ -7,6 +7,8 @@
 #   Tools/llama.cpp/     llama-server (CUDA 13 bzw. 12 je nach Treiber, sonst Vulkan; mit CUDA-Laufzeit)
 #   Tools/ComfyUI/       ComfyUI (git) mit eigener Python-Umgebung in Tools/ComfyUI/venv
 #   Data/Models/         GGUF-Dateien für llama.cpp
+#   Tools/TabbyAPI/      TabbyAPI für exllamav3 (venv per uv), Start über Config/TabbyAPI/tabby-serve.py
+#   Data/Models/exl3/    EXL3-Modelle (je Modell ein Ordner)
 #   Data/Strata/         Strata-Daten (Presets Q4 und Inkling2Mini; Strata selbst liegt in ~/.local/bin)
 
 # Pflicht-Key für Zugriffe (Notebook, Copilot). Nicht weitergeben!
@@ -19,6 +21,7 @@ logTimeFormat: "stampmilli"
 
 macros:
   "llama": Tools/llama.cpp/llama-server --host 127.0.0.1 --port ${PORT}
+  "tabby": Tools/TabbyAPI/venv/bin/python Config/TabbyAPI/tabby-serve.py --host 127.0.0.1 --port ${PORT} --disable-auth true
   "modelle": Data/Models
 
 models:

@@ -90,15 +90,21 @@ internal static class LlamaModels
         return (models2.OrderBy(v => v.Size).ToList(), mmproj.OrderBy(v => v.Size).ToList());
     }
 
-    /// <summary>Dateien nach Data\Models laden (erst als .part). Vorhandene Datei gleicher Größe wird übersprungen.</summary>
+    /// <summary>
+    /// Dateien nach Data\Models (bzw. folder) laden, erst als .part. Vorhandene Datei gleicher Größe wird übersprungen.
+    /// targetName darf Unterordner enthalten; revision = Zweig auf Hugging Face (EXL3: einer je Variante).
+    /// </summary>
     public static async Task LoadAsync(string repo, IReadOnlyList<string> paths, Func<string, string> targetName,
-                                        IProgress<(string Text, double Share)> progress, CancellationToken ct)
+                                        IProgress<(string Text, double Share)> progress, CancellationToken ct,
+                                        string revision = "main", string? folder = null)
     {
-        Directory.CreateDirectory(ModelFolder);
+        folder ??= ModelFolder;
+        Directory.CreateDirectory(folder);
         for (int i = 0; i < paths.Count; i++)
         {
-            string target = Path.Combine(ModelFolder, targetName(paths[i]));
-            string url = $"https://huggingface.co/{repo}/resolve/main/{string.Join('/', paths[i].Split('/').Select(Uri.EscapeDataString))}";
+            string target = Path.Combine(folder, targetName(paths[i]));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            string url = $"https://huggingface.co/{repo}/resolve/{Uri.EscapeDataString(revision)}/{string.Join('/', paths[i].Split('/').Select(Uri.EscapeDataString))}";
             using HttpResponseMessage r = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)r.StatusCode is 401 or 403) throw new Exception("Download verweigert – das Modell verlangt eine Anmeldung bei Hugging Face (HF_TOKEN).");
             r.EnsureSuccessStatusCode();

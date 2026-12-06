@@ -7,7 +7,7 @@ namespace Local_KI_Manager;
 ///   Manager\      Quellcode des Managers, Icon            (Projekt)
 ///   ComfyUI-MCP\  Bild-MCP, Rezepte, Figuren, Knoten       (Projekt)
 ///   Config\       llama-swap, Strata, VSCode               (Projekt; config.yaml mit Key nicht im Repo)
-///   Tools\        llama-swap, llama.cpp, ComfyUI, ffmpeg   (extern, heruntergeladen)
+///   Tools\        llama-swap, llama.cpp, ComfyUI, ffmpeg, TabbyAPI, uv   (extern, heruntergeladen)
 ///   Data\         Models, Strata, Images, Logs, Downloads  (nicht im Repo)
 /// </summary>
 internal static class Paths
@@ -25,6 +25,14 @@ internal static class Paths
     public static string SwapFolder => Path.Combine(Root, "Tools", "llama-swap");
     public static string LlamaCpp => Path.Combine(Root, "Tools", "llama.cpp");
     public static string ComfyUI => Path.Combine(Root, "Tools", "ComfyUI");
+    /// <summary>TabbyAPI (Server für exllamav3) mit eigener venv; uv (Paketverwaltung) samt Python und Cache.</summary>
+    public static string TabbyApi => Path.Combine(Root, "Tools", "TabbyAPI");
+    public static string Uv => Path.Combine(Root, "Tools", "uv");
+    public static string TabbyPython => OperatingSystem.IsWindows()
+        ? Path.Combine(TabbyApi, "venv", "Scripts", "python.exe")
+        : Path.Combine(TabbyApi, "venv", "bin", "python");
+    /// <summary>EXL3-Modelle: je Modell ein Ordner (safetensors + config.json).</summary>
+    public static string Exl3Models => Path.Combine(Root, "Data", "Models", "exl3");
     /// <summary>Python von ComfyUI: Windows aus dem Portable-Paket, Linux aus der eigenen venv.</summary>
     public static string Python => OperatingSystem.IsWindows()
         ? Path.Combine(ComfyUI, "python_embeded", "python.exe")

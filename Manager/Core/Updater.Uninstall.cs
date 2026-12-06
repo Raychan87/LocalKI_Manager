@@ -1,0 +1,331 @@
+using System.Runtime.Versioning;
+using Microsoft.Win32;
+
+namespace Local_KI_Manager;
+
+/// <summary>Klickfelder der Versionszeilen im Statusfenster.</summary>
+internal enum ToolAction { Update, Uninstall, DeleteOld }
+
+/// <summary>
+/// Was beim Deinstallieren eines Werkzeugs gelöscht würde: Programm (immer), Modelle und config.yaml-Einträge (je nach Wahl).
+/// Größen in Bytes; Kept = was ausdrücklich erhalten bleibt (für den Dialog).
+/// </summary>
+internal sealed record UninstallPlan(
+    Tool Tool,
+    List<string> Program, long ProgramBytes,
+    List<string> Models, long ModelBytes, int ModelCount, string ModelLabel,
+    List<string> Entries,
+    List<string> Kept);
+
+/// <summary>Deinstallieren und alte Versionen (…_alt) löschen.</summary>
+internal sealed partial class Updater
+{
+    /// <summary>Ordner in ComfyUI\, die beim Deinstallieren immer bleiben (eigene Knoten, Ausgabe, Einstellungen).</summary>
+    private static readonly string[] ComfyKeep = { "custom_nodes", "output", "user" };
+    private const string ComfyModels = "models";
+
+    private static string ToolsFolder => Path.Combine(Paths.Root, "Tools");
+
+    /// <summary>Lässt sich das Werkzeug über den Manager entfernen? (llama-swap ist Pflicht, ffmpeg unter Linux Systempaket.)</summary>
+    public static bool Uninstallable(Tool w) => !Required(w) && Installable(w);
+
+    /// <summary>Alte Versionen, die ein Update angelegt hat (Ordner bzw. bei llama-swap die Datei .alt).</summary>
+    public static List<string> OldVersions(Tool w)
+    {
+        var list = new List<string>();
+        void Folder(string p) { if (Directory.Exists(p)) list.Add(p); }
+        try
+        {
+            switch (w)
+            {
+                case Tool.LlamaSwap:
+                    if (File.Exists(SwapClient.Exe + ".alt")) list.Add(SwapClient.Exe + ".alt");
+                    break;
+                case Tool.LlamaCpp: Folder(Paths.LlamaCpp + "_alt"); break;
+                case Tool.Ffmpeg: Folder(Path.Combine(ToolsFolder, "ffmpeg_alt")); break;
+                case Tool.ExLlama: Folder(Paths.TabbyApi + "_alt"); break;
+                case Tool.ComfyUI:
+                    if (Directory.Exists(ToolsFolder))
+                        list.AddRange(Directory.GetDirectories(ToolsFolder, "ComfyUI_alt*").OrderBy(d => d));
+                    break;
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    /// <summary>Zusammenstellen, was beim Deinstallieren gelöscht würde (liest Ordnergrößen – im Hintergrund aufrufen).</summary>
+    public static UninstallPlan Plan(Tool w)
+    {
+        var program = new List<string>();
+        var models = new List<string>();
+        var kept = new List<string>();
+        int modelCount = 0;
+        string modelLabel = "";
+        string kind = "";
+        void Add(List<string> list, string p) { if (Directory.Exists(p) || File.Exists(p)) list.Add(p); }
+
+        switch (w)
+        {
+            case Tool.LlamaCpp:
+                Add(program, Paths.LlamaCpp);
+                kind = "llama.cpp";
+                if (Directory.Exists(LlamaModels.ModelFolder))
+                {
+                    models.AddRange(Directory.GetFiles(LlamaModels.ModelFolder, "*.gguf"));
+                    modelCount = models.Count(f => !Path.GetFileName(f).Contains("mmproj", StringComparison.OrdinalIgnoreCase));
+                }
+                modelLabel = $"{Rel(LlamaModels.ModelFolder)}\\*.gguf – {modelCount} Modelle";
+                break;
+
+            case Tool.ComfyUI:
+                kind = "ComfyUI";
+                if (Directory.Exists(Paths.ComfyUI))
+                {
+                    string inner = Path.Combine(Paths.ComfyUI, "ComfyUI");
+                    foreach (string e in Directory.EnumerateFileSystemEntries(Paths.ComfyUI))
+                        if (!string.Equals(e, inner, StringComparison.OrdinalIgnoreCase)) program.Add(e);
+                    if (Directory.Exists(inner))
+                        foreach (string e in Directory.EnumerateFileSystemEntries(inner))
+                        {
+                            string n = Path.GetFileName(e);
+                            if (ComfyKeep.Contains(n, StringComparer.OrdinalIgnoreCase)) kept.Add(e);
+                            else if (string.Equals(n, ComfyModels, StringComparison.OrdinalIgnoreCase)) models.Add(e);
+                            else program.Add(e);
+                        }
+                }
+                if (models.Count > 0)
+                {
+                    modelCount = SafeFiles(models[0]).Count(f => Path.GetExtension(f).ToLowerInvariant() is ".safetensors" or ".gguf" or ".ckpt" or ".pt" or ".pth" or ".bin" or ".onnx");
+                    modelLabel = $"{Rel(models[0])} – {modelCount} Modelldateien";
+                }
+                break;
+
+            case Tool.Ffmpeg:
+                Add(program, Path.Combine(ToolsFolder, "ffmpeg"));
+                break;
+
+            case Tool.Strata:
+                kind = "Strata";
+                program.AddRange(StrataProgram());
+                string strataData = Path.Combine(Paths.Root, "Data", "Strata");
+                if (Directory.Exists(strataData))
+                    foreach (string e in Directory.EnumerateFileSystemEntries(strataData))
+                        if (!Path.GetFileName(e).Equals("LIESMICH.txt", StringComparison.OrdinalIgnoreCase)) models.Add(e);
+                modelCount = models.Count;
+                modelLabel = $"{Rel(strataData)} – Modelle und Daten von Strata";
+                break;
+
+            case Tool.ExLlama:
+                kind = "exllamav3";
+                Add(program, Paths.TabbyApi);
+                Add(program, Paths.Uv);
+                if (Directory.Exists(Paths.Exl3Models))
+                    models.AddRange(Directory.GetDirectories(Paths.Exl3Models));
+                modelCount = models.Count;
+                modelLabel = $"{Rel(Paths.Exl3Models)} – {modelCount} Modelle";
+                break;
+        }
+
+        var entries = new List<string>();
+        try { entries = ConfigFile.Models().Where(m => m.Kind == kind).Select(m => m.Id).ToList(); }
+        catch { }
+        return new UninstallPlan(w, program, Size(program), models, Size(models), modelCount, modelLabel, entries, kept);
+    }
+
+    /// <summary>Strata-Programm: Windows %LOCALAPPDATA%\Strata\terminal, Linux ~/.local/share/strata/terminal und der Link ~/.local/bin/strata.</summary>
+    private static List<string> StrataProgram()
+    {
+        var list = new List<string>();
+        if (OperatingSystem.IsWindows())
+        {
+            string t = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Strata", "terminal");
+            if (Directory.Exists(t)) list.Add(t);
+        }
+        else
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string data = Environment.GetEnvironmentVariable("XDG_DATA_HOME") is { Length: > 0 } x ? x : Path.Combine(home, ".local", "share");
+            string t = Path.Combine(data, "strata", "terminal");
+            if (Directory.Exists(t)) list.Add(t);
+            string link = Path.Combine(home, ".local", "bin", "strata");
+            if (File.Exists(link) || new FileInfo(link).LinkTarget != null) list.Add(link);
+        }
+        return list;
+    }
+
+    /// <summary>Werkzeug entfernen. Vorher entlädt bzw. beendet der Aufrufer, was die Dateien benutzt.</summary>
+    public async Task<string?> UninstallAsync(UninstallPlan plan, bool models, bool entries, SwapClient swap)
+    {
+        if (Running != null) return "Es läuft schon ein Update.";
+        Running = plan.Tool;
+        var errors = new List<string>();
+        try
+        {
+            ProgressInfo = "entlade Modelle …";
+            if (SwapClient.ProcessRunning()) await swap.UnloadAsync();
+            if (plan.Tool == Tool.Strata) await Task.Run(() => Platform.StopStrata(30000));
+            await Task.Delay(2000);   // Prozesse Dateien freigeben lassen
+
+            if (entries && plan.Entries.Count > 0)
+            {
+                ProgressInfo = "entferne Einträge aus config.yaml …";
+                try { ConfigFile.Remove(plan.Entries); }
+                catch (Exception ex) { errors.Add("config.yaml: " + ex.Message); }
+            }
+
+            var paths = new List<string>(plan.Program);
+            paths.AddRange(OldVersions(plan.Tool));
+            if (models) paths.AddRange(plan.Models);
+            ProgressInfo = "lösche Dateien …";
+            await Task.Run(() =>
+            {
+                foreach (string p in paths)
+                    if (Delete(p) is string e) errors.Add(e);
+            });
+            if (plan.Tool == Tool.ComfyUI && models) DeleteIfEmpty(Paths.ComfyUI);
+            if (plan.Tool == Tool.Strata && OperatingSystem.IsWindows()) RemoveStrataFromPath();
+
+            // llama-swap neu starten: Einträge des entfernten Werkzeugs werden dann ausgeblendet bzw. sind weg
+            if (File.Exists(SwapClient.Exe) && SwapClient.ProcessRunning())
+            {
+                ProgressInfo = "starte llama-swap neu …";
+                await StopAllAsync(swap);
+                SwapClient.Launch();
+            }
+        }
+        catch (Exception ex) { errors.Add(ex.Message); }
+        finally
+        {
+            Running = null;
+            ProgressInfo = null;
+            CheckedAt = DateTime.MinValue;
+        }
+        return errors.Count == 0 ? null : string.Join("\n", errors.Take(8)) + (errors.Count > 8 ? $"\n… und {errors.Count - 8} weitere" : "");
+    }
+
+    /// <summary>Alte Versionen eines Werkzeugs löschen.</summary>
+    public async Task<string?> DeleteOldAsync(Tool w)
+    {
+        var errors = new List<string>();
+        await Task.Run(() =>
+        {
+            foreach (string p in OldVersions(w))
+                if (Delete(p) is string e) errors.Add(e);
+        });
+        return errors.Count == 0 ? null : string.Join("\n", errors.Take(8));
+    }
+
+    /// <summary>
+    /// Nach einer Neuinstallation von ComfyUI: Was beim Deinstallieren geblieben ist (Modelle, eigene Knoten, Ausgabe,
+    /// Einstellungen), aus dem beiseitegelegten Ordner in die neue Installation übernehmen.
+    /// </summary>
+    private static void RestoreComfyLeftovers(string? leftover)
+    {
+        if (leftover == null || !Directory.Exists(leftover)) return;
+        string from = Path.Combine(leftover, "ComfyUI"), to = Path.Combine(Paths.ComfyUI, "ComfyUI");
+        foreach (string n in ComfyKeep.Append(ComfyModels))
+        {
+            string source = Path.Combine(from, n), target = Path.Combine(to, n);
+            if (!Directory.Exists(source)) continue;
+            if (Directory.Exists(target)) Directory.Delete(target, true);   // frisch ausgepackt, nur Vorlagen
+            Directory.Move(source, target);
+        }
+        DeleteIfEmpty(from);
+        DeleteIfEmpty(leftover);
+    }
+
+    /// <summary>Ist Tools\ComfyUI nur ein Rest einer Deinstallation (kein main.py), wird er nicht zu ComfyUI_alt_…, sondern übernommen.</summary>
+    private static bool ComfyIsLeftover() =>
+        Directory.Exists(Paths.ComfyUI) && !File.Exists(Path.Combine(Paths.ComfyUI, "ComfyUI", "main.py"));
+
+    // ------------------------------------------------------------------ Hilfen
+
+    /// <summary>Datei oder Ordner löschen; schreibgeschützte Dateien (z. B. aus git) werden vorher freigegeben. Fehlertext oder null.</summary>
+    private static string? Delete(string p)
+    {
+        try
+        {
+            var link = new FileInfo(p);
+            if (link.LinkTarget != null) { File.Delete(p); return null; }   // Verknüpfung: nur sie selbst
+            if (File.Exists(p)) { File.SetAttributes(p, FileAttributes.Normal); File.Delete(p); return null; }
+            if (!Directory.Exists(p)) return null;
+            try { Directory.Delete(p, true); }
+            catch (UnauthorizedAccessException)
+            {
+                ClearReadOnly(new DirectoryInfo(p));
+                Directory.Delete(p, true);
+            }
+            return null;
+        }
+        catch (Exception ex) { return $"{Rel(p)}: {ex.Message}"; }
+    }
+
+    private static void ClearReadOnly(DirectoryInfo d)
+    {
+        foreach (FileSystemInfo i in d.EnumerateFileSystemInfos())
+        {
+            if (i.LinkTarget != null) continue;   // Verknüpfungen nicht verfolgen
+            if (i is DirectoryInfo sub) ClearReadOnly(sub);
+            else if (i.Attributes.HasFlag(FileAttributes.ReadOnly)) i.Attributes = FileAttributes.Normal;
+        }
+    }
+
+    private static void DeleteIfEmpty(string folder)
+    {
+        try { if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
+        catch { }
+    }
+
+    /// <summary>Gesamtgröße (Verknüpfungen werden nicht verfolgt).</summary>
+    public static long Size(IEnumerable<string> paths)
+    {
+        long sum = 0;
+        foreach (string p in paths)
+        {
+            try
+            {
+                if (File.Exists(p)) sum += new FileInfo(p).Length;
+                else if (Directory.Exists(p) && new DirectoryInfo(p).LinkTarget == null)
+                    sum += SafeFiles(p).Sum(f => { try { return new FileInfo(f).Length; } catch { return 0L; } });
+            }
+            catch { }
+        }
+        return sum;
+    }
+
+    private static IEnumerable<string> SafeFiles(string folder) =>
+        Directory.EnumerateFiles(folder, "*", new EnumerationOptions
+        {
+            RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint,
+        });
+
+    /// <summary>Pfad relativ zum LokalKI-Ordner (für Meldungen), sonst unverändert.</summary>
+    public static string Rel(string p)
+    {
+        string r = Path.GetRelativePath(Paths.Root, p);
+        return r.StartsWith("..", StringComparison.Ordinal) ? p : r;
+    }
+
+    /// <summary>„1,2 GB“ / „350 MB“.</summary>
+    public static string SizeText(long bytes) =>
+        bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB"
+        : bytes >= 1L << 20 ? $"{bytes / (double)(1L << 20):0} MB"
+        : bytes == 0 ? "0 KB" : $"{Math.Max(1, bytes / 1024)} KB";
+
+    /// <summary>Strata-Eintrag (…\Strata\terminal\current\bin) aus dem Benutzer-PATH nehmen, sonst nichts daran ändern.</summary>
+    [SupportedOSPlatform("windows")]
+    private static void RemoveStrataFromPath()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey("Environment", true);
+            if (key?.GetValue("Path", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string raw) return;
+            RegistryValueKind kindOfValue = key.GetValueKind("Path");
+            var parts = raw.Split(';').ToList();
+            int removed = parts.RemoveAll(e => e.TrimEnd('\\').EndsWith(@"Strata\terminal\current\bin", StringComparison.OrdinalIgnoreCase));
+            if (removed > 0) key.SetValue("Path", string.Join(';', parts), kindOfValue);
+        }
+        catch { }
+    }
+}

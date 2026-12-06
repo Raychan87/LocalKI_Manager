@@ -33,7 +33,7 @@ internal sealed class StatusWindow : Form
     /// <summary>Klick auf "Chat".</summary>
     public event Action? ChatClicked;
 
-    /// <summary>Klick auf "Modelle" (llama.cpp-Modelle verwalten).</summary>
+    /// <summary>Klick auf "Modelle" (Modelle verwalten: llama.cpp, Strata, exllamav3).</summary>
     public event Action? ModelsClicked;
 
     /// <summary>Klick auf "Bilder" (Bilder &amp; Rezepte verwalten).</summary>
@@ -44,7 +44,15 @@ internal sealed class StatusWindow : Form
 
     /// <summary>Klick auf eine rote neue Version: Werkzeug aktualisieren.</summary>
     public event Action<Tool>? UpdateClicked;
-    private readonly List<(Rectangle Field, Tool W)> updateFields = new();
+
+    /// <summary>Klick auf ✕: Werkzeug deinstallieren.</summary>
+    public event Action<Tool>? UninstallClicked;
+
+    /// <summary>Klick auf „alt löschen“: alte Versionen (…_alt) des Werkzeugs löschen.</summary>
+    public event Action<Tool>? DeleteOldClicked;
+    private readonly List<(Rectangle Field, Tool W, ToolAction A)> updateFields = new();
+    private readonly ToolTip tip = new();
+    private (Tool W, ToolAction A)? hover;
 
     /// <summary>Klick auf "Laden" bzw. "Entladen" mit der Modell-ID.</summary>
     public event Action<string>? LoadClicked;
@@ -199,7 +207,7 @@ internal sealed class StatusWindow : Form
     {
         if (disposing)
         {
-            fHeader.Dispose(); fTitle.Dispose(); fText.Dispose(); fSmall.Dispose();
+            fHeader.Dispose(); fTitle.Dispose(); fText.Dispose(); fSmall.Dispose(); tip.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -439,6 +447,27 @@ internal sealed class StatusWindow : Form
             bool missing = !Updater.Exists(v.Tool);
             string inst = missing ? (Updater.Required(v.Tool) ? "fehlt" : "fehlt (optional)") : v.Installed ?? "?";
             int rightX = width - S(16);
+            bool idle = z.UpdateRunning == null;
+            // ganz rechts: ✕ = deinstallieren, davor „alt löschen“, wenn ein Update alte Versionen hinterlassen hat
+            if (!missing && Updater.Uninstallable(v.Tool) && z.UpdateRunning != v.Tool)
+            {
+                Size gx = TextRenderer.MeasureText("✕", fText);
+                var fx = new Rectangle(rightX - gx.Width, y, gx.Width, h);
+                TextRenderer.DrawText(g!, "✕", fText, fx, idle ? ThemeColors.Dimmed : ThemeColors.Border, AlignRight);
+                if (idle) updateFields.Add((fx, v.Tool, ToolAction.Uninstall));
+                rightX -= gx.Width + S(8);
+            }
+            if (z.UpdateRunning != v.Tool && Updater.OldVersions(v.Tool).Count > 0)
+            {
+                const string t = "alt löschen";
+                Size go = TextRenderer.MeasureText(t, fSmall);
+                var fo = new Rectangle(rightX - go.Width, y, go.Width, h);
+                TextRenderer.DrawText(g!, t, fSmall, fo, ThemeColors.Dimmed, AlignRight);
+                using (var p = new Pen(ThemeColors.Dimmed, 1))
+                    g!.DrawLine(p, fo.Left, fo.Bottom - S(4), fo.Right, fo.Bottom - S(4));
+                if (idle) updateFields.Add((fo, v.Tool, ToolAction.DeleteOld));
+                rightX -= go.Width + S(10);
+            }
             if (z.UpdateRunning == v.Tool)
             {
                 string t = z.UpdateText ?? "wird aktualisiert …";
@@ -454,7 +483,7 @@ internal sealed class StatusWindow : Form
                 TextRenderer.DrawText(g!, t, fText, fieldControl, ThemeColors.Red, AlignRight);
                 using (var p = new Pen(ThemeColors.Red, 1))
                     g!.DrawLine(p, fieldControl.Left, fieldControl.Bottom - S(3), fieldControl.Right, fieldControl.Bottom - S(3));
-                if (z.UpdateRunning == null) updateFields.Add((fieldControl, v.Tool));
+                if (idle) updateFields.Add((fieldControl, v.Tool, ToolAction.Update));
                 rightX -= gr.Width + S(10);
             }
             Size gi = TextRenderer.MeasureText(inst, fText);
@@ -471,15 +500,32 @@ internal sealed class StatusWindow : Form
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = updateFields.Any(f => f.Field.Contains(e.Location)) ? Cursors.Hand : Cursors.Default;
+        var hit = updateFields.Where(f => f.Field.Contains(e.Location)).Select(f => ((Tool, ToolAction)?)(f.W, f.A)).FirstOrDefault();
+        Cursor = hit != null ? Cursors.Hand : Cursors.Default;
+        if (hit != hover)
+        {
+            hover = hit;
+            tip.SetToolTip(this, hit is (Tool w, ToolAction a)
+                ? a switch
+                {
+                    ToolAction.Uninstall => Updater.ToolName(w) + " deinstallieren …",
+                    ToolAction.DeleteOld => "Alte Versionen von " + Updater.ToolName(w) + " löschen …",
+                    _ => null,
+                }
+                : null);
+        }
     }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
         if (e.Button != MouseButtons.Left) return;
-        foreach (var (fieldControl, w) in updateFields)
-            if (fieldControl.Contains(e.Location)) { UpdateClicked?.Invoke(w); return; }
+        foreach (var (fieldControl, w, a) in updateFields)
+            if (fieldControl.Contains(e.Location))
+            {
+                (a switch { ToolAction.Uninstall => UninstallClicked, ToolAction.DeleteOld => DeleteOldClicked, _ => UpdateClicked })?.Invoke(w);
+                return;
+            }
     }
 
     // ------------------------------------------------------------------ Bausteine

@@ -1264,7 +1264,7 @@ def _hue(rgb):
     return h * 60.0
 
 
-def _chroma_cutout(im):
+def _chroma_cutout(im, strands=False):
     """Hintergrund (vom Rezept als kraeftiges Gruen/Blau angefordert) restlos entfernen - auch zwischen
     Haarstraehnen und dort, wo die Hintergrund-KI ihn stehen laesst. Die Farbe wird gemessen: Malt das Modell
     statt Gruen ein Grau-Oliv, wird nur entfernt, was zusammenhaengend an den Hintergrund grenzt
@@ -1295,7 +1295,14 @@ def _chroma_cutout(im):
         # Toleranz im Farbton: normalerweise 35 Grad. Hat die Figur selbst aehnliche Farben (Gelb bei gelblichem Gruen -
         # sonst wuerden Augen und Kleidung grau), wird sie so eng, dass diese Farben erhalten bleiben.
         figure = (alpha > 250) & (np.sqrt((chroma ** 2).sum(-1)) > 60)
-        similar = angle[figure & (angle > 7) & (angle < 35)]
+        # Gezaehlt wird nur das Innere der Figur: Der Rand (bei Animationen die um 2 px erweiterte ToonOut-Maske) ist
+        # noch Hintergrund und wuerde die Toleranz sonst faelschlich verengen - dann bleiben gruene Raender stehen
+        try:
+            from scipy import ndimage
+            core = ndimage.distance_transform_edt(alpha > 250) > 4
+        except ImportError:
+            core = np.asarray(Image.fromarray(((alpha > 250) * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(9))) > 0
+        similar = angle[figure & core & (angle > 7) & (angle < 35)]
         limit = 35.0
         if similar.size > 0.01 * max(int((alpha > 250).sum()), 1):
             limit = float(np.clip(np.percentile(similar, 2) - 1, 8, 35))
@@ -1314,7 +1321,13 @@ def _chroma_cutout(im):
                 # Taschen aus Hintergrund, die die Freistell-KI zur Figur zaehlt, liegen fast im Farbton des
                 # Hintergrunds; echte Figurfarben weichen im Mittel deutlich ab
                 hue = ndimage.median(angle, parts, np.arange(1, count + 1))
-                keep = np.nonzero((seeds[1:] >= 12) & (np.asarray(hue) >= 15))[0] + 1
+                # Eine solche Tasche grenzt an Pixel in reiner Hintergrundfarbe (genauer Farbton, volle Saettigung),
+                # ein echtes Detail der Figur nicht - auch wenn die Mischpixel am Rand der Tasche den Mittelwert heben
+                rel0 = proj / np.maximum(rgb.max(-1), 1.0) / (bg_strength / max(float(bg.max()), 1.0))
+                pure = ndimage.binary_dilation((alpha > 250) & (angle < 7) & (rel0 > 0.8), iterations=2)
+                size = np.bincount(parts[sim], minlength=count + 1)
+                touch = np.bincount(parts[sim & pure], minlength=count + 1)
+                keep = np.nonzero((seeds[1:] >= 12) & (np.asarray(hue) >= 15) & (touch[1:] < 0.25 * size[1:]))[0] + 1
                 if keep.size:
                     protect = ndimage.binary_dilation(np.isin(parts, keep), iterations=2) & (alpha > 250)
                     near_hue = np.where(protect, np.clip((7.0 - angle) / 3.0, 0, 1), near_hue)
@@ -1342,9 +1355,19 @@ def _chroma_cutout(im):
         # z. B. die dunkle Konturlinie dunkel); die Deckkraft bleibt.
         try:
             from scipy import ndimage
-            clean = (new >= 250) & (amount <= 6)
+            # Nur bei Animationen (strands=True): Duenne Straehnen, die das Videomodell ueber den Hintergrund malt, sind
+            # deckend, aber eine Mischfarbe (Braun + Gruen = Oliv). Im Randstreifen zaehlt daher als verfaerbt, was
+            # deutlich mehr Hintergrundfarbe
+            # traegt als die Figur im Inneren gleich daneben - so bleiben z. B. blonde Haare blond. Nicht in
+            # geschuetzten Flaechen und nicht, wenn die Figur selbst aehnliche Farben hat (enge Toleranz).
+            tinted = np.zeros(new.shape, bool)
+            inside = (new >= 250) & ~band
+            if strands and limit >= 35 and inside.any():
+                ry, rx = ndimage.distance_transform_edt(~inside, return_distances=False, return_indices=True)
+                tinted = band & (new > 0) & (proj - proj[ry, rx] > 15) & (proj > 0) & ~protect
+            clean = (new >= 250) & (amount <= 6) & ~tinted
             if clean.any():
-                fix = (new < 250) | (band & (amount > 6))
+                fix = (new < 250) | (band & (amount > 6)) | tinted
                 iy, ix = ndimage.distance_transform_edt(~clean, return_distances=False, return_indices=True)
                 src = rgb[iy[fix], ix[fix]]
                 light = rgb[fix].mean(-1, keepdims=True)
@@ -2024,7 +2047,7 @@ def finish_animation(r, args, pngs):
             # ToonOut grenzt die Figur grob ab (2 px erweitert), das Chroma-Keying macht Kanten und Luecken zwischen
             # Haarstraehnen sauber und nimmt den Farbstich des Hintergrunds weg
             im.putalpha(im.getchannel("A").filter(ImageFilter.MaxFilter(5)))
-            im = _chroma_cutout(im)
+            im = _chroma_cutout(im, strands=True)
         frames.append(im)
     wanted = _one_format(args.get("output") or r.get("default_output"), ANIMATION_FORMATS)
     base = r["name"] + time.strftime("_%Y%m%d-%H%M%S")

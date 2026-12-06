@@ -148,21 +148,24 @@ internal static class SystemInfo
     }
 
     /// <summary>
-    /// Höchste CUDA-Version, die der NVIDIA-Treiber kann (Zeile "CUDA Version: 13.0" von nvidia-smi), z. B. (13, 0).
+    /// Höchste CUDA-Version, die der NVIDIA-Treiber kann (Zeile "CUDA Version: 13.0" bzw. "CUDA UMD Version: 13.4" von nvidia-smi), z. B. (13, 0).
     /// null = keine NVIDIA-Karte bzw. nvidia-smi fehlt.
     /// </summary>
     public static async Task<(int Major, int Minor)?> DriverCudaAsync()
     {
         try
         {
-            using Process p = Process.Start(new ProcessStartInfo("nvidia-smi")
+            string exe = Path.Combine(Environment.SystemDirectory, "nvidia-smi.exe");
+            if (!OperatingSystem.IsWindows() || !File.Exists(exe)) exe = "nvidia-smi";
+            using Process p = Process.Start(new ProcessStartInfo(exe)
             {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
             }) ?? throw new Exception();
             using var cts = new CancellationTokenSource(8000);
             string text = await p.StandardOutput.ReadToEndAsync(cts.Token);
             await p.WaitForExitAsync(cts.Token);
-            var m = System.Text.RegularExpressions.Regex.Match(text, @"CUDA Version:\s*(\d+)\.(\d+)");
+            // ältere Treiber: "CUDA Version: 13.0", neuere (ab 6xx): "CUDA UMD Version: 13.4"
+            var m = System.Text.RegularExpressions.Regex.Match(text, @"CUDA(?: \w+)? Version:\s*(\d+)\.(\d+)");
             return m.Success ? (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value)) : null;
         }
         catch { return null; }
